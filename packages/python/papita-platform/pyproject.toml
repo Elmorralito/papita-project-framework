@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Papita platform framework: secure building blocks for FastAPI services on Kubernetes and Proxmox VE."
 readme = "README.md"
 license = "MIT"
+authors = [{ name = "Elmorralito" }]
 requires-python = ">=3.12,<4"
 classifiers = [
     "Programming Language :: Python :: 3.12",
@@ -17,6 +18,11 @@ dependencies = [
     "pydantic-settings>=2.7,<3",
 ]
 
+[project.urls]
+Repository = "https://github.com/Elmorralito/papita-project-framework"
+Issues = "https://github.com/Elmorralito/papita-project-framework/issues"
+Changelog = "https://github.com/Elmorralito/papita-project-framework/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
 fastapi = ["fastapi>=0.115", "starlette>=0.41"]
 metrics = ["prometheus-client>=0.21"]
@@ -28,6 +34,7 @@ ai = ["httpx>=0.28"]
 crypto = ["cryptography>=44"]
 hatchet = ["hatchet-sdk>=1.46,<2"]
 mcp = ["mcp>=1.9"]
+# `all` deliberately excludes `hatchet` (a heavy gRPC SDK); install that extra explicitly.
 all = [
     "fastapi>=0.115",
     "starlette>=0.41",

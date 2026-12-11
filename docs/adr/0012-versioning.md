@@ -16,7 +16,7 @@ The whole monorepo shares one SemVer line, tagged `vX.Y.Z`. Each artifact carrie
 
 - **Python:** a git dependency with a `subdirectory`, pinned by tag. PyPI publishing can be added later without changing import names.
 - **TypeScript:** a pnpm git dependency with a `path:` selector at the tag. A registry (npmjs or GitHub Packages) can be added later.
-- **Helm:** `oci://ghcr.io/<owner>/charts/papita-app-lib:<X.Y.Z>`.
+- **Helm:** `oci://ghcr.io/elmorralito/charts/papita-app-lib:<X.Y.Z>`.
 - **Workflows:** referenced by commit SHA, with the tag in a comment. Dependabot updates the SHA.
 - **Template:** `copier copy` or `copier update` with `--vcs-ref vX.Y.Z`.
 
