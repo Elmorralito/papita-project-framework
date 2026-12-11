@@ -5,7 +5,7 @@ description: >-
   exactly `sha`. The calling job needs contents, checks, pull-requests and statuses read permissions.
 inputs:
   sha:
-    description: 40-character commit SHA (the merge commit in merged-pr mode)
+    description: Full commit SHA (40 or 64 hex characters) (the merge commit in merged-pr mode)
     required: true
   mode:
     description: merged-pr (evaluate the head of the PR merged as `sha`) or commit (evaluate `sha`)

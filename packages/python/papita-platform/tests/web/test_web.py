@@ -257,10 +257,20 @@ def test_docs_disabled_by_default(client: TestClient) -> None:
 def test_trusted_host_in_preprod() -> None:
     settings = PlatformSettings(environment="preprod", allowed_hosts=["app.example.com"])
     c = build(settings=settings)
-    assert c.get("/health/live", headers={"host": "evil.example.net"}).status_code == 400
-    res = c.get("/health/live", headers={"host": "app.example.com"})
+    assert c.get("/api/v1/items/a", headers={"host": "evil.example.net"}).status_code == 400
+    assert c.get("/healthz", headers={"host": "evil.example.net"}).status_code == 400
+    res = c.get("/api/v1/items/a", headers={"host": "app.example.com"})
     assert res.status_code == 200
     assert "strict-transport-security" in res.headers
+
+
+def test_probes_pass_the_host_check_in_preprod() -> None:
+    settings = PlatformSettings(environment="preprod", allowed_hosts=["app.example.com"])
+    c = build(settings=settings)
+    for path in ("/health/live", "/health/ready"):
+        res = c.get(path, headers={"host": "192.0.2.15:8000"})
+        assert res.status_code == 200, path
+        assert "strict-transport-security" in res.headers
 
 
 class TestCsrf:

@@ -10,7 +10,7 @@ from pathlib import Path
 REQUIRED_FILES = (".papita/helm.yaml", ".gitignore", "README.md")
 RECOMMENDED_FILES = (".pre-commit-config.yaml", ".github/CODEOWNERS", "SECURITY.md")
 _USES = re.compile(r"^\s*-?\s*uses:\s*['\"]?([^'\"\s#]+)")
-_SHA = re.compile(r"^[0-9a-f]{40}$")
+_SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")  # SHA-1 or SHA-256 repositories
 # Event fields an outside contributor controls (titles, bodies, branch names, commit metadata).
 _UNTRUSTED_LEAVES = (
     "title",

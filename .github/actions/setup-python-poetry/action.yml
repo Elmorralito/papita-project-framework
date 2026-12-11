@@ -19,7 +19,7 @@ inputs:
   poetry-version:
     description: Poetry version (X.Y.Z)
     required: false
-    default: 2.2.1
+    default: 2.5.3
   install-args:
     description: Arguments for `poetry install`, space-separated (for example `--all-extras --with dev`)
     required: false

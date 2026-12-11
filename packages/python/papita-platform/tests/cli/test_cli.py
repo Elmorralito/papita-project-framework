@@ -346,6 +346,8 @@ def test_project_checks(tmp_path: Path) -> None:
         "      - uses: actions/setup-python@" + "a" * 40 + "\n"
         "      - uses: ./.github/actions/local\n"
         "  b:\n    uses: org/repo/.github/workflows/x.yml@main\n    secrets: inherit\n"
+        "  c:\n    uses: org/sha256-repo/.github/workflows/y.yml@" + "b" * 64 + "\n"
+        "  d:\n    uses: org/repo/.github/workflows/z.yml@" + "c" * 50 + "\n"
     )
     (tmp_path / ".env").write_text("X=1")
     (tmp_path / ".gitignore").write_text("node_modules\n")
@@ -354,6 +356,8 @@ def test_project_checks(tmp_path: Path) -> None:
     assert "action not pinned to a commit SHA: actions/checkout@v4" in messages
     assert "action not pinned to a commit SHA: org/repo/.github/workflows/x.yml@main" in messages
     assert not any("setup-python" in m for m in messages)
+    assert not any("sha256-repo" in m for m in messages)
+    assert f"action not pinned to a commit SHA: org/repo/.github/workflows/z.yml@{'c' * 50}" in messages
     assert "forbidden workflow pattern: pull_request_target trigger" in messages
     assert "forbidden workflow pattern: secrets: inherit" in messages
     assert "missing top-level permissions block" in messages

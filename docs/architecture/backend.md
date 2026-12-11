@@ -22,7 +22,7 @@ Import name is `papita`. It requires Python 3.12 or later; apps run 3.14.
 1. `CorrelationMiddleware`: accepts the inbound `X-Correlation-ID` only if it matches `^[A-Za-z0-9._-]{8,128}$`; otherwise it generates one.
 2. `BodySizeLimitMiddleware`: byte-accurate limit, default 1 MiB. Oversized bodies get 413 `PAYLOAD_TOO_LARGE`, whether they declare a `Content-Length` or are streamed chunked.
 3. `SecurityHeadersMiddleware`: `nosniff`, `Referrer-Policy`, `X-Frame-Options: DENY`, `Permissions-Policy`, HSTS in hardened environments (preprod and prod), and CSP plus `Cache-Control: no-store` on paths under `api_prefix` (whole path segments, so `/apix` is not an API path).
-4. `TrustedHostMiddleware`: required outside local and CI.
+4. `TrustedHostMiddleware`: required outside local and CI. Paths under `/health` skip it, because kubelet probes send the pod IP as `Host`.
 5. CORS: off by default; an explicit origin list only, never `*` with credentials.
 6. `CookieCsrfMiddleware` (optional): applies to unsafe methods that carry one of the configured session cookies and rejects `Sec-Fetch-Site: cross-site` (and `same-site` unless allowed), an untrusted Origin/Referer, and a missing one unless `require_origin=False`. Any request without a session cookie is exempt, including Bearer-authenticated ones. `exempt_paths` match whole path segments.
 7. `MetricsMiddleware`: Prometheus histogram per route template, never per raw path.

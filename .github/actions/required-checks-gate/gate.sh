@@ -138,7 +138,7 @@ write_summary() {
 }
 
 run_gate() {
-  [[ "${SHA:-}" =~ ^[0-9a-f]{40}$ ]] || die "sha must be 40 lowercase hex characters" 2
+  [[ "${SHA:-}" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "sha must be a full commit SHA (40 or 64 lowercase hex characters)" 2
   case "${MODE:-}" in
     merged-pr | commit) ;;
     *) die "mode must be merged-pr or commit" 2 ;;
@@ -163,7 +163,7 @@ run_gate() {
     esac
     pr="$(jq -r '.[0].number' <<<"$matches")"
     target="$(jq -r '.[0].headRefOid' <<<"$matches")"
-    [[ "$target" =~ ^[0-9a-f]{40}$ ]] || die "pull request #$pr has no usable head commit"
+    [[ "$target" =~ ^([0-9a-f]{40}|[0-9a-f]{64})$ ]] || die "pull request #$pr has no usable head commit"
   fi
 
   contexts="$(collect rollup "$target" .statusCheckRollup.contexts)" || exit 1
@@ -196,7 +196,9 @@ paged-required|commit|1111111111111111111111111111111111111111|CI gate||0
 merged-pr-pass|merged-pr|2222222222222222222222222222222222222222|CI gate||0
 no-pr-for-sha|merged-pr|2222222222222222222222222222222222222222|||1
 merged-pr-head-failed|merged-pr|2222222222222222222222222222222222222222|CI gate||1
+pass-commit|commit|1111111111111111111111111111111111111111111111111111111111111111|CI gate||0
 bad-sha|commit|abc|||2
+bad-sha|commit|11111111111111111111111111111111111111111111111111|||2
 bad-mode|tag|1111111111111111111111111111111111111111|||2'
 
 self_test() {

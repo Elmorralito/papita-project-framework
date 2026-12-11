@@ -11,6 +11,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from starlette.middleware.trustedhost import TrustedHostMiddleware
+from starlette.types import Receive, Scope, Send
 
 from papita.core.errors import ErrorRegistry
 from papita.core.settings import Environment, PlatformSettings
@@ -31,6 +32,19 @@ logger = logging.getLogger("papita.web")
 
 MetricsMode = Literal["port", "route", "off"]
 Lifespan = Callable[[FastAPI], AbstractAsyncContextManager[Any]]
+
+HEALTH_PREFIX = "/health"
+
+
+class _ProbeAwareTrustedHostMiddleware(TrustedHostMiddleware):
+    """Host checking that lets health probes through: kubelet sends the pod IP as ``Host``."""
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "") if scope["type"] == "http" else ""
+        if path == HEALTH_PREFIX or path.startswith(f"{HEALTH_PREFIX}/"):
+            await self.app(scope, receive, send)
+            return
+        await super().__call__(scope, receive, send)
 
 
 def create_app(
@@ -108,7 +122,7 @@ def create_app(
             expose_headers=["X-Correlation-ID", "Retry-After"],
         )
     if settings.environment not in (Environment.LOCAL, Environment.CI):
-        app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
+        app.add_middleware(_ProbeAwareTrustedHostMiddleware, allowed_hosts=settings.allowed_hosts)
     app.add_middleware(
         SecurityHeadersMiddleware,
         config=SecurityHeadersConfig(hsts=settings.environment.is_hardened, api_prefix=api_prefix),
