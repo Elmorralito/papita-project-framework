@@ -26,9 +26,9 @@ jobs:
     steps:
       - name: Validate inputs
         env:
-          ZIZMOR_CONFIG: ${{ inputs.zizmor-config }}
+          ZIZMOR_CONFIG_FILE: ${{ inputs.zizmor-config }}
         run: |
-          if [ -n "$ZIZMOR_CONFIG" ] && { [[ ! "$ZIZMOR_CONFIG" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$ZIZMOR_CONFIG" == /* ]] || [[ "/$ZIZMOR_CONFIG/" == */../* ]]; }; then
+          if [ -n "$ZIZMOR_CONFIG_FILE" ] && { [[ ! "$ZIZMOR_CONFIG_FILE" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$ZIZMOR_CONFIG_FILE" == /* ]] || [[ "/$ZIZMOR_CONFIG_FILE/" == */../* ]]; }; then
             echo "::error::zizmor-config must be a relative path without .."
             exit 1
           fi
@@ -57,7 +57,7 @@ jobs:
 
       - name: Run zizmor
         env:
-          ZIZMOR_CONFIG: ${{ inputs.zizmor-config }}
+          ZIZMOR_CONFIG_FILE: ${{ inputs.zizmor-config }}
         run: |
           targets=()
           for dir in .github/workflows .github/actions; do
@@ -68,5 +68,5 @@ jobs:
             exit 0
           fi
           args=(--offline --min-severity=medium --format=github)
-          if [ -n "$ZIZMOR_CONFIG" ]; then args+=(--config "$ZIZMOR_CONFIG"); fi
+          if [ -n "$ZIZMOR_CONFIG_FILE" ]; then args+=(--config "$ZIZMOR_CONFIG_FILE"); fi
           zizmor "${args[@]}" "${targets[@]}"
