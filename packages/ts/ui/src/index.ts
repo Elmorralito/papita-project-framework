@@ -16,6 +16,28 @@ export {
   type ErrorBoundaryProps,
 } from "./ErrorBoundary.js";
 export {
+  DataTable,
+  type DataTableAlign,
+  type DataTableColumn,
+  type DataTableDensity,
+  type DataTableProps,
+} from "./DataTable.js";
+export { CalculatedCell, NumberCellInput, type CalculatedCellProps, type NumberCellInputProps } from "./TableCells.js";
+export {
+  DEFAULT_TABLE_COLUMNS_MENU_LABELS,
+  TableColumnsMenu,
+  type TableColumnsMenuLabels,
+  type TableColumnsMenuProps,
+} from "./TableColumnsMenu.js";
+export {
+  DEFAULT_TABLE_PAGINATION_LABELS,
+  paginateRows,
+  TablePagination,
+  type PagedRows,
+  type TablePaginationLabels,
+  type TablePaginationProps,
+} from "./TablePagination.js";
+export {
   parseTablePreferences,
   useTablePreferences,
   type TablePreferences,

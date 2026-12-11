@@ -27,6 +27,8 @@ export interface UseTablePreferencesResult {
   /** False until stored preferences have been read (always false during server rendering). */
   hydrated: boolean;
   isColumnVisible: (columnId: string) => boolean;
+  /** True for columns listed in `defaults.requiredColumns`, which can never be hidden. */
+  isColumnRequired: (columnId: string) => boolean;
   /** Ignored for unknown or required columns, and when it would hide the last visible column. */
   setColumnVisible: (columnId: string, visible: boolean) => void;
   toggleColumn: (columnId: string) => void;
@@ -253,6 +255,7 @@ export function useTablePreferences(
       visibleColumns: prefs.columnOrder.filter((id) => !hiddenSet.has(id)),
       hydrated,
       isColumnVisible: (columnId: string) => d.known.has(columnId) && !hiddenSet.has(columnId),
+      isColumnRequired: (columnId: string) => d.required.has(columnId),
       setColumnVisible: (columnId: string, visible: boolean) => setVisibility(columnId, visible),
       toggleColumn: (columnId: string) => setVisibility(columnId, "toggle"),
       moveColumn: (columnId: string, offset: number) =>

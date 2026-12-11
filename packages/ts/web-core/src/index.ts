@@ -71,3 +71,17 @@ export {
 } from "./i18n.js";
 export { safeCsvCell, toCsv, type CsvColumn, type CsvDelimiter, type CsvValue, type ToCsvOptions } from "./csv.js";
 export { createAcl, type Acl, type AclOptions } from "./acl.js";
+export {
+  compareDecimals,
+  computeLineAmounts,
+  formatDecimal,
+  numberFormatForLocale,
+  parseDecimal,
+  parsePercent,
+  roundDecimal,
+  sumDecimals,
+  type LineAmounts,
+  type LineAmountsInput,
+  type NumberFormat,
+  type ParseDecimalOptions,
+} from "./decimal.js";

@@ -239,6 +239,11 @@ The architecture test (`assert_layer_imports`) keeps this boundary: `domain` and
 - **UI:** compose `@papita/ui` primitives (`Button`, `Input`, `FormField`, `Dialog`,
   `StatusNotice`) into app components, and theme them through the design tokens. Keep app
   components in the app.
+- **Tables and amounts:** build list and line-editing screens from `DataTable`,
+  `NumberCellInput`, `CalculatedCell`, `TableColumnsMenu` and `TablePagination`, with column
+  ids shared with `useTablePreferences`. Parse typed numbers with `parseDecimal` and an explicit
+  `NumberFormat`, and compute previews with `computeLineAmounts`; app-specific filters or cell
+  types are app components that compose these.
 - **BFF:** pass the app's routes, public paths and CSP sources as options to
   `createAuthProxy`, `createBffProxy` and `buildCsp`. `assertCspSources` rejects unsafe sources.
 - Domain logic stays in the backend. The frontend presents results and maps server errors

@@ -81,7 +81,12 @@ App shell: `<ErrorBoundary resetKeys={[pathname]} fallback={({ error, reset }) =
 | `FocusAlert` | `role="alert"` that takes focus on mount and when `focusKey` changes |
 | `ErrorPanel` | `error`, `title?`, `describe?`, `labels?`, `onRetry?`, `autoFocus=true`; shows the `ApiError` message or a generic one plus a copyable correlation id. `DEFAULT_ERROR_PANEL_LABELS` |
 | `ErrorBoundary` | `fallback={({ error, reset }) => …}`, `onError?`, `onReset?`, `resetKeys?` (a key change resets an error already shown; an error thrown by the render that changed the keys stays caught) |
-| `useTablePreferences(storageKey, { columns, pageSize, hiddenColumns?, pageSizeOptions?, requiredColumns? })` | `visibleColumns`, `hydrated`, `toggleColumn`, `setColumnVisible`, `moveColumn`, `setColumnOrder`, `setPageSize`, `reset`; `parseTablePreferences` without React |
+| `useTablePreferences(storageKey, { columns, pageSize, hiddenColumns?, pageSizeOptions?, requiredColumns? })` | `visibleColumns`, `hydrated`, `toggleColumn`, `setColumnVisible`, `moveColumn`, `setColumnOrder`, `setPageSize`, `reset`; `parseTablePreferences` without React; `isColumnRequired` |
+| `DataTable<Row>` | `columns` (`id`, `header`, `cell`, `footer?`, `align?`, `rowHeader?`), `rows`, `rowKey`, `visibleColumns?`, a name (`caption` / `title` / `aria-label`), `toolbarEnd?`, `empty?`, `density?`, `editable?`, `busy?` |
+| `NumberCellInput` | `value`, `onValueChange`, required `aria-label`, `onCommit?` (Enter), `suffix?`, `dirty?`, `invalid?`; text input with `inputMode="decimal"` |
+| `CalculatedCell` | `value`, `sublabel?`, `muted?` |
+| `TableColumnsMenu` | `preferences` (hook result), `columnLabels`, `labels?` |
+| `TablePagination` / `paginateRows` | `page`, `onPageChange`, `pageCount?` or `hasNextPage?`, `pageSize?`, `pageSizeOptions?`, `onPageSizeChange?`, `labels?` |
 
 ## Invariants
 
@@ -99,6 +104,8 @@ App shell: `<ErrorBoundary resetKeys={[pathname]} fallback={({ error, reset }) =
 - Submit buttons use `loading` so a submit cannot fire twice; the request still carries one
   idempotency key per logical submit.
 - `useTablePreferences` keys are scoped per user and never contain sensitive data.
+- Amounts shown in tables are computed with the `@papita/web-core` decimal helpers, never
+  float arithmetic, and typed numbers are parsed with an explicit `NumberFormat`.
 
 ## Extension points
 

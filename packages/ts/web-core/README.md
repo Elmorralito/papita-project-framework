@@ -139,6 +139,29 @@ derived for RTL languages.
 `=`, `+`, `-`, `@`, TAB or CR (real numbers stay numeric), then quotes per RFC 4180.
 `toCsv(rows, columns, { delimiter, newline, header, bom })` applies it to headers and cells.
 
+## Decimal amounts
+
+Money stays a canonical decimal string (`"1234.5"`) and is computed with `BigInt`, so totals
+match the backend's `Decimal` results (`papita.core.money`) instead of drifting with floats.
+
+```ts
+const format = numberFormatForLocale("de-DE");          // { decimalSeparator: ",", groupSeparator: "." }
+parseDecimal("1.234,5", format);                       // "1234.5"
+parseDecimal("1.500", { decimalSeparator: "." });      // "1.500"; separators are never guessed
+parsePercent("19 %", format);                           // "19"; null outside [0, 100]
+
+computeLineAmounts({ quantity: "3", unitPrice: "1000", discountPercent: "10", taxPercent: "19" });
+// { netUnitPrice: "900.000000", netSubtotal: "2700.00", taxAmount: "513.00", total: "3213.00", ... }
+sumDecimals(["0.1", "0.2"]);                            // "0.30"
+formatDecimal("3213.00", "de-DE", { style: "currency", currency: "EUR" });
+```
+
+- Invalid input returns `null`: grouping in the wrong place, exponents, currency symbols,
+  negatives (unless `allowNegative`), more than 64 characters or 12 fraction digits.
+- `unitPrice` is the gross price; the net unit price keeps `unitPlaces` (6), money keeps
+  `places` (2), tax is charged on the rounded net subtotal, and rounding is half-up.
+- Display only: the server recomputes and validates every amount it stores.
+
 ## ACL (display only)
 
 `createAcl(grants, { implies })` answers `can("orders.read")` for hiding or disabling UI.

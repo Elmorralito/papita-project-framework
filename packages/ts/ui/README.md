@@ -43,6 +43,11 @@ dependency build scripts unless the packages are allowed, e.g.
 | `ErrorPanel` | Turns any caught value into a safe summary: the `ApiError` envelope message (user-safe by contract) or a generic message for everything else, plus the correlation id with a copy button and a polite "Copied" announcement. Never renders stack traces, `cause`, `details` or plain `Error.message`. `describe(error)` maps errors (e.g. by `errorCode`) to localized text; `labels` localizes the chrome. |
 | `ErrorBoundary` | Class boundary with `fallback={({ error, reset }) => …}`, `onError`, `onReset` and `resetKeys`. A `resetKeys` change resets an error that was already showing; an error thrown by the render that changed the keys stays caught (no `onReset`, reported once). |
 | `useTablePreferences` | Column visibility, column order and page size persisted in `localStorage`. |
+| `DataTable` | Table with typed column definitions; order and visibility from `visibleColumns`. Requires a name (`caption`, `title` or `aria-label`); `rowHeader` columns render `<th scope="row">`; the scroll region is keyboard focusable; `busy` sets `aria-busy`. |
+| `NumberCellInput` | Table-cell number input: `type="text"` with `inputMode="decimal"` (separators are parsed explicitly, not coerced), required `aria-label`, `onCommit` on Enter, `suffix`, `dirty`, `invalid`. |
+| `CalculatedCell` | Read-only derived value with an optional sublabel and muted state. |
+| `TableColumnsMenu` | Disclosure menu to show, hide and reorder columns; required and last visible columns are locked; Escape returns focus to the trigger. |
+| `TablePagination` | Previous/next, page status (polite live region) and an optional page-size select; works with a known `pageCount` or cursor paging (`hasNextPage`). `paginateRows` slices client-side data. |
 
 ```tsx
 <FormField label="Email" description="Used for sign-in." error={errors.email} required>
@@ -91,6 +96,53 @@ prefs.reset();                   // defaults + removes the stored entry
 - Scope the key per user when people share a browser profile. Preferences are not secrets, but
   never put sensitive data in the key or values.
 - `parseTablePreferences(raw, defaults)` exposes the same validation without React.
+
+## Data tables
+
+```tsx
+const prefs = useTablePreferences(`acme.lines.${userId}`, { columns: ["item", "qty", "total"], pageSize: 25 });
+const format = numberFormatForLocale(locale);
+const page = paginateRows(lines, pageNumber, prefs.preferences.pageSize);
+
+const columns: DataTableColumn<Line>[] = [
+  { id: "item", header: "Item", cell: (line) => line.name, rowHeader: true },
+  {
+    id: "qty",
+    header: "Qty",
+    align: "end",
+    cell: (line) => (
+      <NumberCellInput
+        aria-label={`Quantity, ${line.name}`}
+        value={drafts[line.id] ?? line.quantity}
+        onValueChange={(value) => setDraft(line.id, value)}
+        invalid={parseDecimal(drafts[line.id] ?? line.quantity, format) === null}
+        onCommit={() => save(line.id)}
+      />
+    ),
+  },
+  { id: "total", header: "Total", align: "end", cell: (line) => <CalculatedCell value={money(line.total)} />, footer: money(sum) },
+];
+
+<DataTable
+  title="Lines"
+  toolbarEnd={<TableColumnsMenu preferences={prefs} columnLabels={{ item: "Item", qty: "Qty", total: "Total" }} />}
+  columns={columns}
+  rows={page.rows}
+  rowKey={(line) => line.id}
+  visibleColumns={prefs.visibleColumns}
+  editable
+  empty="No lines yet."
+/>
+<TablePagination page={page.page} pageCount={page.pageCount} onPageChange={setPageNumber}
+  pageSize={prefs.preferences.pageSize} pageSizeOptions={[10, 25, 50]} onPageSizeChange={prefs.setPageSize} />
+```
+
+- Compute totals with `computeLineAmounts` / `sumDecimals` from `@papita/web-core`, never with
+  float arithmetic; the server recomputes them on save.
+- Every visible string has a `labels` prop (`DEFAULT_TABLE_COLUMNS_MENU_LABELS`,
+  `DEFAULT_TABLE_PAGINATION_LABELS`) for localization.
+- The dirty cue on `NumberCellInput` is visual; also report unsaved changes in text (for
+  example a `StatusNotice`).
 
 ## Styling and accessibility
 

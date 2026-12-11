@@ -22,6 +22,7 @@ Apps install the packages from a framework git tag (`pnpm add "@papita/<pkg>@git
 - **`createQueryKeys(scope)`** builds query keys, scoped by tenant and principal so caches never cross users.
 - **`createI18n(catalogs, { fallback, detect })`** provides typed catalogs (`DeepStringRecord`) and a locale registry.
 - **`safeCsvCell(value)`** neutralizes cells that start with `= + - @ \t \r`.
+- **Decimal amounts:** `parseDecimal(raw, { decimalSeparator, groupSeparator })` and `parsePercent` read typed numbers under an explicit format (`numberFormatForLocale(locale)` derives it), never guessing separators; `computeLineAmounts`, `sumDecimals`, `roundDecimal` and `formatDecimal` do exact `BigInt` math on decimal strings with the same rounding as `papita.core.money`.
 - **`tokens.css`** holds the design token *roles* only (`--papita-ground`, `--papita-surface`, `--papita-ink`, `--papita-accent`, `--papita-ok/warn/block`, `--papita-line`, radii, shadows, motion). Brand values come from each app's `DESIGN.md` via Impeccable (installed at the framework's pinned standard version with `papita agents install impeccable`; see the `design` component guide and the `ui-heuristics` skill in [agents.md](agents.md#impeccable-alignment)).
 
 ## `@papita/next-bff` (peer dependency: `next >=16`)
@@ -58,6 +59,7 @@ Session cookie and redirect helpers:
 ## `@papita/ui` (peer dependencies: `react >=19`, `@papita/web-core`)
 
 - Accessible primitives built on the token roles: `Button` (variants), `IconButton`, `Input`, `FormField` (automatic label/id/description wiring), `Dialog` (focus trap, Esc to close, focus restore, scroll lock), `StatusNotice` (live region), `ErrorPanel` (shows the correlation id), `FocusAlert`, `ErrorBoundary` fallback.
+- Data tables: `DataTable` (column order and visibility from `useTablePreferences`, footer totals, compact and editable variants, focusable scroll region), `NumberCellInput` (text input with `inputMode="decimal"`, Enter to commit, dirty and invalid states), `CalculatedCell`, `TableColumnsMenu` (show, hide and reorder columns) and `TablePagination` / `paginateRows`.
 - No Tailwind dependency: classes are prefixed `papita-` and styles come from `ui.css`, which reads `tokens.css`. Apps may layer Tailwind or shadcn on top.
 
 ## `browser-cli-bridge` (opt-in; highest risk)
