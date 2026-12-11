@@ -1,0 +1,26 @@
+# Lab overlay for deploy/scripts/papita-deploy.sh:
+#   helm upgrade --install -f values.yaml -f values.dev.yaml
+# Pin the digests of the images you pushed for the lab (never a mutable tag).
+environment: dev
+
+components:
+  api:
+    image:
+      tag: "0.0.0-dev"
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+{%- if frontend_profile != "none" %}
+  web:
+    image:
+      tag: "0.0.0-dev"
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+{%- endif %}
+
+# The lab has no secret store: the Secret is created by `papita-deploy.sh secrets FILE`.
+# Remove existingSecret if your lab runs External Secrets.
+externalSecrets:
+  secrets:
+    app-runtime:
+      existingSecret: {{ project_slug }}-dev-runtime
+
+ingress:
+  host: {{ project_slug }}.lab.example.internal

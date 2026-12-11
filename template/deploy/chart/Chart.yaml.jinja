@@ -1,0 +1,17 @@
+apiVersion: v2
+name: {{ project_slug }}
+description: {{ description }}
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: papita-app-lib
+{%- if framework_root %}
+    # The in-repo example renders against the framework checkout it lives in.
+    version: ">=0.1.0-0"
+    repository: file://../../{{ framework_root }}/charts/papita-app-lib
+{%- else %}
+    # Vendored by scripts/vendor-chart.sh from the framework tag; commit vendor/ and Chart.lock.
+    version: "{{ framework_version }}"
+    repository: file://vendor/papita-app-lib
+{%- endif %}

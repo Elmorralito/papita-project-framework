@@ -1,0 +1,105 @@
+{%- set p = env_prefix -%}
+# Local development stack: docker compose up --build (or make up).
+# Every port binds to 127.0.0.1. Passwords and secrets come from .env (cp .env.example .env);
+# compose refuses to start while one is missing.
+name: {{ project_slug }}
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+
+x-backend: &backend
+  <<: *hardening
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  image: {{ project_slug }}-api:dev
+  environment:
+    {{ p }}ENVIRONMENT: local
+    {{ p }}LOG_JSON: "false"
+    {{ p }}SESSION_SECRET: ${APP_SESSION_SECRET:?set APP_SESSION_SECRET in .env}
+{%- if use_postgres %}
+    {{ p }}DATABASE_URL: postgresql+psycopg://{{ package_name }}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}@postgres:5432/{{ package_name }}
+{%- endif %}
+{%- if use_redis %}
+    {{ p }}REDIS_URL: redis://:${VALKEY_PASSWORD:?set VALKEY_PASSWORD in .env}@valkey:6379/0
+{%- endif %}
+
+services:
+{%- if use_postgres %}
+  postgres:
+    image: docker.io/library/postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+    environment:
+      POSTGRES_DB: {{ package_name }}
+      POSTGRES_USER: {{ package_name }}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256 --auth-local=scram-sha-256
+    ports: ["127.0.0.1:5432:5432"]
+    volumes: [postgres-data:/var/lib/postgresql/data]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U {{ package_name }} -d {{ package_name }}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+{%- endif %}
+{%- if use_redis %}
+
+  valkey:
+    image: docker.io/valkey/valkey:8-alpine@sha256:bed06242130285d540e3ab29a3a4128b72a05aeef0753d89320d5c1bd9a3998f
+    # The password reaches valkey through its stdin config, never its command line.
+    command:
+      - sh
+      - -c
+      - >-
+        printf 'requirepass "%s"\n' "$$VALKEY_PASSWORD" |
+        valkey-server - --protected-mode yes --maxmemory-policy noeviction --appendonly yes
+    environment:
+      VALKEY_PASSWORD: ${VALKEY_PASSWORD:?set VALKEY_PASSWORD in .env}
+    ports: ["127.0.0.1:6379:6379"]
+    volumes: [valkey-data:/data]
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: ["CMD-SHELL", "REDISCLI_AUTH=\"$$VALKEY_PASSWORD\" valkey-cli ping | grep -q PONG"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+{%- endif %}
+{%- if use_postgres %}
+
+  migrate:
+    <<: *backend
+    command: [migrate]
+    restart: "no"
+    depends_on:
+      postgres:
+        condition: service_healthy
+{%- endif %}
+
+  api:
+    <<: *backend
+    command: [api]
+    ports: ["127.0.0.1:8000:8000"]
+{%- if use_postgres or use_redis %}
+    depends_on:
+{%- if use_postgres %}
+      migrate:
+        condition: service_completed_successfully
+{%- endif %}
+{%- if use_redis %}
+      valkey:
+        condition: service_healthy
+{%- endif %}
+{%- endif %}
+{%- if use_postgres or use_redis %}
+
+volumes:
+{%- if use_postgres %}
+  postgres-data:
+{%- endif %}
+{%- if use_redis %}
+  valkey-data:
+{%- endif %}
+{%- endif %}

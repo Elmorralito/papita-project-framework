@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "papita-app-example values",
+  "title": "papita-app-lib values",
   "description": "Structural checks: unknown keys are rejected at every known level, image digests must be sha256:<64 hex>, the tag latest is refused, and names, label keys/values, PDB budgets and quantities must match their Kubernetes format (so no value can carry a newline into a manifest). papita-app-lib still enforces every security rule with explicit error messages, also for charts without this schema.",
   "type": "object",
   "additionalProperties": false,

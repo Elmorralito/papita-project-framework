@@ -1,0 +1,143 @@
+# Copier template for an app repository on the papita framework.
+#   copier copy --trust=false gh:Elmorralito/papita-project-framework --vcs-ref vX.Y.Z <dir>
+#   copier update            # later, inside the generated repository
+_min_copier_version: "9.4"
+_subdirectory: template
+_templates_suffix: .jinja
+_answers_file: .copier-answers.yml
+_exclude:
+  - "**/__pycache__"
+  - "**/.DS_Store"
+
+project_name:
+  type: str
+  help: Human-readable name of the app
+  validator: >-
+    {% if not (project_name | regex_search('^[A-Za-z][A-Za-z0-9 ._-]{1,62}$')) %}
+    Use 2-63 letters, digits, spaces, dots, dashes or underscores, starting with a letter.
+    {% endif %}
+
+project_slug:
+  type: str
+  help: Repository, chart, image and Kubernetes name (lowercase, dashes)
+  default: "{{ project_name | lower | replace(' ', '-') | replace('_', '-') | replace('.', '-') }}"
+  validator: >-
+    {% if not (project_slug | regex_search('^[a-z][a-z0-9-]{1,38}[a-z0-9]$')) %}
+    Use 3-40 lowercase letters, digits and dashes, starting with a letter.
+    {% endif %}
+
+package_name:
+  type: str
+  help: Python import package of the backend
+  default: "{{ project_slug | replace('-', '_') }}"
+  validator: >-
+    {% if not (package_name | regex_search('^[a-z][a-z0-9_]{1,38}[a-z0-9]$')) %}
+    Use 3-40 lowercase letters, digits and underscores, starting with a letter.
+    {% endif %}
+
+description:
+  type: str
+  help: One-line description
+  default: "{{ project_name }} service"
+  validator: >-
+    {% if description | length > 200 or '\n' in description %}
+    Keep it to one line of at most 200 characters.
+    {% endif %}
+
+owner:
+  type: str
+  help: GitHub owner (user or organization) that hosts the repository and the images
+  validator: >-
+    {% if not (owner | regex_search('^[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?$')) %}
+    Use a GitHub user or organization name.
+    {% endif %}
+
+client_id:
+  type: str
+  help: Client id label (papita.io/client) and app registry key in your GitOps repository
+  default: "{{ project_slug }}"
+  validator: >-
+    {% if not (client_id | regex_search('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')) %}
+    Use a Kubernetes label value: lowercase letters, digits and dashes.
+    {% endif %}
+
+env_prefix:
+  type: str
+  help: Prefix of the backend's environment variables
+  default: "{{ package_name | upper }}_"
+  validator: >-
+    {% if not (env_prefix | regex_search('^[A-Z][A-Z0-9_]{1,30}_$')) %}
+    Use uppercase letters, digits and underscores, ending with an underscore.
+    {% endif %}
+
+framework_version:
+  type: str
+  help: Framework release to depend on (SemVer, without the leading v)
+  default: "0.1.0"
+  validator: >-
+    {% if not (framework_version | regex_search('^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$')) %}
+    Use a SemVer version such as 1.2.3.
+    {% endif %}
+
+framework_commit:
+  type: str
+  help: >-
+    Commit SHA of the framework tag v{{ framework_version }}; the generated workflows pin the
+    reusable workflows to it. Leave the zeros to fill it in later.
+  default: "0000000000000000000000000000000000000000"
+  validator: >-
+    {% if not (framework_commit | regex_search('^([0-9a-f]{40}|[0-9a-f]{64})$')) %}
+    Use the full commit SHA (40 hex characters, or 64 for a SHA-256 repository).
+    {% endif %}
+
+python_version:
+  type: str
+  help: Python version of the backend image
+  choices: ["3.12", "3.13", "3.14"]
+  default: "3.14"
+
+frontend_profile:
+  type: str
+  help: Frontend profile
+  choices:
+    "Next.js with a backend-for-frontend (server-held session)": next-bff
+    "Vite single-page app served by nginx (API cookie session)": vite-spa
+    "No frontend": none
+  default: next-bff
+
+use_postgres:
+  type: bool
+  help: Use PostgreSQL (SQLAlchemy, Alembic migrations, row-level security helpers)?
+  default: true
+
+tenancy:
+  type: str
+  help: Tenancy model
+  when: "{{ use_postgres }}"
+  choices:
+    "Multi-tenant (shared tables isolated by row-level security)": multi
+    "Single owner": single_owner
+  default: multi
+
+use_redis:
+  type: bool
+  help: Use Redis-compatible storage (idempotency, rate limits, sessions)?
+  default: false
+
+# Not asked. The in-repo example passes the framework checkout (a path relative to the generated
+# repository root) so it builds against this tree instead of a release.
+framework_root:
+  type: str
+  when: false
+  default: ""
+
+_message_after_copy: |
+  Generated {{ project_name }}. Next steps (see README.md):
+    1. git init && git add -A
+    2. cd backend && poetry lock && ../scripts/export-requirements.sh
+    3. ./scripts/vendor-chart.sh   # vendors papita-app-lib v{{ framework_version }}
+    4. papita agents init --root . && papita agents verify --root .
+    5. cp .env.example .env, fill in local development values, then: make up
+  {%- if framework_commit | regex_search('^0+$') %}
+    6. Record the commit of v{{ framework_version }}: copier update --data framework_commit=<sha>
+  {%- endif %}

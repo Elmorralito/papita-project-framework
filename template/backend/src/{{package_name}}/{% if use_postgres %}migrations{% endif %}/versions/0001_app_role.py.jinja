@@ -1,0 +1,28 @@
+"""Create the row-level security app role and let the migration user switch to it.
+
+Revision ID: 0001
+Revises:
+Create Date: 2026-01-01
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+
+from papita.data.migrations import create_app_role
+
+from {{ package_name }}.infrastructure.database import TENANCY
+
+revision: str = "0001"
+down_revision: str | None = None
+branch_labels: str | Sequence[str] | None = None
+depends_on: str | Sequence[str] | None = None
+
+
+def upgrade() -> None:
+    """Create the non-owner role the app connects as, so row-level security applies to it."""
+    create_app_role(TENANCY.app_role, member="current_user")
+
+
+def downgrade() -> None:
+    """The role may own grants in other databases; drop it by hand if it must go."""

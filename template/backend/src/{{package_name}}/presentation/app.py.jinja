@@ -1,0 +1,56 @@
+"""App factory: wires settings, error mapping, readiness checks and routers."""
+
+from __future__ import annotations
+{% if use_redis %}
+import redis
+{%- endif %}
+from fastapi import FastAPI
+from papita.core import ErrorRegistry
+from papita.core.logging import configure_logging
+{%- if use_postgres %}
+from papita.data import build_engine
+{%- endif %}
+from papita.web import HealthRegistry, create_app
+
+from {{ package_name }} import __version__
+from {{ package_name }}.domain.errors import DomainError
+from {{ package_name }}.infrastructure import health as checks
+from {{ package_name }}.presentation.routers import router
+from {{ package_name }}.settings import AppSettings, get_settings
+
+
+def build_app(settings: AppSettings | None = None) -> FastAPI:
+    """Build the ASGI app; tests pass their own settings."""
+    settings = settings or get_settings()
+    configure_logging(
+        service=settings.service_name,
+        environment=settings.environment.value,
+        level=settings.log_level,
+        json_output=settings.log_json,
+    )
+
+    errors = ErrorRegistry()
+    errors.register(DomainError, http_status=422, code="DOMAIN_RULE_VIOLATED")
+
+    health = HealthRegistry()
+{%- if use_postgres %}
+    engine = build_engine(settings.database_url, application_name=settings.service_name)
+    health.add("database", checks.database_check(engine))
+{%- endif %}
+{%- if use_redis %}
+    client = redis.Redis.from_url(
+        settings.redis_url.get_secret_value(), socket_timeout=2, socket_connect_timeout=2
+    )
+    health.add("redis", checks.redis_check(client))
+{%- endif %}
+{%- if not use_postgres and not use_redis %}
+    health.add("self", checks.always_ready())
+{%- endif %}
+
+    return create_app(
+        settings,
+        routers=[router],
+        health=health,
+        error_registry=errors,
+        version=__version__,
+    )
