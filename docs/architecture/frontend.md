@@ -11,14 +11,14 @@ There are two profiles, and they share the same TypeScript core. Both live in a 
 
 - **`createApiClient({ baseUrl, fetch?, onUnauthorized?, headers? })`:**
   - always sends `credentials: "same-origin"` and `X-Requested-With`;
-  - attaches an `Idempotency-Key` to unsafe methods, generated **once per logical submit** via `withIdempotency()` and reused on retries;
+  - sends the caller-supplied `Idempotency-Key` on unsafe methods; the caller generates it **once per logical submit** (`withIdempotency()` / `generateIdempotencyKey()`) and reuses it on retries;
   - parses the error envelope into `ApiError { status, errorCode, message, details, correlationId }`;
   - supports blob downloads with the filename taken from `Content-Disposition`.
 - **`mapServerErrors(details)`** turns backend validation `details` into form field errors (react-hook-form compatible).
 - **`createQueryKeys(scope)`** builds query keys, scoped by tenant and principal so caches never cross users.
 - **`createI18n(catalogs, { fallback, detect })`** provides typed catalogs (`DeepStringRecord`) and a locale registry.
 - **`safeCsvCell(value)`** neutralizes cells that start with `= + - @ \t \r`.
-- **`tokens.css`** holds the design token *roles* only (`--papita-ground`, `--papita-surface`, `--papita-ink`, `--papita-accent`, `--papita-ok/warn/block`, `--papita-line`, radii, shadows, motion). Brand values come from each app's `DESIGN.md` via Impeccable.
+- **`tokens.css`** holds the design token *roles* only (`--papita-ground`, `--papita-surface`, `--papita-ink`, `--papita-accent`, `--papita-ok/warn/block`, `--papita-line`, radii, shadows, motion). Brand values come from each app's `DESIGN.md` via Impeccable (installed at the framework's pinned standard version with `papita agents install impeccable`; see the `design` component guide and the `ui-heuristics` skill in [agents.md](agents.md#impeccable-alignment)).
 
 ## `@papita/next-bff` (peer dependency: `next >=16`)
 
@@ -37,7 +37,7 @@ Session cookie and redirect helpers:
 - `setSessionCookie` / `clearSessionCookie` use the `__Host-` prefix, `Secure` by default (off only when `NODE_ENV !== "production"` **and** `PAPITA_INSECURE_COOKIES=1`), `SameSite=Strict`, and a clamped max-age.
 - `isTrustedSameOrigin(request)` checks `Sec-Fetch-Site`, then Origin, then Referer.
 - `safeRedirectPath(next)` rejects protocol-relative paths, backslashes, control characters and API targets.
-- `sealedCookie<T>(name, { secret, path, maxAge, guard })` is HMAC-SHA256 with constant-time compare and expiry. Apps use this single implementation instead of hand-rolled signed cookies.
+- `sealedCookie<T>(name, { secret, previousSecrets?, maxAgeSeconds, guard, encrypt? })` is HMAC-SHA256 (or AES-256-GCM with `encrypt: true`) with constant-time compare, expiry and key rotation; the cookie path is set when writing it. Apps use this single implementation instead of hand-rolled signed cookies.
 - `pkce()` returns `{ verifier, challenge }`; `randomToken()` and `timingSafeEqual()` are also provided.
 
 **`createAuthProxy({ publicPaths, loginPath, csp })`** is for Next 16 `proxy.ts`. It:

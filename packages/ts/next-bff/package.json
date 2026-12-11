@@ -1,0 +1,39 @@
+{
+  "name": "@papita/next-bff",
+  "version": "0.1.0",
+  "description": "Hardened BFF proxy, session cookies, CSRF, safe redirects, sealed cookies, PKCE and CSP for Next.js.",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "author": "Elmorralito",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Elmorralito/papita-project-framework.git",
+    "directory": "packages/ts/next-bff"
+  },
+  "bugs": {
+    "url": "https://github.com/Elmorralito/papita-project-framework/issues"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "next": ">=16"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    }
+  }
+}
