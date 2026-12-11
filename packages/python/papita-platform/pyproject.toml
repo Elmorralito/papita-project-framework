@@ -1,0 +1,131 @@
+[project]
+name = "papita-platform"
+version = "0.1.0"
+description = "Papita platform framework: secure building blocks for FastAPI services on Kubernetes and Proxmox VE."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.12,<4"
+classifiers = [
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Framework :: FastAPI",
+    "Typing :: Typed",
+]
+dependencies = [
+    "pydantic>=2.10,<3",
+    "pydantic-settings>=2.7,<3",
+]
+
+[project.optional-dependencies]
+fastapi = ["fastapi>=0.115", "starlette>=0.41"]
+metrics = ["prometheus-client>=0.21"]
+sqlalchemy = ["sqlalchemy>=2.0.36,<3", "alembic>=1.14"]
+postgres = ["psycopg[binary]>=3.2"]
+auth = ["pyjwt[crypto]>=2.10", "argon2-cffi>=23.1"]
+redis = ["redis>=5.2"]
+ai = ["httpx>=0.28"]
+crypto = ["cryptography>=44"]
+hatchet = ["hatchet-sdk>=1.46,<2"]
+mcp = ["mcp>=1.9"]
+all = [
+    "fastapi>=0.115",
+    "starlette>=0.41",
+    "prometheus-client>=0.21",
+    "sqlalchemy>=2.0.36,<3",
+    "alembic>=1.14",
+    "psycopg[binary]>=3.2",
+    "pyjwt[crypto]>=2.10",
+    "argon2-cffi>=23.1",
+    "redis>=5.2",
+    "httpx>=0.28",
+    "cryptography>=44",
+    "mcp>=1.9",
+]
+
+[project.scripts]
+papita = "papita.cli.main:main"
+
+[project.entry-points.pytest11]
+papita = "papita.testing.pytest_plugin"
+
+[build-system]
+requires = ["poetry-core>=2.0"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.poetry]
+packages = [{ include = "papita", from = "src" }]
+
+[tool.poetry.group.dev.dependencies]
+pytest = ">=8.3"
+pytest-cov = ">=6.0"
+pytest-asyncio = ">=0.25"
+fakeredis = { version = ">=2.26", extras = ["lua"] }
+testcontainers = { version = ">=4.9", extras = ["postgres"] }
+ruff = ">=0.8"
+mypy = ">=1.14"
+interrogate = ">=1.7"
+types-requests = "*"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers --import-mode=importlib"
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+markers = [
+    "postgres: needs a real PostgreSQL (Testcontainers or PAPITA_TEST_DATABASE_URL)",
+]
+filterwarnings = ["error::pytest.PytestUnraisableExceptionWarning"]
+
+[tool.coverage.run]
+branch = true
+source = ["papita"]
+# Run as `coverage run -m pytest`: the pytest11 plugin imports papita before pytest-cov starts.
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 80
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError", "\\.\\.\\."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "SIM", "S", "BLE", "C4", "PT", "RET", "RUF", "PL", "N", "ASYNC", "TRY"]
+ignore = [
+    "PLR0913",  # explicit keyword-only configuration objects are intentional
+    "PLR2004",  # magic values in protocol constants are clearer inline
+    "TRY003",   # contextual error messages
+    "S101",     # asserts are used in tests only (see per-file ignores)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "PLR2004", "S608", "BLE001", "PLC0415", "PT011", "PT018", "N818", "E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["papita"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+mypy_path = "src"
+packages = ["papita"]
+warn_unused_ignores = true
+plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["hatchet_sdk.*", "mcp.*", "testcontainers.*", "fakeredis.*", "prometheus_client.*"]
+ignore_missing_imports = true
+
+[tool.interrogate]
+fail-under = 80
+ignore-init-method = true
+ignore-init-module = true
+ignore-magic = true
+ignore-private = true
+ignore-semiprivate = true
+ignore-nested-functions = true
+exclude = ["tests"]
