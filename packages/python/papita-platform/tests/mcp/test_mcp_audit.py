@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from papita.mcp import GENESIS_HASH, AuditChainError, AuditLog, verify_chain
+from papita.mcp import _fs as fs_mod
 from papita.mcp import audit as audit_mod
 from papita.mcp.audit import entry_hash
 
@@ -64,6 +65,32 @@ class TestAppend:
         link.symlink_to(target)
         with pytest.raises(OSError):
             AuditLog(link, fsync=False).append(actor="a", tool="t", tool_class="write", args={}, outcome="ok")
+
+    @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
+    @pytest.mark.parametrize(
+        ("mode", "allowed"), [(0o750, True), (0o755, True), (0o770, False), (0o702, False)]
+    )
+    def test_directory_must_not_be_group_or_world_writable(
+        self, tmp_path: Path, mode: int, allowed: bool
+    ) -> None:
+        directory = tmp_path / "logs"
+        directory.mkdir()
+        directory.chmod(mode)
+        log = _log(tmp_path)
+        if allowed:
+            _append(log, n=1)
+            return
+        with pytest.raises(PermissionError, match="group/other"):
+            _append(log, n=1)
+        assert not log.path.exists()
+
+    @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
+    def test_foreign_owned_directory_is_refused(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(fs_mod.os, "geteuid", lambda: os.stat(tmp_path).st_uid + 1)
+        with pytest.raises(PermissionError, match="not owned"):
+            _append(_log(tmp_path), n=1)
 
     def test_secrets_are_redacted(self, tmp_path: Path) -> None:
         log = _log(tmp_path)

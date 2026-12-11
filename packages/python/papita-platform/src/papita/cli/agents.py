@@ -7,14 +7,17 @@ hash for every managed file in ``agents.lock.json``, and ``verify`` reports drif
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
+import tempfile
 import tomllib
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from importlib.resources import files
 from importlib.resources.abc import Traversable
@@ -27,8 +30,12 @@ PROJECT_FILE = ".papita/project.toml"
 LOCK_FILE = "agents.lock.json"
 HARNESSES = ("cursor", "claude", "codex")
 HOOK_SCRIPT = ".cursor/hooks/papita_hooks.py"
+CLAUDE_ADAPTER = ".cursor/CLAUDE.md"
+CLAUDE_SKILLS = ".claude/skills"
 _HOOK_MARK = "papita_hooks.py"
 _PY_IMPORT = re.compile(r"^\s*(?:from|import)\s+papita\.([a-z_]+)", re.MULTILINE)
+_PY_FROM_IMPORT = re.compile(r"^\s*from\s+papita\s+import\s+(\([^)]*\)|[^\n#]*)", re.MULTILINE)
+_PY_PLAIN_IMPORT = re.compile(r"^\s*import\s+([^\n#]+)", re.MULTILINE)
 _SKIP_DIRS = frozenset({".git", ".venv", "venv", "node_modules", "dist", "build", ".tmp", "__pycache__"})
 
 PROJECT_TEMPLATE = """\
@@ -143,21 +150,44 @@ def _node_dependencies(root: Path, rels: Iterable[str]) -> set[str]:
     return deps
 
 
+def python_modules(text: str) -> set[str]:
+    """Framework modules imported by Python source (``import papita.x``, ``from papita import x, y``)."""
+    found = set(_PY_IMPORT.findall(text))
+    for group in _PY_FROM_IMPORT.findall(text):
+        for item in group.strip().strip("()").replace("\\\n", " ").split(","):
+            words = item.split()
+            if words and re.fullmatch(r"[a-z_]+", words[0]):
+                found.add(words[0])
+    for group in _PY_PLAIN_IMPORT.findall(text):
+        for item in group.split(","):
+            match = re.match(r"\s*papita\.([a-z_]+)", item)
+            if match:
+                found.add(match.group(1))
+    return found
+
+
+def _path_detected(pattern: str, rels: Sequence[str], rel_set: set[str]) -> bool:
+    """``pattern`` is an exact repo-relative path or a glob such as ``*/alembic/env.py``."""
+    if any(char in pattern for char in "*?["):
+        return any(fnmatch.fnmatchcase(rel, pattern) for rel in rels)
+    return pattern in rel_set
+
+
 def detect(root: Path, manifest: Mapping[str, Any]) -> tuple[list[str], list[str]]:
     """Detect stack packs and components used by the repo at ``root``."""
     rels = _repo_files(root)
-    names = {Path(rel).name for rel in rels}
+    rel_set = set(rels)
     node_deps = _node_dependencies(root, rels)
     py_modules: set[str] = set()
     for rel in rels:
         if rel.endswith(".py"):
-            py_modules.update(_PY_IMPORT.findall(_read(root, rel)))
+            py_modules.update(python_modules(_read(root, rel)))
 
     stack = []
     for name, spec in manifest.get("stack", {}).items():
         if (
             spec.get("always")
-            or any(Path(d).name in names or d in rels for d in spec.get("detect", []))
+            or any(_path_detected(d, rels, rel_set) for d in spec.get("detect", []))
             or spec.get("node_dependency") in node_deps
         ):
             stack.append(name)
@@ -188,6 +218,8 @@ def _as_list(value: Any, what: str) -> list[str]:
 def select(root: Path, manifest: Mapping[str, Any], project: Mapping[str, Any]) -> Selection:
     """Resolve the selection from ``[agents]`` settings plus detection."""
     agents = project.get("agents", {})
+    if not isinstance(agents, dict):
+        raise AgentsError(f"[agents] in {PROJECT_FILE} must be a table")
     harnesses = _as_list(agents.get("harnesses", ["cursor"]), "harnesses")
     unknown = sorted(set(harnesses) - set(HARNESSES))
     if unknown:
@@ -266,7 +298,7 @@ def render_files(manifest: Mapping[str, Any], selection: Selection) -> dict[str,
                 data = data.decode().replace("{{component_index}}", index).encode()
             out[f".cursor/skills/{skill}/{rel}"] = data
     out[HOOK_SCRIPT] = pack.joinpath("hooks", "papita_hooks.py").read_bytes()
-    out[".cursor/CLAUDE.md"] = _claude_adapter(manifest, selection).encode()
+    out[CLAUDE_ADAPTER] = _claude_adapter(manifest, selection).encode()
     return out
 
 
@@ -296,8 +328,13 @@ def _claude_adapter(manifest: Mapping[str, Any], selection: Selection) -> str:
 
 
 def _hook(check: str, harness: str, **extra: Any) -> dict[str, Any]:
-    entry: dict[str, Any] = {"command": f"python3 {HOOK_SCRIPT} {check} --harness {harness}", **extra}
-    return entry
+    if harness == "claude":
+        # Claude Code may run hooks from a subdirectory; Cursor runs project hooks from the root.
+        project = '"$CLAUDE_PROJECT_DIR"'
+        command = f"python3 {project}/{HOOK_SCRIPT} {check} --harness claude --root {project}"
+    else:
+        command = f"python3 {HOOK_SCRIPT} {check} --harness {harness}"
+    return {"command": command, **extra}
 
 
 def cursor_hooks() -> dict[str, list[dict[str, Any]]]:
@@ -323,11 +360,11 @@ def claude_hooks() -> dict[str, list[dict[str, Any]]]:
     return {
         "SessionStart": [group(None, "session-start", 10)],
         "PreToolUse": [
-            group("Read", "read-guard", 5),
+            group("Read|Grep|Glob|NotebookRead", "read-guard", 5),
             group("Bash", "shell-gate", 5),
             group("mcp__.*", "mcp-gate", 5),
         ],
-        "PostToolUse": [group("Write|Edit|MultiEdit", "post-edit", 10)],
+        "PostToolUse": [group("Write|Edit|MultiEdit|NotebookEdit", "post-edit", 10)],
     }
 
 
@@ -335,11 +372,38 @@ def _is_ours(entry: Any) -> bool:
     return _HOOK_MARK in json.dumps(entry)
 
 
+def hook_section(data: Mapping[str, Any], name: str) -> dict[str, list[Any]]:
+    """The ``hooks`` object of a hooks/settings file, checked to map each event to a list."""
+    hooks = data.get("hooks", {})
+    if not isinstance(hooks, dict):
+        raise AgentsError(f"{name}: 'hooks' must be a JSON object")
+    for event, entries in hooks.items():
+        if not isinstance(entries, list):
+            raise AgentsError(f"{name}: hooks.{event} must be a JSON list")
+    return hooks
+
+
+def filter_hook_entries(entries: Iterable[Any], drop: Callable[[Any], bool]) -> list[Any]:
+    """Drop matching hooks; Claude groups are filtered per inner hook and kept while non-empty."""
+    kept = []
+    for entry in entries:
+        inner = entry.get("hooks") if isinstance(entry, dict) else None
+        if isinstance(inner, list):
+            remaining = [hook for hook in inner if not drop(hook)]
+            if remaining:
+                kept.append(entry if len(remaining) == len(inner) else {**entry, "hooks": remaining})
+        elif not drop(entry):
+            kept.append(entry)
+    return kept
+
+
 def merge_hooks(existing: Mapping[str, Any], ours: Mapping[str, list[dict[str, Any]]]) -> dict[str, Any]:
     """Replace the framework's hook entries and keep everyone else's, per event."""
     merged: dict[str, Any] = {}
     for event, entries in existing.items():
-        kept = [entry for entry in entries if not _is_ours(entry)] if isinstance(entries, list) else entries
+        if not isinstance(entries, list):
+            raise AgentsError(f"hooks.{event} must be a JSON list")
+        kept = filter_hook_entries(entries, _is_ours)
         if kept:
             merged[event] = kept
     for event, entries in ours.items():
@@ -375,7 +439,13 @@ def lock_files(value: Any) -> dict[str, str]:
     if isinstance(value, dict):
         return {str(k): str(v) for k, v in value.items()}
     if isinstance(value, list):
-        return {str(item["path"]): str(item["sha256"]) for item in value if isinstance(item, dict)}
+        return {
+            item["path"]: item["sha256"]
+            for item in value
+            if isinstance(item, dict)
+            and isinstance(item.get("path"), str)
+            and isinstance(item.get("sha256"), str)
+        }
     return {}
 
 
@@ -389,14 +459,108 @@ def read_lock(root: Path) -> dict[str, Any]:
     return _load_json(root / LOCK_FILE)
 
 
-def _symlink(root: Path, link: str, target: str, result: SyncResult) -> None:
+def retired_skills(manifest: Mapping[str, Any] | None = None) -> list[str]:
+    """Skills earlier releases shipped (``[core].retired_skills``); sync may still clean them up."""
+    retired = (load_manifest() if manifest is None else manifest).get("core", {}).get("retired_skills", [])
+    if not isinstance(retired, list) or not all(
+        isinstance(skill, str) and re.fullmatch(r"\w[\w.-]*", skill) for skill in retired
+    ):
+        raise AgentsError("manifest [core].retired_skills must be a list of skill names")
+    return list(retired)
+
+
+def managed_prefixes() -> tuple[str, ...]:
+    """Directory prefixes the framework may write or delete under (rules, current and retired skills)."""
+    skills = {item.name for item in pack_root().joinpath("skills").iterdir() if item.is_dir()}
+    skills.update(retired_skills())
+    return (".cursor/rules/papita/", *(f".cursor/skills/{skill}/" for skill in sorted(skills)))
+
+
+MANAGED_FILES = (HOOK_SCRIPT, CLAUDE_ADAPTER)
+
+
+def check_rel_path(root: Path, rel: Any, prefixes: Sequence[str], exact: Sequence[str] = ()) -> str:
+    """Return ``rel`` if it is a safe repo-relative path under ``prefixes`` (or in ``exact``)."""
+    if not isinstance(rel, str) or not rel:
+        raise AgentsError(f"refusing invalid managed path {rel!r}")
+    parts = rel.split("/")
+    if "\\" in rel or rel.startswith("/") or re.match(r"[A-Za-z]:", rel) or {"", ".", ".."} & set(parts):
+        raise AgentsError(f"refusing unsafe managed path {rel!r}")
+    if rel not in exact and not rel.startswith(tuple(prefixes)):
+        raise AgentsError(f"refusing {rel!r}: it is outside the paths papita manages")
+    try:
+        (root / rel).parent.resolve().relative_to(root.resolve())
+    except ValueError as exc:
+        raise AgentsError(f"refusing {rel!r}: it resolves outside the repository") from exc
+    return rel
+
+
+def check_no_symlinked_parent(root: Path, rel: str) -> None:
+    """Refuse ``rel`` when any directory between ``root`` and it is a symlink."""
+    current = root
+    for part in rel.split("/")[:-1]:
+        current = current / part
+        if current.is_symlink():
+            raise AgentsError(f"refusing to touch {rel}: {current.relative_to(root).as_posix()} is a symlink")
+
+
+def _new_file_mode() -> int:
+    mask = os.umask(0)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
+def safe_write(
+    root: Path, rel: str, data: bytes, *, mode: int | None = None, replace_symlink: bool = False
+) -> None:
+    """Write ``root/rel`` atomically (temp file + ``os.replace``) without following symlinks."""
+    check_no_symlinked_parent(root, rel)
+    path = root / rel
+    if path.is_symlink() and not replace_symlink:
+        raise AgentsError(f"refusing to write {rel}: it is a symlink")
+    if mode is None:
+        mode = (
+            stat.S_IMODE(path.lstat().st_mode)
+            if path.is_file() and not path.is_symlink()
+            else _new_file_mode()
+        )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+            os.fchmod(handle.fileno(), mode)
+        os.replace(tmp, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(tmp)
+        raise
+
+
+def _symlink(
+    root: Path, link: str, target: str, result: SyncResult, *, adopt: bool, skipped: set[str]
+) -> None:
+    """Point ``link`` at ``target``; a foreign symlink there is kept as unadopted unless ``adopt``."""
+    check_no_symlinked_parent(root, link)
     path = root / link
     if path.is_symlink():
-        if os.readlink(path) == target:
+        current = os.readlink(path)
+        if current == target:
+            return
+        if not adopt:
+            skipped.add(link)
+            result.kept.append(link)
+            result.notes.append(
+                f"{link} is a symlink to {current} that papita did not create; left untouched "
+                "(sync with adopt to point it at the framework copy)"
+            )
             return
         path.unlink()
+        result.notes.append(f"{link} pointed at {current}; adopted and relinked")
     elif path.exists():
-        result.notes.append(f"{link} exists and is not a symlink; left untouched")
+        skipped.add(link)
+        result.kept.append(link)
+        result.notes.append(f"{link} exists and is not a symlink; left untouched (move it away to link it)")
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     path.symlink_to(target)
@@ -410,10 +574,16 @@ def _apply_files(
     result: SyncResult,
     *,
     dry_run: bool,
-) -> None:
+    adopt: bool,
+) -> set[str]:
+    """Write planned files and remove stale ones; return project files left alone at managed paths."""
+    prefixes = managed_prefixes()
+    for rel in sorted({*previous, *planned}):
+        check_rel_path(root, rel, prefixes, MANAGED_FILES)
+        check_no_symlinked_parent(root, rel)
     for rel in sorted(set(previous) - set(planned)):
         path = root / rel
-        if not path.is_file():
+        if path.is_symlink() or not path.is_file():
             continue
         if _sha(path.read_bytes()) == previous[rel]:
             result.removed.append(rel)
@@ -422,97 +592,234 @@ def _apply_files(
         else:
             result.kept.append(rel)
             result.notes.append(f"{rel} is no longer managed but was edited; left in place")
+    skipped: set[str] = set()
     for rel, data in planned.items():
         path = root / rel
-        current = path.read_bytes() if path.is_file() else None
+        exists = os.path.lexists(path)
+        current = path.read_bytes() if exists and path.is_file() and not path.is_symlink() else None
         if current == data:
             continue
-        if current is not None and rel in previous and _sha(current) != previous[rel]:
+        if exists and rel not in previous:
+            if not adopt:
+                skipped.add(rel)
+                result.kept.append(rel)
+                result.notes.append(
+                    f"{rel} already exists and was not installed by papita; left untouched "
+                    "(sync with adopt to replace it with the framework copy)"
+                )
+                continue
+            result.notes.append(f"{rel} was not installed by papita; adopted and overwritten")
+        elif exists and (current is None or _sha(current) != previous[rel]):
             result.notes.append(f"{rel} had local edits; overwritten (move project rules to rules/project/)")
         result.written.append(rel)
         if not dry_run:
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_bytes(data)
-            if rel == HOOK_SCRIPT:
-                path.chmod(0o755)
+            safe_write(root, rel, data, mode=0o755 if rel == HOOK_SCRIPT else None, replace_symlink=True)
+    return skipped
+
+
+def _check_json_target(root: Path, rel: str) -> None:
+    check_no_symlinked_parent(root, rel)
+    if (root / rel).is_symlink():
+        raise AgentsError(f"refusing to write {rel}: it is a symlink")
+
+
+def _plan_harnesses(root: Path, selection: Selection) -> dict[str, str]:
+    """Merged hooks/settings JSON per enabled harness, validated before any file is written."""
+    planned: dict[str, str] = {}
+    targets = (
+        ("cursor", ".cursor/hooks.json", cursor_hooks()),
+        ("claude", ".claude/settings.json", claude_hooks()),
+    )
+    for harness, rel, ours in targets:
+        if harness not in selection.harnesses:
+            continue
+        _check_json_target(root, rel)
+        existing = _load_json(root / rel)
+        header = {"version": 1} if harness == "cursor" else {}
+        planned[rel] = _dump({**header, **existing, "hooks": merge_hooks(hook_section(existing, rel), ours)})
+    return planned
+
+
+def _check_hook_script(
+    root: Path, data: bytes, previous: Mapping[str, str], selection: Selection, *, adopt: bool
+) -> None:
+    """Refuse to wire the hooks to a script at ``HOOK_SCRIPT`` that papita did not install."""
+    if adopt or HOOK_SCRIPT in previous or not {"cursor", "claude"} & set(selection.harnesses):
+        return
+    path = root / HOOK_SCRIPT
+    if not os.path.lexists(path):
+        return
+    current = path.read_bytes() if path.is_file() and not path.is_symlink() else None
+    if current != data:
+        raise AgentsError(
+            f"{HOOK_SCRIPT} holds a file papita did not install, and the framework hooks would run it; "
+            "move it away, or sync with --adopt to replace it with the framework copy"
+        )
 
 
 def _apply_harnesses(
-    root: Path, manifest: Mapping[str, Any], selection: Selection, result: SyncResult
+    root: Path,
+    manifest: Mapping[str, Any],
+    selection: Selection,
+    texts: Mapping[str, str],
+    result: SyncResult,
+    *,
+    adopt: bool,
+    skipped: set[str],
+    skills_linked: bool,
 ) -> None:
-    if "cursor" in selection.harnesses:
-        hooks_path = root / ".cursor/hooks.json"
-        existing = _load_json(hooks_path)
-        merged = {"version": 1, **existing, "hooks": merge_hooks(existing.get("hooks", {}), cursor_hooks())}
-        _write_if_changed(hooks_path, _dump(merged), result, root)
+    if texts:
+        script = root / HOOK_SCRIPT
+        expected = pack_root().joinpath("hooks", "papita_hooks.py").read_bytes()
+        if script.is_symlink() or not script.is_file() or script.read_bytes() != expected:
+            raise AgentsError(f"{HOOK_SCRIPT} is not the framework copy; refusing to wire hooks to it")
+    for rel, text in texts.items():
+        _write_if_changed(root, rel, text, result)
     if "claude" in selection.harnesses:
-        settings_path = root / ".claude/settings.json"
-        existing = _load_json(settings_path)
-        merged = {**existing, "hooks": merge_hooks(existing.get("hooks", {}), claude_hooks())}
-        _write_if_changed(settings_path, _dump(merged), result, root)
-        for skill in selected_skills(manifest, selection):
-            _symlink(root, f".claude/skills/{skill}", f"../../.cursor/skills/{skill}", result)
-        _ensure_import(root / "CLAUDE.md", "@.cursor/CLAUDE.md", result, root)
+        for skill in () if skills_linked else selected_skills(manifest, selection):
+            target = f"../../.cursor/skills/{skill}"
+            _symlink(root, f"{CLAUDE_SKILLS}/{skill}", target, result, adopt=adopt, skipped=skipped)
+        for skill in () if skills_linked else retired_skills(manifest):
+            _unlink_retired_skill(root, skill, result)
+        _ensure_import(root, "CLAUDE.md", f"@{CLAUDE_ADAPTER}", result)
     if "codex" in selection.harnesses:
-        _symlink(root, "AGENTS.md", ".cursor/AGENTS.md", result)
+        _symlink(root, "AGENTS.md", ".cursor/AGENTS.md", result, adopt=adopt, skipped=skipped)
 
 
-def sync(root: Path, *, dry_run: bool = False) -> SyncResult:
-    """Render the agent pack into ``root`` and update the lock."""
+def _is_link_path(rel: str) -> bool:
+    return rel == "AGENTS.md" or rel.startswith(f"{CLAUDE_SKILLS}/")
+
+
+def _skills_dir_linked(root: Path) -> bool:
+    """Whether ``.claude/skills`` is itself a symlink to this repository's ``.cursor/skills``."""
+    path = root / CLAUDE_SKILLS
+    if not path.is_symlink() or (root / ".claude").is_symlink():
+        return False
+    if os.readlink(path).rstrip("/") != "../.cursor/skills":
+        return False
+    try:
+        path.resolve().relative_to(root.resolve())
+    except ValueError:
+        return False
+    return True
+
+
+def _plan_links(root: Path, manifest: Mapping[str, Any], selection: Selection) -> bool:
+    """Check every symlink sync would create or remove before anything is written.
+
+    Returns:
+        True when ``.claude/skills`` already links the whole ``.cursor/skills`` folder, so no
+        per-skill links are needed.
+    """
+    links: list[str] = []
+    skills_linked = "claude" in selection.harnesses and _skills_dir_linked(root)
+    if "claude" in selection.harnesses and not skills_linked:
+        skills = [*selected_skills(manifest, selection), *retired_skills(manifest)]
+        links.extend(f"{CLAUDE_SKILLS}/{skill}" for skill in skills)
+    if "codex" in selection.harnesses:
+        links.append("AGENTS.md")
+    for link in links:
+        check_no_symlinked_parent(root, link)
+    return skills_linked
+
+
+def _unlink_retired_skill(root: Path, skill: str, result: SyncResult) -> None:
+    link = f"{CLAUDE_SKILLS}/{skill}"
+    path = root / link
+    check_no_symlinked_parent(root, link)
+    if not path.is_symlink() or os.readlink(path) != f"../../.cursor/skills/{skill}":
+        return
+    skill_dir = root / ".cursor" / "skills" / skill
+    if skill_dir.is_dir() and any(item.is_file() for item in skill_dir.rglob("*")):
+        return
+    path.unlink()
+    result.removed.append(link)
+
+
+def sync(root: Path, *, dry_run: bool = False, adopt: bool = False) -> SyncResult:
+    """Render the agent pack into ``root`` and update the lock.
+
+    A file that already exists at a managed path but was never installed by papita is left
+    alone (and reported by ``verify``) unless ``adopt`` is true.
+    """
+    try:
+        return _sync(root, dry_run=dry_run, adopt=adopt)
+    except OSError as exc:
+        raise AgentsError(f"sync failed: {exc}") from exc
+
+
+def _sync(root: Path, *, dry_run: bool, adopt: bool) -> SyncResult:
     manifest = load_manifest()
     selection = select(root, manifest, load_project(root))
     planned = render_files(manifest, selection)
     result = SyncResult()
-    _apply_files(root, planned, lock_files(read_lock(root).get("files")), result, dry_run=dry_run)
+    _check_json_target(root, LOCK_FILE)
+    old_lock = read_lock(root)
+    previous = lock_files(old_lock.get("files"))
+    _check_hook_script(root, planned[HOOK_SCRIPT], previous, selection, adopt=adopt)
+    harness_texts = _plan_harnesses(root, selection)
+    skills_linked = _plan_links(root, manifest, selection)
+    skipped = _apply_files(root, planned, previous, result, dry_run=dry_run, adopt=adopt)
     if dry_run:
         return result
-    _apply_harnesses(root, manifest, selection, result)
-    lock = {
+    _apply_harnesses(
+        root,
+        manifest,
+        selection,
+        harness_texts,
+        result,
+        adopt=adopt,
+        skipped=skipped,
+        skills_linked=skills_linked,
+    )
+    lock: dict[str, Any] = {
         "schema": 1,
         "papita_version": __version__,
         "harnesses": list(selection.harnesses),
         "stack": list(selection.stack),
         "components": list(selection.components),
-        "files": files_for_lock({rel: _sha(data) for rel, data in planned.items()}),
+        "files": files_for_lock({rel: _sha(data) for rel, data in planned.items() if rel not in skipped}),
     }
-    vendor = read_lock(root).get("vendor")
+    if skipped:
+        lock["unadopted"] = sorted(skipped)
+    vendor = old_lock.get("vendor")
     if vendor:
         lock["vendor"] = vendor
-    _write_if_changed(root / LOCK_FILE, _dump(lock), result, root)
+    _write_if_changed(root, LOCK_FILE, _dump(lock), result)
     return result
 
 
-def _write_if_changed(path: Path, text: str, result: SyncResult, root: Path) -> None:
-    if path.is_file() and path.read_text(encoding="utf-8") == text:
+def _write_if_changed(root: Path, rel: str, text: str, result: SyncResult) -> None:
+    path = root / rel
+    if path.is_file() and not path.is_symlink() and path.read_text(encoding="utf-8") == text:
         return
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    result.written.append(path.relative_to(root).as_posix())
+    safe_write(root, rel, text.encode("utf-8"))
+    result.written.append(rel)
 
 
-def _ensure_import(path: Path, line: str, result: SyncResult, root: Path) -> None:
-    rel = path.relative_to(root).as_posix()
-    if not path.exists():
-        path.write_text(f"{line}\n", encoding="utf-8")
+def _ensure_import(root: Path, rel: str, line: str, result: SyncResult) -> None:
+    path = root / rel
+    if not os.path.lexists(path):
+        safe_write(root, rel, f"{line}\n".encode())
         result.written.append(rel)
-    elif line not in path.read_text(encoding="utf-8"):
+    elif not path.is_file() or line not in path.read_text(encoding="utf-8"):
         result.notes.append(f"{rel} exists; add the line '{line}' so Claude Code loads the framework rules")
 
 
-def init(root: Path) -> SyncResult:
-    """Create the project-owned files if missing, then sync."""
+def init(root: Path, *, adopt: bool = False) -> SyncResult:
+    """Create the project-owned files if missing, then sync (``adopt`` as for :func:`sync`)."""
     created = []
-    project = root / PROJECT_FILE
-    if not project.exists():
-        project.parent.mkdir(parents=True, exist_ok=True)
-        project.write_text(PROJECT_TEMPLATE, encoding="utf-8")
-        created.append(PROJECT_FILE)
-    agents_md = root / ".cursor/AGENTS.md"
-    if not agents_md.exists():
-        agents_md.parent.mkdir(parents=True, exist_ok=True)
-        agents_md.write_bytes(pack_root().joinpath("templates", "AGENTS.md").read_bytes())
-        created.append(".cursor/AGENTS.md")
-    result = sync(root)
+    try:
+        for rel, data in (
+            (PROJECT_FILE, PROJECT_TEMPLATE.encode()),
+            (".cursor/AGENTS.md", pack_root().joinpath("templates", "AGENTS.md").read_bytes()),
+        ):
+            if not os.path.lexists(root / rel):
+                safe_write(root, rel, data)
+                created.append(rel)
+    except OSError as exc:
+        raise AgentsError(f"init failed: {exc}") from exc
+    result = sync(root, adopt=adopt)
     result.written[:0] = created
     return result
 
@@ -522,23 +829,51 @@ def init(root: Path) -> SyncResult:
 
 def verify(root: Path) -> list[str]:
     """Problems with the installed pack: drift, missing hooks, stale version."""
+    try:
+        return _verify(root)
+    except OSError as exc:
+        raise AgentsError(f"verify failed: {exc}") from exc
+
+
+def _verify(root: Path) -> list[str]:
     lock = read_lock(root)
     if not lock:
         return [f"{LOCK_FILE} not found; run `papita agents init`"]
     problems = []
+    prefixes = managed_prefixes()
     for rel, digest in sorted(lock_files(lock.get("files")).items()):
         path = root / rel
-        if not path.is_file():
+        try:
+            check_rel_path(root, rel, prefixes, MANAGED_FILES)
+        except AgentsError as exc:
+            problems.append(f"{LOCK_FILE}: {exc}")
+            continue
+        if path.is_symlink() or not path.is_file():
             problems.append(f"{rel}: missing")
         elif _sha(path.read_bytes()) != digest:
             problems.append(f"{rel}: modified since the last sync")
-    harnesses = lock.get("harnesses", [])
-    checks = (("cursor", ".cursor/hooks.json"), ("claude", ".claude/settings.json"))
-    for harness, rel in checks:
-        if harness in harnesses:
-            hooks = _load_json(root / rel).get("hooks", {})
-            if not any(_is_ours(entry) for entries in hooks.values() for entry in entries):
-                problems.append(f"{rel}: framework hooks are missing")
+    unadopted = lock.get("unadopted")
+    for rel in unadopted if isinstance(unadopted, list) else ():
+        path = root / str(rel)
+        if os.path.lexists(path) and not path.is_symlink() and _is_link_path(str(rel)):
+            problems.append(f"{rel}: a project file occupies this symlink path; move it away and sync again")
+        else:
+            problems.append(
+                f"{rel}: a project file occupies this managed path; sync with adopt to replace it"
+            )
+    harnesses = lock.get("harnesses")
+    checks = (
+        ("cursor", ".cursor/hooks.json", cursor_hooks()),
+        ("claude", ".claude/settings.json", claude_hooks()),
+    )
+    for harness, rel, expected in checks:
+        if isinstance(harnesses, list) and harness in harnesses:
+            try:
+                hooks = hook_section(_load_json(root / rel), rel)
+            except AgentsError as exc:
+                problems.append(str(exc))
+                continue
+            problems.extend(_hook_problems(rel, hooks, expected))
     from papita.cli.vendor import verify_vendor  # noqa: PLC0415 - vendor imports this module
 
     problems.extend(verify_vendor(root))
@@ -548,6 +883,18 @@ def verify(root: Path) -> list[str]:
             "run `papita agents sync`"
         )
     return problems
+
+
+def _hook_problems(rel: str, hooks: Mapping[str, list[Any]], expected: Mapping[str, list[Any]]) -> list[str]:
+    """Compare the framework's entries in a hooks/settings file with the pack, event by event."""
+    ours = {event: [entry for entry in entries if _is_ours(entry)] for event, entries in hooks.items()}
+    ours = {event: entries for event, entries in ours.items() if entries}
+    if not ours:
+        return [f"{rel}: framework hooks are missing"]
+    changed = sorted(event for event in {*ours, *expected} if ours.get(event, []) != expected.get(event, []))
+    if not changed:
+        return []
+    return [f"{rel}: framework hooks for {', '.join(changed)} differ from the pack; run `papita agents sync`"]
 
 
 def describe(root: Path) -> list[str]:

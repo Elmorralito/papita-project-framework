@@ -213,7 +213,18 @@ class _Invocation:
             # Binding errors name parameters only, never argument values.
             raise InvalidArgumentsError(str(exc)) from exc
         self.call_args, self.call_kwargs = bound.args, bound.kwargs
-        self.audit_args = {k: v for k, v in bound.arguments.items() if k not in _GATE_PARAMS}
+        arguments = dict(bound.arguments)
+        for param in self.rt.signature.parameters.values():
+            if param.kind is not inspect.Parameter.VAR_KEYWORD:
+                continue
+            extra = arguments.pop(param.name, {})
+            clashes = sorted(set(extra) & set(arguments))
+            if clashes:
+                raise InvalidArgumentsError(
+                    f"keyword arguments clash with other parameters: {', '.join(clashes)}"
+                )
+            arguments.update(extra)
+        self.audit_args = {k: v for k, v in arguments.items() if k not in _GATE_PARAMS}
         return confirm, plan_only
 
     def _gate_error(self, confirm: bool) -> PlatformError | None:

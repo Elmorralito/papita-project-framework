@@ -11,8 +11,11 @@ Security properties:
 
 * When an allowlist is configured, entry points whose name is not on it are refused
   **before** they are imported, so their module code never runs.
+* Entry point names that are not valid (lowercase) manifest names are refused before
+  import, so a case variant of an allowlisted name never runs code.
 * The manifest name must equal the entry point name, and an entry point name that
-  appears more than once in a group is refused entirely (no name squatting).
+  appears more than once in a group (compared case-insensitively) is refused entirely
+  (no name squatting).
 * Load failures are logged and recorded with the exception *type* only; they never
   crash discovery and never leak exception messages into logs.
 """
@@ -31,7 +34,7 @@ from typing import Any, cast
 from pydantic import ValidationError
 
 from papita.plugins.errors import PluginLoadError, PluginNotFoundError, PluginRefusedError
-from papita.plugins.manifest import CURRENT_API_VERSION, PluginManifest
+from papita.plugins.manifest import CURRENT_API_VERSION, PluginManifest, is_valid_plugin_name
 
 logger = logging.getLogger(__name__)
 
@@ -202,13 +205,18 @@ class PluginRegistry[T]:
             return
         counts: dict[str, int] = {}
         for ep in found:
-            counts[ep.name] = counts.get(ep.name, 0) + 1
+            folded = ep.name.lower()
+            counts[folded] = counts.get(folded, 0) + 1
         for ep in found:
             name = ep.name
             if not self._is_allowed(name, allowlist):
                 if name not in self._refused:
                     self._refused.add(name)
                     logger.info("plugin %r in group %r refused: not allowlisted", name, self._group)
+                continue
+            if not is_valid_plugin_name(name):
+                if not any(f.name == name and f.stage is FailureStage.MANIFEST for f in self._failures):
+                    self._record(name, FailureStage.MANIFEST, "InvalidEntryPointName")
                 continue
             if counts[name] > 1:
                 if not any(f.name == name and f.stage is FailureStage.DUPLICATE for f in self._failures):

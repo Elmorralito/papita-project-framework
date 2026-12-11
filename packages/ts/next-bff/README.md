@@ -21,6 +21,19 @@ Everything uses web-standard `Request`, `Response`, `Headers`, `URL`, `fetch`,
 dependency on `next`, so the same code runs on the Node.js and Edge runtimes.
 `next` is an optional peer dependency.
 
+## Install
+
+```sh
+pnpm add "@papita/next-bff@github:Elmorralito/papita-project-framework#vX.Y.Z&path:/packages/ts/next-bff"
+```
+
+Pin the framework tag; every `@papita/*` package shares one version. `dist` is not
+committed: a git install builds it with the package's `prepare` script (`tsc`), and the
+tarball ships `src` so source and declaration maps resolve. pnpm may skip dependency build
+scripts unless the package is allowed, e.g. `onlyBuiltDependencies: ["@papita/next-bff"]` in
+`pnpm-workspace.yaml` (or `"pnpm": { "onlyBuiltDependencies": [...] }` in `package.json`).
+Requires Node.js 22+.
+
 ## 1. Proxy route: `app/api/proxy/[...path]/route.ts`
 
 ```ts
@@ -31,12 +44,12 @@ export const { GET, HEAD, POST, PUT, PATCH, DELETE } = createBffRouteHandlers({
   upstreamOrigin: process.env.UPSTREAM_API_ORIGIN!, // e.g. http://api.example.internal:8000
   upstreamPrefix: "/api/v1", // default
   allowPrefixes: ["/items", "/reports"], // optional, relative to upstreamPrefix
-  mountPath: "/api/proxy", // rewrites upstream `Location: /api/v1/...` onto the BFF
+  mountPath: "/api/proxy", // rewrites upstream `Location: /api/v1/...` onto the BFF (dropped when unset)
   maxBodyBytes: 1_048_576, // default 1 MiB, counted in bytes
-  timeoutMs: 30_000, // time to upstream response headers
+  timeoutMs: 30_000, // time to upstream response headers; 1..2_147_483_647
   // sessionCookie: "__Host-session",       // default
   // allowedContentTypes: ["application/json"],
-  // trustedOrigins: ["https://app.example.com"], // when request.url is an internal address
+  // trustedOrigins: ["https://app.example.com"], // when request.url is an internal address; bare https origins (http only for localhost)
 });
 ```
 
@@ -44,7 +57,9 @@ export const { GET, HEAD, POST, PUT, PATCH, DELETE } = createBffRouteHandlers({
 handler if you want to wrap it yourself. `createBffRouteHandlers` adapts it to the
 Next 16 signature, where `context.params` is a Promise.
 
-The upstream origin is validated when the handlers are created. If the env var is
+The upstream origin and every other option (prefixes, limits, `timeoutMs` between 1 and
+2 147 483 647 ms, content types, trusted origins) are validated when the handlers are
+created. If the env var is
 missing during `next build`, either provide it at build time or create the proxy
 lazily inside the handler.
 
@@ -52,14 +67,16 @@ lazily inside the handler.
 
 | Concern | Behaviour |
 | --- | --- |
-| Path | Each catch-all segment is rejected if it is empty, `.`, `..`, or contains `/`, `\`, control characters, `%2f` / `%5c` (any case) or encoded dot segments. Every further-decoded form is checked too. Malformed percent sequences (e.g. a literal `100%`) are rejected. Valid segments are percent-encoded one by one, and the final pathname must stay under `upstreamPrefix` (and `allowPrefixes`). Rejections return `404`. |
+| Path | Each catch-all segment is rejected if it is empty, `.`, `..`, or contains `/`, `\`, control characters, `%2f` / `%5c` (any case) or encoded dot segments. Every further-decoded form is checked too, and a segment that is still percent-encoded after four further decodes is rejected (fail closed). Malformed percent sequences (e.g. a literal `100%`) are rejected. Valid segments are percent-encoded one by one, and the final pathname must stay under `upstreamPrefix` (and `allowPrefixes`). Rejections return `404`. |
 | Query | Copied verbatim, so repeated keys and their order survive. |
-| Request headers | Only `Accept`, `Accept-Language`, `Content-Type`, `If-Match`, `If-None-Match`, `Idempotency-Key`, `X-Correlation-ID`, plus `Authorization: Bearer <session cookie>`. The browser's `Cookie` and `Authorization` headers are never forwarded. |
+| Request headers | Only `Accept`, `Accept-Language`, `Content-Type`, `If-Match`, `If-None-Match`, `Idempotency-Key`, `X-Correlation-ID`, plus `Authorization: Bearer <session cookie>`. The browser's `Cookie` and `Authorization` headers are never forwarded. An incoming `X-Correlation-ID` is reused only if it matches the backend pattern (8-128 chars of `A-Z a-z 0-9 . _ -`); otherwise a UUID is minted. |
 | Session | No session cookie returns `401` (set `requireSession: false` to forward anonymously). |
 | Unsafe methods | `POST`/`PUT`/`PATCH`/`DELETE` need a trusted same-origin signal (otherwise `403`), an allow-listed `Content-Type` when a body is present (otherwise `415`), and a client-supplied `Idempotency-Key` (otherwise `400`). The key is never generated server-side. |
 | Body limit | Counted in bytes while streaming (multibyte characters count fully) and checked against `Content-Length` up front. Over the limit returns `413`. |
-| Response | Upstream status passes through (`201`, `202`, `204`, `304`, ...). Bodies are streamed untouched, including binary. Only `Content-Type`, `Content-Disposition`, `ETag`, `Retry-After`, `X-Correlation-ID`, `Cache-Control` and a relative `Location` are kept. `Set-Cookie`, `Server`, CORS and other headers are dropped. `Cache-Control: no-store` is the default. Every response gets `X-Content-Type-Options: nosniff` and a sandboxing CSP (`responseCsp`). |
-| Failures | Timeout returns `504 UPSTREAM_TIMEOUT`. Connection errors return `502 UPSTREAM_UNAVAILABLE`. Upstream error messages and hostnames are never echoed. |
+| Response | Upstream status passes through (`201`, `202`, `204`, `304`, ...). Bodies are streamed untouched, including binary. Only `Content-Type`, `Content-Disposition`, `ETag`, `Retry-After`, `X-Correlation-ID`, `Cache-Control`, `Vary` (with `Cookie` added) and a relative `Location` are kept. `Set-Cookie`, `Server`, CORS and other headers are dropped. Every response gets `X-Content-Type-Options: nosniff` and a sandboxing CSP (`responseCsp`). |
+| Caching | `Cache-Control: no-store` is the default, also for a blank upstream value. When a session token was forwarded, `public`, `s-maxage`, `proxy-revalidate` and field-scoped `private="..."` are removed, `private` is added unless `no-store` is present (`max-age`, `no-cache` and friends are kept; quoted field lists stay intact, and a value with an unterminated quote becomes `no-store`). Every response carries the upstream `Vary` plus `Cookie` (also for anonymous requests when `requireSession: false`), so shared caches never serve one user's response, or the anonymous one, to another. |
+| Location | Must be a relative path. An upstream `Location` under `upstreamPrefix` is rewritten onto `mountPath`; without `mountPath` it is dropped rather than leaking the internal prefix. |
+| Failures | Timeout returns `504 UPSTREAM_TIMEOUT`. Connection errors return `502 UPSTREAM_UNAVAILABLE`. A client that disconnects first gets `499 CLIENT_CLOSED` (non-standard, conventional) and the upstream call is aborted. Upstream error messages and hostnames are never echoed. |
 
 Errors produced by the proxy itself always use this envelope, with
 `Cache-Control: no-store`:
@@ -71,7 +88,7 @@ Errors produced by the proxy itself always use this envelope, with
 Proxy error codes are `NOT_FOUND`, `INVALID_PATH`, `URI_TOO_LONG`,
 `METHOD_NOT_ALLOWED`, `UNAUTHORIZED`, `CSRF_REJECTED`, `UNSUPPORTED_MEDIA_TYPE`,
 `IDEMPOTENCY_KEY_REQUIRED`, `INVALID_IDEMPOTENCY_KEY`, `PAYLOAD_TOO_LARGE`,
-`INVALID_BODY`, `UPSTREAM_TIMEOUT`, `UPSTREAM_UNAVAILABLE` and
+`INVALID_BODY`, `CLIENT_CLOSED`, `UPSTREAM_TIMEOUT`, `UPSTREAM_UNAVAILABLE` and
 `UPSTREAM_INVALID_RESPONSE`.
 
 Browser code calls the BFF like this:
@@ -93,7 +110,7 @@ import { createAuthProxy } from "@papita/next-bff";
 const authProxy = createAuthProxy({
   loginPath: "/login",
   publicPaths: ["/about", "/api/auth/login", "/api/auth/callback"],
-  // publicOrigin: "https://app.example.com", // absolute login redirects behind a reverse proxy
+  // publicOrigin: "https://app.example.com", // absolute login redirects behind a reverse proxy (bare https origin, http only for localhost; validated at creation)
   csp: {
     extraConnectSrc: ["https://telemetry.example.com"],
     developmentEval: true, // adds 'unsafe-eval' only when NODE_ENV === "development"
@@ -245,7 +262,9 @@ NODE_ENV=development PAPITA_INSECURE_COOKIES=1
 
 That switches the default name to `session` and drops `Secure`. The switch is
 ignored when `NODE_ENV=production` or when `process` is unavailable (Edge).
-Explicit `__Host-` / `__Secure-` names always stay `Secure`.
+Explicit `__Host-` / `__Secure-` names always stay `Secure`. Writers and readers share
+`defaultSessionCookieName()`, so `setSessionCookie(headers, token, { secure: true })`
+under the switch still writes `session` (with `Secure`), which the proxy and gate read.
 
 ## Development
 

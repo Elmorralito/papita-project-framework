@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import Iterable
 
@@ -28,10 +29,19 @@ def _table(value: str) -> str:
 
 
 def create_app_role_sql(role: str) -> str:
-    """Idempotently create a ``NOLOGIN NOBYPASSRLS`` role used via ``SET LOCAL ROLE``."""
+    """Idempotently create a ``NOLOGIN NOBYPASSRLS`` role used via ``SET LOCAL ROLE``.
+
+    A pre-existing role with that name is refused if it is a superuser or has BYPASSRLS,
+    since every tenant policy would silently not apply to it.
+    """
     role = _ident(role)
     exists = f"SELECT 1 FROM pg_roles WHERE rolname = '{role}'"  # noqa: S608 - validated identifier
-    return f"DO $$ BEGIN IF NOT EXISTS ({exists}) THEN CREATE ROLE {role} NOLOGIN NOBYPASSRLS; END IF; END $$"
+    return (
+        f"DO $$ BEGIN IF NOT EXISTS ({exists}) THEN CREATE ROLE {role} NOLOGIN NOBYPASSRLS; "
+        f"ELSIF EXISTS ({exists} AND (rolbypassrls OR rolsuper)) THEN "
+        f"RAISE EXCEPTION 'role {role} bypasses row-level security (SUPERUSER or BYPASSRLS)' "
+        "USING ERRCODE = '42501'; END IF; END $$"
+    )
 
 
 def grant_role_to_sql(role: str, member: str) -> str:
@@ -73,6 +83,18 @@ def enable_tenant_rls_sql(
 
 
 REJECT_MUTATION_FUNCTION = "papita_reject_mutation"
+_MAX_IDENTIFIER_BYTES = 63
+_TRIGGER_SUFFIXES = ("_append_only", "_no_truncate")
+
+
+def _trigger_base(table: str) -> str:
+    """Trigger-name stem; long names get a hash so Postgres never truncates them together."""
+    base = table.replace(".", "_")
+    limit = _MAX_IDENTIFIER_BYTES - max(map(len, _TRIGGER_SUFFIXES))
+    if len(base) <= limit:
+        return base
+    digest = hashlib.sha256(table.encode("utf-8")).hexdigest()[:12]
+    return f"{base[: limit - len(digest) - 1]}_{digest}"
 
 
 def append_only_sql(table: str, *, revoke_from: Iterable[str] = ("papita_app",)) -> list[str]:
@@ -82,7 +104,7 @@ def append_only_sql(table: str, *, revoke_from: Iterable[str] = ("papita_app",))
     for the app role, so both layers are applied.
     """
     table = _table(table)
-    trigger_base = table.replace(".", "_")
+    trigger_base = _trigger_base(table)
     statements = [
         f"CREATE OR REPLACE FUNCTION {REJECT_MUTATION_FUNCTION}() RETURNS trigger "
         "LANGUAGE plpgsql AS $$ BEGIN "

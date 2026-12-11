@@ -85,13 +85,33 @@ def https_redirect_uri(value: str, *, name: str = "redirect_uri") -> str:
     return value
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 def forbid_wildcard_origins(origins: list[str], *, name: str = "cors_origins") -> list[str]:
-    """CORS origins must be explicit ``scheme://host[:port]`` values."""
+    """CORS origins must be explicit, serialized ``scheme://host[:port]`` values.
+
+    Browsers send the ``Origin`` header lowercased and without a default port, so an entry
+    in any other form would never match and is rejected.
+    """
     for origin in origins:
         if "*" in origin:
             raise ValueError(f"{name} must not contain wildcards")
         parts = urlsplit(origin)
-        if parts.scheme not in {"http", "https"} or not parts.hostname or parts.path not in {"", "/"}:
+        try:
+            port = parts.port
+        except ValueError:
+            port = 0
+        if (
+            parts.scheme not in {"http", "https"}
+            or not parts.hostname
+            or "@" in parts.netloc
+            or origin != f"{parts.scheme}://{parts.netloc}"
+            or parts.netloc != parts.netloc.lower()
+            or parts.netloc.endswith(":")
+            or port == 0
+            or port == _DEFAULT_PORTS[parts.scheme]
+        ):
             raise ValueError(f"{name} entry '{origin}' is not an origin")
     return origins
 

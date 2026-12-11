@@ -100,6 +100,19 @@ describe("setSessionCookie", () => {
     expect(headers.getSetCookie()).toEqual(["session=abc; Path=/; Max-Age=604800; HttpOnly; SameSite=Strict"]);
   });
 
+  it("keeps the readers' default name when secure: true is forced under the switch", () => {
+    enableInsecure();
+    const headers = new Headers();
+    const token = randomSecret(16);
+    setSessionCookie(headers, token, { secure: true });
+    const [cookie] = headers.getSetCookie();
+    expect(cookie).toBe(`session=${token}; Path=/; Max-Age=604800; HttpOnly; Secure; SameSite=Strict`);
+    const request = new Request(`${APP_ORIGIN}/`, { headers: { cookie: cookie!.split(";", 1)[0]! } });
+    expect(readSessionToken(request)).toBe(token);
+    clearSessionCookie(headers, { secure: true });
+    expect(headers.getSetCookie()[1]).toMatch(/^session=; Path=\/; Max-Age=0; Expires=.*; Secure; SameSite=Strict$/);
+  });
+
   it("forces Secure for an explicit prefixed name even under the switch", () => {
     enableInsecure();
     const headers = new Headers();

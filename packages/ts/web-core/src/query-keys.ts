@@ -33,15 +33,18 @@ function requireId(value: unknown, label: string): string {
 }
 
 function normalizeParams(params: QueryKeyParams | undefined): Readonly<Record<string, unknown>> {
-  const out: Record<string, unknown> = {};
+  const entries: [string, unknown][] = [];
   if (params) {
     for (const key of Object.keys(params).sort()) {
+      // Key hashers (e.g. TanStack's hashKey) rebuild params with `result[key] = value`, which
+      // silently drops `__proto__` and makes distinct params share one cache entry.
+      if (key === "__proto__") throw new TypeError('createQueryKeys: list params must not use the "__proto__" key.');
       const value = params[key];
       if (value === undefined) continue;
-      out[key] = Array.isArray(value) ? Object.freeze([...value]) : value;
+      entries.push([key, Array.isArray(value) ? Object.freeze([...value]) : value]);
     }
   }
-  return Object.freeze(out);
+  return Object.freeze(Object.fromEntries(entries));
 }
 
 /**

@@ -10,8 +10,10 @@ alwaysApply: false
 
 Guide: `.cursor/skills/papita-framework/references/redis.md`.
 
-- Security state (sessions, idempotency, rate limits) lives on its own client with
-  `noeviction` or `volatile-*`, TLS and ACL credentials; never `allkeys-*`, never logged URLs.
+- Security state (sessions, idempotency, rate limits) lives on a dedicated instance with
+  `maxmemory-policy noeviction`, TLS and ACL credentials. Never `volatile-*` (every key
+  there has a TTL, so it is exactly what gets evicted) or `allkeys-*`; eviction policies
+  are for cache-only instances. Never log Redis URLs.
 - `RedisSessionStore.touch` runs on every request; `None` is 401 and
   `ServiceUnavailableError` propagates as 503. Never catch it to let a request through.
 - Auth, password-reset and OTP limiters use `FailurePolicy.CLOSED`; `reset()` only after
@@ -19,4 +21,5 @@ Guide: `.cursor/skills/papita-framework/references/redis.md`.
 - Keys come from `KeyBuilder` (`tenant()` for tenant data) with free-form values through
   `digest_segment`; no raw emails, ids or tokens in key names.
 - `VersionedCache` is never a source of truth: no grants or session validity in it, `json`
-  serializer only. Redis idempotency uses `run_idempotent_releasing`.
+  serializer only; `invalidate` after the transaction commits. Redis idempotency uses
+  `run_idempotent_releasing` (manual `abandon` needs the `claim_id` from `begin_claim`).

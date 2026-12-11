@@ -24,7 +24,7 @@ Issues = "https://github.com/Elmorralito/papita-project-framework/issues"
 Changelog = "https://github.com/Elmorralito/papita-project-framework/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-fastapi = ["fastapi>=0.115", "starlette>=0.41"]
+fastapi = ["fastapi>=0.115", "starlette>=0.41", "anyio>=4.1"]
 metrics = ["prometheus-client>=0.21"]
 sqlalchemy = ["sqlalchemy>=2.0.36,<3", "alembic>=1.14"]
 postgres = ["psycopg[binary]>=3.2"]
@@ -38,6 +38,7 @@ mcp = ["mcp>=1.9"]
 all = [
     "fastapi>=0.115",
     "starlette>=0.41",
+    "anyio>=4.1",
     "prometheus-client>=0.21",
     "sqlalchemy>=2.0.36,<3",
     "alembic>=1.14",

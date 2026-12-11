@@ -62,10 +62,10 @@ sidecar.require(request.headers.get(sidecar.header_name))  # raises Unauthorized
 | `OpenAICompatibleAdapter(base_url, model, api_key=None, timeout=60.0, transport=None, *, name, allowed_hosts, allow_private, allow_loopback, allow_http, resolver, retry, sleep, max_response_bytes, max_prompt_chars, pin_ttl=300.0)` | `POST /chat/completions`; `api_key` is a `SecretStr` and needs https (or loopback) |
 | `OllamaAdapter(base_url, model, timeout=60.0, transport=None, *, ...)` | `POST /api/chat`; opt in with `allow_http=True, allow_loopback=True` for a local server |
 | `AISettings` (`PAPITA_AI_ADAPTERS`, `PAPITA_AI_DEFAULT_ADAPTER`), `AdapterSettings(name, provider, base_url, model, api_key, timeout=60, max_attempts=3, allowed_hosts, allow_private, allow_loopback, allow_http)` | Adapter definitions; placeholder keys are rejected |
-| `AdapterRegistry(*, default=None)`, `.from_settings(settings, *, transport, resolver, sleep)`, `.get(name)`, `.default`, `.register(adapter)`, `.register_factory(name, factory)`, `.aclose()` | Lazy construction: SSRF validation happens on first `get` |
+| `AdapterRegistry(*, default=None)`, `.from_settings(settings, *, transport, resolver, sleep)`, `.get(name)`, `.default`, `.register(adapter, *, replace=False)`, `.register_factory(name, factory, *, replace=False)`, `.aclose()` | Lazy construction: SSRF validation happens on first `get`, outside the registry lock (one build per name at a time); failed builds are not cached. `aclose()` also closes adapters replaced with `replace=True` and builds discarded by a replacement, closes each adapter once, and attempts every close before re-raising (one failure as-is, several as an `ExceptionGroup`) |
 | `RetryPolicy(max_attempts=3, base_delay=0.5, max_delay=8.0, jitter=0.25, retry_on=is_retryable, max_retry_after=30.0)`, `.run(op, *, sleep, label)`, `.run_sync(...)` | Retries 408/425/429/5xx (not 501/505), timeouts and connection errors; a `Retry-After` above `max_retry_after` stops retrying |
 | `validate_outbound_url(url, *, allowed_hosts, allow_private, allow_loopback, allow_http, allowed_ports, resolver)`, `build_policy(...)` → `OutboundPolicy.validate(url)` | Returns `ResolvedTarget(url, scheme, host, port, addresses)`; every resolved address must pass `blocked_reason` |
-| `PinnedAsyncTransport`, `PinnedTransport`, `pinned_async_client(target, *, timeout, policy, transport, ttl, headers)` | Connect only to validated IPs (SNI and certificate use the hostname); no redirects, no env proxies; re-validate after `ttl` |
+| `PinnedAsyncTransport`, `PinnedTransport`, `pinned_async_client(target, *, timeout, policy, transport, ttl, headers, validate_target=None)` | Connect only to validated IPs (SNI and certificate use the hostname); no redirects, no env proxies; re-validate after `ttl`, then run `validate_target(fresh)` before adopting it |
 | `AdvisoryResult(value, adapter, model, rationale, confidence)`, `.from_response(response, value, *, rationale, confidence)`, `.accept(by, reason)` | `advisory` is always `True`; `accept` returns the only constructible `AcceptedResult` |
 | `SidecarAuth(shared_secret, *, header_name="X-Sidecar-Secret")`, `.from_env()`, `.verify()`, `.require()`, `.headers()` | Constant-time shared-secret check; fails closed on weak secrets |
 | `UnsafeURLError`, `AIConfigurationError`, `AdapterNotFoundError`, `AIRequestError`, `AIProviderError`, `AITimeoutError`, `AIResponseFormatError` | Provider errors render as a generic 503 (`expose=False`) |
@@ -83,6 +83,12 @@ sidecar.require(request.headers.get(sidecar.header_name))  # raises Unauthorized
 - API keys are `SecretStr` from a secret store. NEVER log prompts, completions or keys.
   Treat `AIResponse.text` as untrusted input: parse and validate it, never execute it.
 - Retries go through `RetryPolicy` only; do not add another retry loop around an adapter.
+- Adapters send `Accept-Encoding: identity` and refuse content-encoded responses
+  (`AIResponseFormatError`), so `max_response_bytes` bounds memory. Every `httpx` failure is
+  mapped: decoding errors to `AIResponseFormatError`, others to `AIProviderError`.
+- An `OpenAICompatibleAdapter` with `api_key` re-checks on every pin refresh that the target
+  is https or entirely loopback; a re-resolution to any other address over http raises
+  `UnsafeURLError` before the key is sent.
 - Sidecars require `SidecarAuth`; there is no auth-disabled mode.
 
 ## Extension points

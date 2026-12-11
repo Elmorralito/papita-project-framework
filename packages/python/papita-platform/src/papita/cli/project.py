@@ -11,14 +11,101 @@ REQUIRED_FILES = (".papita/helm.yaml", ".gitignore", "README.md")
 RECOMMENDED_FILES = (".pre-commit-config.yaml", ".github/CODEOWNERS", "SECURITY.md")
 _USES = re.compile(r"^\s*-?\s*uses:\s*['\"]?([^'\"\s#]+)")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+# Event fields an outside contributor controls (titles, bodies, branch names, commit metadata).
+_UNTRUSTED_LEAVES = (
+    "title",
+    "body",
+    "message",
+    "email",
+    "head_ref",
+    "head_branch",
+    "page_name",
+    r"head\.ref",
+    r"head\.label",
+    r"author\.name",
+    r"committer\.name",
+    r"head\.repo\.default_branch",
+    "display_title",
+)
+_UNTRUSTED_REFERENCE = re.compile(
+    r"\bgithub\.(?:head_ref|event(?:\.[\w*-]+|\[[^\]\s]{0,64}\]){0,16}?\.(?:"
+    + "|".join(_UNTRUSTED_LEAVES)
+    + r"))(?![\w-])"
+)
 _FORBIDDEN_WORKFLOW = (
     (re.compile(r"^(?!\s*#).*\bpull_request_target\b", re.MULTILINE), "pull_request_target trigger"),
     (re.compile(r"^(?!\s*#).*secrets:\s*inherit", re.MULTILINE), "secrets: inherit"),
-    (
-        re.compile(r"\$\{\{\s*github\.event\.[a-z_.]*(?:title|body|head_ref|message)"),
-        "untrusted event data in expression",
-    ),
 )
+_KEY_LINE = re.compile(r"(?P<indent> *)(?P<dash>(?:- +)*)['\"]?(?P<key>[\w-]+)['\"]? *:(?: +|$)(?P<value>.*)")
+_FLOW_RUN = re.compile(r"[{,] *['\"]?run['\"]? *:")
+# A key whose line holds no scalar (only an anchor, tag or comment) opens a nested block.
+_NESTED_VALUE = re.compile(r" *(?:[&!][^\s#]* *)*(?:#.*)?")
+_GITHUB_SCRIPT = re.compile(r"['\"]?actions/github-script@")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" "))
+
+
+def _shell_values(text: str) -> Iterator[str]:
+    """``run:`` values, and ``script:`` inputs of ``actions/github-script`` steps, in a workflow.
+
+    The YAML is followed by indentation: a scalar value runs on while lines are blank or
+    indented deeper than its key (block scalars included), and a key belongs to the mapping
+    at its column. Steps written as flow mappings (``- {run: ...}``) yield their whole line.
+    """
+    lines = text.splitlines()
+    stack: list[tuple[int, int]] = []  # (key column, mapping id), innermost last
+    last_key: list[str] = []  # by mapping id
+    opened_by: dict[int, tuple[int, str]] = {}  # mapping id -> (parent mapping id, parent key)
+    uses: dict[int, str] = {}
+    scripts: list[tuple[int, str]] = []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        i += 1
+        match = _KEY_LINE.match(line)
+        if match is None or line.lstrip().startswith("#"):
+            if _FLOW_RUN.search(line):
+                yield line
+            continue
+        col = len(match["indent"]) + len(match["dash"])
+        while stack and (stack[-1][0] > col or (match["dash"] and stack[-1][0] == col)):
+            stack.pop()
+        if not stack or stack[-1][0] < col:
+            if stack:
+                opened_by[len(last_key)] = (stack[-1][1], last_key[stack[-1][1]])
+            stack.append((col, len(last_key)))
+            last_key.append("")
+        mapping = stack[-1][1]
+        key, value = match["key"], match["value"]
+        last_key[mapping] = key
+        if key == "uses":
+            uses[mapping] = value
+        is_code = key in {"run", "script"}
+        if not is_code and _NESTED_VALUE.fullmatch(value):
+            continue
+        end = i
+        while end < len(lines) and (not lines[end].strip() or _indent(lines[end]) > col):
+            end += 1
+        if is_code:
+            body = "\n".join([value, *lines[i:end]])
+            if key == "run":
+                yield body
+            elif mapping in opened_by and opened_by[mapping][1] == "with":
+                scripts.append((opened_by[mapping][0], body))
+        i = end
+    yield from (body for step, body in scripts if _GITHUB_SCRIPT.match(uses.get(step, "")))
+
+
+def _has_untrusted_expression(value: str) -> bool:
+    for part in value.split("${{")[1:]:
+        end = part.find("}}")
+        if _UNTRUSTED_REFERENCE.search(part if end < 0 else part[:end]):
+            return True
+    return False
+
+
 _GITIGNORE_REQUIRED = (".env",)
 
 
@@ -56,6 +143,8 @@ def _workflow_checks(root: Path) -> Iterator[Check]:
         for pattern, label in _FORBIDDEN_WORKFLOW:
             if pattern.search(text):
                 yield Check("error", rel, f"forbidden workflow pattern: {label}")
+        if any(_has_untrusted_expression(value) for value in _shell_values(text)):
+            yield Check("error", rel, "forbidden workflow pattern: untrusted event data in expression")
         if not re.search(r"^permissions\s*:", text, re.MULTILINE) and file.parent == wf_dir:
             yield Check("error", rel, "missing top-level permissions block")
 

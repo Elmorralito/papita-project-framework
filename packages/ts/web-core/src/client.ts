@@ -64,7 +64,16 @@ export interface ApiClient {
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const RESERVED_HEADERS = [REQUESTED_WITH_HEADER, IDEMPOTENCY_HEADER, "Content-Type"];
+/** Largest delay `setTimeout` honours; larger values fire after ~1 ms. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
+const RESERVED_HEADERS = [REQUESTED_WITH_HEADER, IDEMPOTENCY_HEADER];
+
+function checkTimeout(value: unknown, label: string): number {
+  if (typeof value !== "number" || !(value === 0 || (value >= 1 && value <= MAX_TIMEOUT_MS))) {
+    throw new RangeError(`${label}: timeoutMs must be 0 (disabled) or between 1 and ${String(MAX_TIMEOUT_MS)}.`);
+  }
+  return value;
+}
 
 /**
  * Tagged template that percent-encodes every interpolated value as a single path segment.
@@ -161,9 +170,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   }
   const fetchImpl: FetchLike =
     options.fetch ?? ((input, init) => globalThis.fetch(input, init));
-  const clientTimeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const clientTimeout = checkTimeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, "createApiClient");
 
-  function buildHeaders(input: SendInput, hasJsonBody: boolean): Headers {
+  function buildHeaders(input: SendInput, hasJsonBody: boolean, keepContentType: boolean): Headers {
     const headers = new Headers();
     const extra = typeof options.headers === "function" ? options.headers() : options.headers;
     for (const source of [extra, input.options.headers]) {
@@ -171,6 +180,9 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
       new Headers(source).forEach((value, name) => headers.set(name, value));
     }
     for (const name of RESERVED_HEADERS) headers.delete(name);
+    // A caller Content-Type only describes a raw body. JSON bodies get ours, bodyless requests none,
+    // and FormData must keep the multipart boundary that fetch generates.
+    if (!keepContentType) headers.delete("Content-Type");
     if (!headers.has("Accept")) headers.set("Accept", input.accept);
     headers.set(REQUESTED_WITH_HEADER, REQUESTED_WITH_VALUE);
     if (hasJsonBody) headers.set("Content-Type", "application/json");
@@ -187,24 +199,28 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     }
     const url = buildUrl(options.baseUrl, input.path, input.options.query);
 
+    const timeoutMs =
+      input.options.timeoutMs === undefined ? clientTimeout : checkTimeout(input.options.timeoutMs, "ApiClient");
+
     let body: BodyInit | undefined;
     let hasJsonBody = false;
+    let keepContentType = false;
     if (unsafe && input.body !== undefined) {
       if (isRawBody(input.body)) {
         body = input.body;
+        keepContentType = !(typeof FormData !== "undefined" && input.body instanceof FormData);
       } else {
         body = JSON.stringify(input.body);
         hasJsonBody = true;
       }
     }
-    const headers = buildHeaders(input, hasJsonBody);
+    const headers = buildHeaders(input, hasJsonBody, keepContentType);
 
     const userSignal = input.options.signal;
     if (userSignal?.aborted) throw userSignal.reason;
 
     const controller = new AbortController();
     let timedOut = false;
-    const timeoutMs = input.options.timeoutMs ?? clientTimeout;
     const timer =
       timeoutMs > 0
         ? setTimeout(() => {

@@ -1,6 +1,9 @@
 import {
+  createContext,
+  useContext,
   useEffect,
   useId,
+  useMemo,
   useRef,
   type KeyboardEvent,
   type MouseEvent,
@@ -62,6 +65,22 @@ function focusableWithin(root: HTMLElement): HTMLElement[] {
   );
 }
 
+interface OpenDialog {
+  panel: HTMLElement;
+  /** `useId` of every dialog this one is rendered inside. */
+  ancestors: readonly string[];
+  /** Focused when this dialog closes (unless `finalFocusRef` is set). */
+  restore: HTMLElement | null;
+}
+
+/**
+ * Open dialogs, topmost last: a nested dialog always sits above its ancestors, otherwise the
+ * most recently opened is on top. Only the topmost answers a stray Escape.
+ */
+const openDialogs: OpenDialog[] = [];
+
+const DialogAncestorsContext = createContext<readonly string[]>([]);
+
 let scrollLocks = 0;
 let savedOverflow = "";
 let savedPaddingRight = "";
@@ -121,6 +140,8 @@ export function Dialog({
   const baseId = useId();
   const titleId = `${baseId}-title`;
   const descriptionId = description === undefined || description === null ? undefined : `${baseId}-description`;
+  const ancestors = useContext(DialogAncestorsContext);
+  const lineage = useMemo(() => [...ancestors, baseId], [ancestors, baseId]);
   const panelRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   const focusRefs = useRef({ initialFocusRef, finalFocusRef });
@@ -135,9 +156,21 @@ export function Dialog({
     if (panel === null) return;
     const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const releaseScroll = lockScroll();
+    const entry: OpenDialog = { panel, ancestors, restore: previous };
 
     const target = focusRefs.current.initialFocusRef?.current ?? focusableWithin(panel)[0] ?? panel;
-    target.focus();
+    // Dialogs nested inside this one that opened in the same commit ran their effects first:
+    // slot in beneath them and hand them this dialog's focus target as their restore point.
+    const firstNested = openDialogs.findIndex((other) => other.ancestors.includes(baseId));
+    const nested = openDialogs[firstNested];
+    if (nested === undefined) {
+      openDialogs.push(entry);
+      target.focus();
+    } else {
+      entry.restore = nested.restore;
+      nested.restore = target;
+      openDialogs.splice(firstNested, 0, entry);
+    }
 
     const onFocusIn = (event: FocusEvent): void => {
       const node = event.target;
@@ -148,10 +181,31 @@ export function Dialog({
     };
     document.addEventListener("focusin", onFocusIn);
 
+    // Escape pressed while focus is outside every modal (e.g. on <body> after a click on a
+    // scrollbar); keys inside a panel are handled by its own onKeyDown, and keys inside a
+    // foreign modal belong to it.
+    const onDocumentKeyDown = (event: globalThis.KeyboardEvent): void => {
+      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (openDialogs[openDialogs.length - 1]?.panel !== panel) return;
+      const node = event.target;
+      if (node instanceof Node && panel.contains(node)) return;
+      if (node instanceof Element && node.closest("[aria-modal='true']") !== null) return;
+      event.preventDefault();
+      onCloseRef.current();
+    };
+    document.addEventListener("keydown", onDocumentKeyDown);
+
     return () => {
+      document.removeEventListener("keydown", onDocumentKeyDown);
+      const index = openDialogs.indexOf(entry);
+      if (index >= 0) openDialogs.splice(index, 1);
+      // A dialog still open must not restore focus into this panel once it is gone.
+      for (const other of openDialogs) {
+        if (other.restore !== null && panel.contains(other.restore)) other.restore = entry.restore;
+      }
       document.removeEventListener("focusin", onFocusIn);
       releaseScroll();
-      const restore = focusRefs.current.finalFocusRef?.current ?? previous;
+      const restore = focusRefs.current.finalFocusRef?.current ?? entry.restore;
       if (restore?.isConnected) restore.focus();
     };
   }, [open]);
@@ -188,40 +242,45 @@ export function Dialog({
 
   const backdropCloses = closeOnBackdropClick ?? !alert;
   const handleBackdrop = (event: MouseEvent<HTMLDivElement>): void => {
-    if (backdropCloses && event.target === event.currentTarget) onCloseRef.current();
+    if (event.target !== event.currentTarget) return;
+    // Otherwise the browser moves focus to <body>, out of the trap.
+    event.preventDefault();
+    if (backdropCloses) onCloseRef.current();
   };
 
   return createPortal(
-    <div className="papita-dialog__backdrop" onMouseDown={handleBackdrop}>
-      <div
-        ref={panelRef}
-        role={alert ? "alertdialog" : "dialog"}
-        aria-modal="true"
-        aria-labelledby={titleId}
-        aria-describedby={descriptionId}
-        tabIndex={-1}
-        className={cx("papita-dialog", `papita-dialog--${size}`, className)}
-        onKeyDown={handleKeyDown}
-      >
-        <div className="papita-dialog__header">
-          <h2 id={titleId} className="papita-dialog__title">
-            {title}
-          </h2>
-          {hideCloseButton ? null : (
-            <IconButton label={closeLabel} size="sm" className="papita-dialog__close" onClick={() => onCloseRef.current()}>
-              <CloseIcon />
-            </IconButton>
-          )}
+    <DialogAncestorsContext value={lineage}>
+      <div className="papita-dialog__backdrop" onMouseDown={handleBackdrop}>
+        <div
+          ref={panelRef}
+          role={alert ? "alertdialog" : "dialog"}
+          aria-modal="true"
+          aria-labelledby={titleId}
+          aria-describedby={descriptionId}
+          tabIndex={-1}
+          className={cx("papita-dialog", `papita-dialog--${size}`, className)}
+          onKeyDown={handleKeyDown}
+        >
+          <div className="papita-dialog__header">
+            <h2 id={titleId} className="papita-dialog__title">
+              {title}
+            </h2>
+            {hideCloseButton ? null : (
+              <IconButton label={closeLabel} size="sm" className="papita-dialog__close" onClick={() => onCloseRef.current()}>
+                <CloseIcon />
+              </IconButton>
+            )}
+          </div>
+          {descriptionId !== undefined ? (
+            <p id={descriptionId} className="papita-dialog__description">
+              {description}
+            </p>
+          ) : null}
+          <div className="papita-dialog__body">{children}</div>
+          {footer === undefined || footer === null ? null : <div className="papita-dialog__footer">{footer}</div>}
         </div>
-        {descriptionId !== undefined ? (
-          <p id={descriptionId} className="papita-dialog__description">
-            {description}
-          </p>
-        ) : null}
-        <div className="papita-dialog__body">{children}</div>
-        {footer === undefined || footer === null ? null : <div className="papita-dialog__footer">{footer}</div>}
       </div>
-    </div>,
+    </DialogAncestorsContext>,
     container ?? document.body,
   );
 }

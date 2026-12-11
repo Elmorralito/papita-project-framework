@@ -51,7 +51,7 @@ async def _platform_error(_: Request, raw: Exception) -> JSONResponse:
     exc = cast(PlatformError, raw)
     if exc.http_status >= 500:
         logger.error("platform error %s", exc.code, exc_info=exc)
-    return _respond(exc.http_status, exc.code, exc.public_message, exc.details, exc.headers)
+    return _respond(exc.http_status, exc.code, exc.public_message, exc.public_details, exc.headers)
 
 
 async def _validation_error(_: Request, raw: Exception) -> JSONResponse:

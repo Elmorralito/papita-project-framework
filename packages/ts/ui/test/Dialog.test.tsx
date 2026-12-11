@@ -1,6 +1,6 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
-import { useRef, useState } from "react";
+import { StrictMode, useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { Button, Dialog, type DialogProps } from "../src/index.js";
@@ -141,6 +141,26 @@ describe("Dialog", () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
+  it("keeps focus inside an alert dialog after a backdrop click, so Escape still closes it", async () => {
+    const onClose = vi.fn();
+    const { user, dialog } = await openDialog({ onClose, alert: true });
+    await user.click(dialog.parentElement!);
+    expect(dialog.contains(document.activeElement)).toBe(true);
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+  });
+
+  it("closes on Escape even when focus has left every panel", async () => {
+    const onClose = vi.fn();
+    const { user } = await openDialog({ onClose });
+    (document.activeElement as HTMLElement).blur();
+    expect(document.activeElement).toBe(document.body);
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
   it("locks body scroll while open and restores it afterwards", async () => {
     document.body.style.overflow = "scroll";
     const { user } = await openDialog();
@@ -204,6 +224,107 @@ describe("Dialog", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.body.style.overflow).toBe("");
+  });
+
+  it("closes only the topmost nested dialog on an Escape from outside every panel", async () => {
+    function Nested() {
+      const [outer, setOuter] = useState(true);
+      const [inner, setInner] = useState(false);
+      return (
+        <Dialog open={outer} title="Outer" onClose={() => setOuter(false)}>
+          <Button onClick={() => setInner(true)}>Open inner</Button>
+          <Dialog open={inner} title="Inner" onClose={() => setInner(false)}>
+            <button type="button">Inner action</button>
+          </Dialog>
+        </Dialog>
+      );
+    }
+    const user = userEvent.setup();
+    render(<Nested />);
+    await user.click(screen.getByRole("button", { name: "Open inner" }));
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Inner" })).toBeNull();
+    expect(screen.getByRole("dialog", { name: "Outer" })).toBeTruthy();
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("treats a nested dialog as topmost when both open in the same commit", async () => {
+    function NestedOnMount() {
+      const [outer, setOuter] = useState(true);
+      const [inner, setInner] = useState(true);
+      return (
+        <Dialog open={outer} title="Outer" onClose={() => setOuter(false)}>
+          <button type="button">Outer action</button>
+          <Dialog open={inner} title="Inner" onClose={() => setInner(false)}>
+            <button type="button">Inner action</button>
+          </Dialog>
+        </Dialog>
+      );
+    }
+    const user = userEvent.setup();
+    render(<NestedOnMount />);
+    const inner = screen.getByRole("dialog", { name: "Inner" });
+    expect(inner.contains(document.activeElement)).toBe(true);
+
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog", { name: "Inner" })).toBeNull();
+    const outer = screen.getByRole("dialog", { name: "Outer" });
+    expect(outer.contains(document.activeElement)).toBe(true);
+
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("restores focus to the trigger after same-commit nested dialogs close under StrictMode", async () => {
+    function NestedOnMount() {
+      const [outer, setOuter] = useState(true);
+      const [inner, setInner] = useState(true);
+      return (
+        <Dialog open={outer} title="Outer" onClose={() => setOuter(false)}>
+          <Dialog open={inner} title="Inner" onClose={() => setInner(false)}>
+            <button type="button">Inner action</button>
+          </Dialog>
+        </Dialog>
+      );
+    }
+    const trigger = document.createElement("button");
+    document.body.append(trigger);
+    trigger.focus();
+    const user = userEvent.setup();
+    render(
+      <StrictMode>
+        <NestedOnMount />
+      </StrictMode>,
+    );
+    await user.keyboard("{Escape}");
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    trigger.remove();
+  });
+
+  it("ignores an Escape from inside a foreign modal", async () => {
+    const onClose = vi.fn();
+    const { user } = await openDialog({ onClose });
+    const foreign = document.createElement("div");
+    foreign.setAttribute("aria-modal", "true");
+    const foreignButton = document.createElement("button");
+    foreign.appendChild(foreignButton);
+    document.body.appendChild(foreign);
+    try {
+      foreignButton.focus();
+      expect(document.activeElement).toBe(foreignButton);
+      await user.keyboard("{Escape}");
+      expect(onClose).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    } finally {
+      foreign.remove();
+    }
   });
 
   it("renders a footer and size class", async () => {

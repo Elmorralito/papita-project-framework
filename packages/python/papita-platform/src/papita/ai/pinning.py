@@ -76,6 +76,7 @@ class _PinBase:
         policy: OutboundPolicy | None,
         ttl: float | None,
         clock: Callable[[], float],
+        validate_target: Callable[[ResolvedTarget], None] | None = None,
     ) -> None:
         if ttl is not None and ttl <= 0:
             raise ValueError("ttl must be positive")
@@ -85,6 +86,7 @@ class _PinBase:
         self._policy = policy
         self._ttl = ttl
         self._clock = clock
+        self._validate_target = validate_target
         self._resolved_at = clock()
 
     @property
@@ -106,6 +108,8 @@ class _PinBase:
             self._target.port,
         ):  # pragma: no cover - the policy re-validates the same URL
             raise UnsafeURLError("re-resolved target changed identity")
+        if self._validate_target is not None:
+            self._validate_target(target)
         self._target = target
         self._resolved_at = self._clock()
 
@@ -119,6 +123,9 @@ class PinnedAsyncTransport(_PinBase, httpx.AsyncBaseTransport):
         policy: Policy used to re-resolve and re-validate after ``ttl`` seconds.
         ttl: Seconds before re-resolution; ``None`` pins forever.
         clock: Monotonic clock (injectable for tests).
+        validate_target: Extra check run on every re-resolved target before it is
+            adopted; raise to refuse it (the previous target is not reused either,
+            because the next request re-resolves again).
     """
 
     def __init__(
@@ -129,8 +136,9 @@ class PinnedAsyncTransport(_PinBase, httpx.AsyncBaseTransport):
         policy: OutboundPolicy | None = None,
         ttl: float | None = DEFAULT_PIN_TTL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        validate_target: Callable[[ResolvedTarget], None] | None = None,
     ) -> None:
-        super().__init__(target, policy=policy, ttl=ttl, clock=clock)
+        super().__init__(target, policy=policy, ttl=ttl, clock=clock, validate_target=validate_target)
         self._inner = inner if inner is not None else httpx.AsyncHTTPTransport()
         self._refresh_lock: asyncio.Lock | None = None
 
@@ -173,8 +181,9 @@ class PinnedTransport(_PinBase, httpx.BaseTransport):
         policy: OutboundPolicy | None = None,
         ttl: float | None = DEFAULT_PIN_TTL_SECONDS,
         clock: Callable[[], float] = time.monotonic,
+        validate_target: Callable[[ResolvedTarget], None] | None = None,
     ) -> None:
-        super().__init__(target, policy=policy, ttl=ttl, clock=clock)
+        super().__init__(target, policy=policy, ttl=ttl, clock=clock, validate_target=validate_target)
         self._inner = inner if inner is not None else httpx.HTTPTransport()
         self._lock = threading.Lock()
 
@@ -209,10 +218,27 @@ def pinned_async_client(
     transport: httpx.AsyncBaseTransport | None = None,
     ttl: float | None = DEFAULT_PIN_TTL_SECONDS,
     headers: dict[str, str] | None = None,
+    validate_target: Callable[[ResolvedTarget], None] | None = None,
 ) -> httpx.AsyncClient:
-    """Build an ``AsyncClient`` pinned to ``target`` (no redirects, no env proxies)."""
+    """Build an ``AsyncClient`` pinned to ``target`` (no redirects, no env proxies).
+
+    Args:
+        target: Validated target to pin to.
+        timeout: Client timeout in seconds.
+        policy: Policy used to re-resolve and re-validate after ``ttl`` seconds.
+        transport: Inner transport performing I/O.
+        ttl: Seconds before re-resolution; ``None`` pins forever.
+        headers: Default request headers.
+        validate_target: Extra check for re-resolved targets (see
+            :class:`PinnedAsyncTransport`).
+
+    Returns:
+        The pinned client.
+    """
     return httpx.AsyncClient(
-        transport=PinnedAsyncTransport(target, inner=transport, policy=policy, ttl=ttl),
+        transport=PinnedAsyncTransport(
+            target, inner=transport, policy=policy, ttl=ttl, validate_target=validate_target
+        ),
         timeout=httpx.Timeout(timeout),
         follow_redirects=False,
         trust_env=False,

@@ -15,6 +15,7 @@ from papita.cli.versions import (
     discover,
     parse_semver,
     set_version,
+    stale_internal_ranges,
     to_pep440,
 )
 
@@ -79,6 +80,17 @@ def test_discover_skips_unversioned_and_excluded(repo: Path) -> None:
     assert common_version(discover(repo)) == "0.1.0"
 
 
+def test_discover_skips_the_framework_checkout(repo: Path) -> None:
+    framework = ".papita-framework/packages/python/papita-platform/pyproject.toml"
+    _write(repo, framework, '[project]\nname = "papita-platform"\nversion = "9.9.9"\n')
+    _write(repo, ".papita-framework/charts/papita-app-lib/Chart.yaml", "name: lib\nversion: 9.9.9\n")
+    assert all(".papita-framework" not in m.path.as_posix() for m in discover(repo))
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    assert framework in _git(repo, "ls-files")
+    assert common_version(discover(repo)) == "0.1.0"
+
+
 def test_set_version_updates_only_owned_fields(repo: Path) -> None:
     changed = set_version(discover(repo), "v1.2.0-rc.1")
     assert len(changed) == 4
@@ -101,6 +113,57 @@ def test_set_version_updates_only_owned_fields(repo: Path) -> None:
     assert "    version: 2.0.0" in chart
     assert common_version(discover(repo)) in {"1.2.0rc1", "1.2.0-rc.1"}
     assert set_version(discover(repo), "1.2.0-rc.1") == []
+
+
+SIBLING_JSON = """{
+  "name": "@demo/ui",
+  "version": "0.1.0",
+  "peerDependencies": {
+    "@demo/web": "^0.1.0",
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@demo/web": "0.1.0",
+    "@demo/other": "~0.1.0"
+  },
+  "dependencies": {
+    "@demo/web": "^0.1.0",
+    "@demo/web-extra": ">=0.1.0"
+  },
+  "nested": {
+    "peerDependencies": {
+      "@demo/web": "^0.1.0"
+    }
+  }
+}
+"""
+
+
+def test_set_version_restamps_sibling_peer_ranges_only(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ui = _write(repo, "packages/ts/ui/package.json", SIBLING_JSON)
+    assert main(["versions", "--root", str(repo), "check"]) == 0
+    set_version(discover(repo), "0.2.0")
+    text = ui.read_text(encoding="utf-8")
+    assert text == SIBLING_JSON.replace('"version": "0.1.0"', '"version": "0.2.0"').replace(
+        '"@demo/web": "^0.1.0",\n    "react"', '"@demo/web": "^0.2.0",\n    "react"'
+    )
+    data = json.loads(text)
+    assert data["peerDependencies"] == {"@demo/web": "^0.2.0", "react": "^19.0.0"}
+    assert data["devDependencies"] == {"@demo/web": "0.1.0", "@demo/other": "~0.1.0"}
+    assert data["dependencies"] == {"@demo/web": "^0.1.0", "@demo/web-extra": ">=0.1.0"}
+    assert data["nested"]["peerDependencies"] == {"@demo/web": "^0.1.0"}
+    capsys.readouterr()
+    assert main(["versions", "--root", str(repo), "check"]) == 0
+
+    ui.write_text(text.replace('"^0.2.0"', '"^0.1.0"'), encoding="utf-8")
+    expected = "packages/ts/ui/package.json: @demo/web ^0.1.0"
+    assert stale_internal_ranges(discover(repo), "0.2.0", root=repo) == [expected]
+    assert stale_internal_ranges(discover(repo), "0.2.0") == [f"{ui}: @demo/web ^0.1.0"]
+    assert main(["versions", "--root", str(repo), "check"]) == 1
+    err = capsys.readouterr().err
+    assert expected in err and str(repo) not in err
 
 
 def test_mismatch_is_reported(repo: Path) -> None:
@@ -135,6 +198,13 @@ def test_pre_release_without_pep440_equivalent(repo: Path) -> None:
     with pytest.raises(VersionError, match="PEP 440"):
         set_version(discover(repo), "1.0.0-dev.1")
     assert common_version(discover(repo)) == "0.1.0"
+
+
+def test_set_version_errors_show_root_relative_paths(repo: Path) -> None:
+    with pytest.raises(VersionError) as excinfo:
+        set_version(discover(repo), "1.0.0-dev.1", root=repo)
+    assert str(repo) not in str(excinfo.value)
+    assert str(excinfo.value).startswith("packages/")
 
 
 def test_cli_list_check_set(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:

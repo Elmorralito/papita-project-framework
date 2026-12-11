@@ -1,21 +1,25 @@
 """Thin Hatchet integration (extra ``hatchet``; ``hatchet_sdk`` is imported lazily).
 
 Adds what every service otherwise re-implements: settings with a secret token and no host
-defaults, a validated per-tenant concurrency key, and invalid-input errors that are marked
-non-retryable without leaking input values into the orchestrator's error text.
+defaults (passed explicitly so ``HATCHET_CLIENT_*`` variables cannot override them), a
+validated per-tenant concurrency key, and invalid input - including input that fails the
+task's ``input_model`` - marked non-retryable without leaking input values into the
+orchestrator's error text.
 
 Nothing here connects: the SDK client is created on first use of :attr:`HatchetAdapter.client`.
 """
 
 from __future__ import annotations
 
+import base64
 import functools
 import inspect
 import ipaddress
+import json
 import re
 from collections.abc import Callable, Iterable
 from datetime import timedelta
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
 
 from pydantic import (
@@ -24,6 +28,8 @@ from pydantic import (
     Field,
     SecretStr,
     ValidationError,
+    ValidatorFunctionWrapHandler,
+    WrapValidator,
     field_validator,
     model_validator,
 )
@@ -81,12 +87,49 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
+def _validate_host_port(value: str) -> str:
+    match = _HOST_PORT.fullmatch(value)
+    if match is None or not 1 <= int(match["port"]) <= 65535:
+        raise ValueError("host_port must be host:port")
+    return value
+
+
+def _validate_server_url(value: str) -> str:
+    parts = urlsplit(value)
+    host = parts.hostname or ""
+    if parts.scheme != "https" and not (parts.scheme == "http" and _is_loopback(host)):
+        raise ValueError("server_url must use https")
+    if not host or parts.username or parts.password or parts.query or parts.fragment:
+        raise ValueError("server_url must not contain userinfo, query or fragment")
+    return value.rstrip("/")
+
+
+def _token_addresses(token: str) -> tuple[str | None, str | None]:
+    """``(server_url, grpc_broadcast_address)`` claims of a JWT (unverified, read only)."""
+    try:
+        claims_part = token.split(".")[1]
+        claims = json.loads(base64.urlsafe_b64decode(claims_part + "=" * (-len(claims_part) % 4)))
+    except (IndexError, ValueError):
+        return None, None
+    if not isinstance(claims, dict):
+        return None, None
+    server_url, host_port = claims.get("server_url"), claims.get("grpc_broadcast_address")
+    return (
+        server_url if isinstance(server_url, str) and server_url else None,
+        host_port if isinstance(host_port, str) and host_port else None,
+    )
+
+
 class HatchetSettings(BaseSettings):
     """Connection settings (env prefix ``PAPITA_HATCHET_``).
 
-    There are no host defaults: unless ``host_port`` / ``server_url`` are set, the SDK reads
-    the addresses embedded in the token, so a missing value can never silently point at a
-    development endpoint.
+    There are no host defaults: unless ``host_port`` / ``server_url`` are set, the addresses
+    embedded in the token are used (and validated like explicit values), so a missing value
+    can never silently point at a development endpoint.
+
+    :meth:`client_config_kwargs` passes every connection and TLS field explicitly, so the
+    SDK's own ``HATCHET_CLIENT_*`` environment variables and ``.env`` files cannot override
+    these validated settings (for example downgrading TLS or redirecting the host).
     """
 
     model_config = SettingsConfigDict(env_prefix="PAPITA_HATCHET_", env_file=None, extra="ignore")
@@ -96,6 +139,10 @@ class HatchetSettings(BaseSettings):
     server_url: str | None = None
     namespace: str = ""
     tls_strategy: Literal["tls", "mtls", "none"] = "tls"
+    tls_root_ca_file: str | None = None
+    tls_cert_file: str | None = None
+    tls_key_file: str | None = None
+    tls_server_name: str | None = Field(default=None, min_length=1, max_length=253)
     worker_slots: int = Field(default=4, ge=1, le=1000)
 
     @field_validator("token")
@@ -109,25 +156,12 @@ class HatchetSettings(BaseSettings):
     @field_validator("host_port")
     @classmethod
     def _host_port(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        match = _HOST_PORT.fullmatch(value)
-        if match is None or not 1 <= int(match["port"]) <= 65535:
-            raise ValueError("host_port must be host:port")
-        return value
+        return None if value is None else _validate_host_port(value)
 
     @field_validator("server_url")
     @classmethod
     def _server_url(cls, value: str | None) -> str | None:
-        if value is None:
-            return None
-        parts = urlsplit(value)
-        host = parts.hostname or ""
-        if parts.scheme != "https" and not (parts.scheme == "http" and _is_loopback(host)):
-            raise ValueError("server_url must use https")
-        if not host or parts.username or parts.password or parts.query or parts.fragment:
-            raise ValueError("server_url must not contain userinfo, query or fragment")
-        return value.rstrip("/")
+        return None if value is None else _validate_server_url(value)
 
     @field_validator("namespace")
     @classmethod
@@ -142,18 +176,48 @@ class HatchetSettings(BaseSettings):
             match = _HOST_PORT.fullmatch(self.host_port or "")
             if match is None or not _is_loopback(match["host"]):
                 raise ValueError("tls_strategy 'none' requires an explicit loopback host_port")
+        if self.tls_strategy == "mtls" and not (
+            self.tls_root_ca_file and self.tls_cert_file and self.tls_key_file
+        ):
+            raise ValueError("tls_strategy 'mtls' requires tls_root_ca_file, tls_cert_file and tls_key_file")
+        self._resolved_addresses()
         return self
 
+    def _resolved_addresses(self) -> tuple[str, str]:
+        token_server_url, token_host_port = _token_addresses(self.token.get_secret_value())
+        server_url = self.server_url if self.server_url is not None else token_server_url
+        host_port = self.host_port if self.host_port is not None else token_host_port
+        if server_url is None or host_port is None:
+            raise ValueError("set host_port and server_url, or use a token that carries both addresses")
+        return _validate_host_port(host_port), _validate_server_url(server_url)
+
     def client_config_kwargs(self) -> dict[str, Any]:
-        """Keyword arguments for ``hatchet_sdk.ClientConfig`` (contains the raw token)."""
-        kwargs: dict[str, Any] = {"token": self.token.get_secret_value(), "namespace": self.namespace}
-        if self.host_port is not None:
-            kwargs["host_port"] = self.host_port
-        if self.server_url is not None:
-            kwargs["server_url"] = self.server_url
-        if self.tls_strategy != "tls":
-            kwargs["tls_config"] = {"strategy": self.tls_strategy}
-        return kwargs
+        """Keyword arguments for ``hatchet_sdk.ClientConfig`` (contains the raw token).
+
+        Every address and TLS field is set explicitly (token-derived addresses when
+        ``host_port`` / ``server_url`` are unset) and ``tenant_id`` is left empty so the SDK
+        derives it from the token; ``HATCHET_CLIENT_*`` variables therefore cannot change
+        where or how the client connects.
+
+        Returns:
+            Keyword arguments for ``ClientConfig``.
+        """
+        host_port, server_url = self._resolved_addresses()
+        host = host_port.rsplit(":", 1)[0].strip("[]")
+        return {
+            "token": self.token.get_secret_value(),
+            "namespace": self.namespace,
+            "tenant_id": "",
+            "host_port": host_port,
+            "server_url": server_url,
+            "tls_config": {
+                "strategy": self.tls_strategy,
+                "root_ca_file": self.tls_root_ca_file,
+                "cert_file": self.tls_cert_file,
+                "key_file": self.tls_key_file,
+                "server_name": self.tls_server_name or host,
+            },
+        }
 
 
 def _invalid_input_message(exc: Exception) -> str:
@@ -165,15 +229,31 @@ def _invalid_input_message(exc: Exception) -> str:
     return "invalid job input"
 
 
+def _coerce_input(input_model: type[BaseModel] | None, args: tuple[Any, ...]) -> tuple[Any, ...]:
+    if input_model is None or not args or isinstance(args[0], input_model):
+        return args
+    return (input_model.model_validate(args[0]), *args[1:])
+
+
 def non_retryable_on_invalid_input(
     fn: Callable[..., Any],
     *,
     to_exception: Callable[[str], BaseException],
+    input_model: type[BaseModel] | None = None,
 ) -> Callable[..., Any]:
     """Wrap a task so invalid input raises ``to_exception(message)`` (sync or async ``fn``).
 
     :class:`InvalidJobInputError` and :class:`pydantic.ValidationError` are converted; the
     original exception is dropped (``from None``) because its text can contain input values.
+
+    Args:
+        fn: Task function ``fn(input, ctx, ...)``.
+        to_exception: Builds the non-retryable exception from a client-safe message.
+        input_model: When set, a first positional argument that is not already an instance
+            is validated with it inside the wrapper, so validation errors are converted too.
+
+    Returns:
+        The wrapped function (coroutine function when ``fn`` is one).
     """
     invalid = (InvalidJobInputError, ValidationError)
 
@@ -183,7 +263,7 @@ def non_retryable_on_invalid_input(
         async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
             message: str | None = None
             try:
-                return await fn(*args, **kwargs)
+                return await fn(*_coerce_input(input_model, args), **kwargs)
             except invalid as exc:
                 message = _invalid_input_message(exc)
             raise to_exception(message) from None
@@ -194,12 +274,36 @@ def non_retryable_on_invalid_input(
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         message: str | None = None
         try:
-            return fn(*args, **kwargs)
+            return fn(*_coerce_input(input_model, args), **kwargs)
         except invalid as exc:
             message = _invalid_input_message(exc)
         raise to_exception(message) from None
 
     return wrapper
+
+
+def _keep_raw_on_error(value: Any, handler: ValidatorFunctionWrapHandler) -> Any:
+    try:
+        return handler(value)
+    except ValidationError:
+        return value
+
+
+def deferred_input_validator(input_model: type[BaseModel]) -> Any:
+    """``input_validator`` for the SDK that never raises on invalid input.
+
+    The SDK validates run input before calling the task, which would surface a retryable
+    :class:`pydantic.ValidationError` whose text embeds input values. This type validates
+    and serialises exactly like ``input_model`` but hands invalid raw input through, so
+    :func:`non_retryable_on_invalid_input` (with ``input_model``) rejects it inside the task.
+
+    Args:
+        input_model: The task's pydantic input model.
+
+    Returns:
+        ``Annotated[input_model, WrapValidator(...)]``.
+    """
+    return Annotated[input_model, WrapValidator(_keep_raw_on_error)]
 
 
 class HatchetAdapter:
@@ -287,8 +391,28 @@ class HatchetAdapter:
     ) -> Any:
         """Register ``fn(input, ctx)`` as a standalone task and return the SDK object.
 
-        ``fn`` is wrapped with :func:`non_retryable_on_invalid_input`; extra ``options`` are
-        passed to ``Hatchet.task`` unchanged (e.g. ``on_crons``, ``backoff_factor``).
+        ``input_model`` is registered through :func:`deferred_input_validator` and enforced
+        inside the :func:`non_retryable_on_invalid_input` wrapper, so invalid run input
+        fails once (never retried) with a message that carries no input values. Hatchet
+        therefore does not receive the model's JSON schema. Extra ``options`` are passed to
+        ``Hatchet.task`` unchanged (e.g. ``on_crons``, ``backoff_factor``).
+
+        Args:
+            fn: Task function ``fn(input, ctx)`` (sync or async).
+            name: Task name.
+            input_model: Pydantic model of the task input.
+            retries: Retry count (0-20).
+            execution_timeout: Per-run execution deadline.
+            schedule_timeout: Deadline for being scheduled.
+            concurrency: Optional ``ConcurrencyExpression``.
+            **options: Extra ``Hatchet.task`` options.
+
+        Returns:
+            The SDK's standalone task object.
+
+        Raises:
+            ValueError: Invalid name, retries or timeouts.
+            TypeError: ``input_model`` is not a pydantic model class.
         """
         if not TASK_NAME_PATTERN.fullmatch(name):
             raise ValueError("task name must match [a-z][a-z0-9_-]{0,62}")
@@ -300,14 +424,16 @@ class HatchetAdapter:
             raise ValueError("timeouts must be positive")
         decorator = self.client.task(
             name=name,
-            input_validator=input_model,
+            input_validator=deferred_input_validator(input_model),
             retries=retries,
             execution_timeout=execution_timeout,
             schedule_timeout=schedule_timeout,
             concurrency=concurrency,
             **options,
         )
-        return decorator(non_retryable_on_invalid_input(fn, to_exception=self.non_retryable))
+        return decorator(
+            non_retryable_on_invalid_input(fn, to_exception=self.non_retryable, input_model=input_model)
+        )
 
     def worker(self, name: str, tasks: Iterable[Any], *, slots: int | None = None) -> Any:
         """Create (not start) a worker serving ``tasks``; ``slots`` defaults to the settings."""

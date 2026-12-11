@@ -11,7 +11,8 @@ it to :func:`verify_chain` as ``expected_last_hash``.
 
 Writes fail closed: any I/O problem or a corrupt tail raises instead of silently restarting
 the chain. Files are opened with ``O_APPEND | O_NOFOLLOW`` and mode ``0o600``, and appends
-are serialized across processes with ``flock``.
+are serialized across processes with ``flock``. The log's directory must be owned by the
+current user and not writable by group/other, otherwise appends raise :class:`PermissionError`.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ except ImportError:  # pragma: no cover - Windows
     fcntl = None  # type: ignore[assignment]
 
 from papita.mcp._canonical import canonical_json, sha256_hex, to_jsonable
+from papita.mcp._fs import NO_GROUP_OTHER_WRITE, ensure_private_dir
 from papita.mcp.errors import AuditChainError
 from papita.mcp.redaction import redact
 
@@ -105,6 +107,7 @@ class AuditLog:
 
         Raises:
             AuditChainError: If the current last line is corrupt.
+            PermissionError: If the directory is not private to the current user.
             OSError: If the file cannot be opened or written.
         """
         body: dict[str, Any] = {
@@ -119,7 +122,7 @@ class AuditLog:
             raise RuntimeError(
                 "AuditLog needs POSIX file locking (fcntl); it is unavailable on this platform"
             )
-        self._path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        ensure_private_dir(self._path.parent, forbidden_mode=NO_GROUP_OTHER_WRITE)
         with self._lock:
             fd = os.open(self._path, _OPEN_FLAGS, 0o600)
             try:

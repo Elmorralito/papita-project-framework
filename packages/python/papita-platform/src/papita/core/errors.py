@@ -16,7 +16,8 @@ from typing import Any
 class PlatformError(Exception):
     """Base for errors that are safe to render to API clients.
 
-    ``expose=False`` keeps ``message`` out of the response and substitutes a generic one.
+    ``expose=False`` keeps ``message`` and ``details`` out of the response and substitutes a
+    generic message.
     """
 
     code: str = "PLATFORM_ERROR"
@@ -47,6 +48,11 @@ class PlatformError(Exception):
     def public_message(self) -> str:
         """Message safe to show to the client."""
         return self.message if self.expose else self.default_message
+
+    @property
+    def public_details(self) -> dict[str, Any]:
+        """Details safe to show to the client (empty when not exposed)."""
+        return self.details if self.expose else {}
 
 
 class BadRequestError(PlatformError):

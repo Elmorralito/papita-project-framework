@@ -13,8 +13,11 @@ Guide: `.cursor/skills/papita-framework/references/jobs.md`.
 - Tenant-touching job input subclasses `TenantJobInput`; tasks read data only through
   `tenant_session(payload.tenant_id)`. `unscoped_session` is for the outbox relay and
   audited cross-tenant jobs.
-- Register tasks with `HatchetAdapter.task`; raise `InvalidJobInputError` for input that can
-  never succeed; use `tenant_concurrency()` for fairness.
+- Register tasks with `HatchetAdapter.task` (never `client.task(input_validator=...)`
+  directly, which retries invalid input and leaks its values); raise `InvalidJobInputError`
+  for input that can never succeed; use `tenant_concurrency()` for fairness.
+- Configure Hatchet via `PAPITA_HATCHET_*` only; `HATCHET_CLIENT_*` address/TLS variables
+  are overridden.
 - Tasks and publishers are idempotent (at-least-once delivery).
 - Loops use `PollingWorker` / `run_outbox_relay` with SIGTERM wired to `stop()` or a
   `stop_event`; no bare `while True` loops.

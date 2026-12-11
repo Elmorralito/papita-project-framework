@@ -1,7 +1,8 @@
 """PostgreSQL idempotency store: the stored response commits with the domain write.
 
-``begin`` takes a transaction-scoped advisory lock on the scope, so concurrent requests
-with the same key serialize; the second one sees the committed row and replays it.
+``begin`` takes a transaction-scoped advisory lock on the scope without waiting: while
+another transaction holds it, a concurrent duplicate gets 409 ``IDEMPOTENCY_IN_PROGRESS``
+(ADR-0006); once that transaction commits, a retry replays the stored response.
 """
 
 from __future__ import annotations
@@ -30,7 +31,12 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 from sqlalchemy.sql.elements import ColumnElement
 
-from papita.core.idempotency import IdempotencyKeyReusedError, IdempotencyScope, StoredResponse
+from papita.core.idempotency import (
+    IdempotencyInProgressError,
+    IdempotencyKeyReusedError,
+    IdempotencyScope,
+    StoredResponse,
+)
 from papita.data.base import utcnow
 
 _JSON = JSON().with_variant(JSONB(), "postgresql")
@@ -85,10 +91,17 @@ class PostgresIdempotencyStore:
         ]
 
     def begin(self, scope: IdempotencyScope, req_hash: str) -> StoredResponse | None:
-        """Lock the scope, then replay a live stored response or raise on payload mismatch."""
-        self.session.execute(
-            text("SELECT pg_advisory_xact_lock(:id)"), {"id": advisory_lock_id(scope.lock_name())}
-        )
+        """Lock the scope, then replay a live stored response or raise on payload mismatch.
+
+        Raises:
+            IdempotencyInProgressError: another transaction holds the scope's lock.
+            IdempotencyKeyReusedError: the key was stored with a different request hash.
+        """
+        locked = self.session.execute(
+            text("SELECT pg_try_advisory_xact_lock(:id)"), {"id": advisory_lock_id(scope.lock_name())}
+        ).scalar()
+        if not locked:
+            raise IdempotencyInProgressError()
         row = self.session.execute(select(self.table).where(*self._where(scope))).mappings().first()
         if row is None:
             return None

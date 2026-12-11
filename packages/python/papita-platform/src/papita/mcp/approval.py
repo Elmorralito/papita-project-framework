@@ -23,6 +23,7 @@ import secrets
 import sys
 import threading
 import time
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from datetime import timedelta
@@ -31,6 +32,7 @@ from typing import Any, Protocol, TextIO
 
 from papita.core.settings import require_secret
 from papita.mcp._canonical import canonical_json
+from papita.mcp._fs import ensure_private_dir, fsync_dir
 from papita.mcp.errors import (
     ApprovalRefusedError,
     ApprovalSecretError,
@@ -51,7 +53,10 @@ _DOMAIN = b"papita.mcp.approval.v1\n"
 _NONCE = re.compile(r"^[0-9a-f]{32}$")
 _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _APPROVER = re.compile(r"^[A-Za-z0-9._@+-]{1,128}$")
-_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+_UNSAFE_CATEGORIES = frozenset({"Cc", "Cf", "Zl", "Zp"})
+_TAG_CHARS = range(0xE0000, 0xE0080)
+# Reserved slot inside the invisible-operator block, and Hangul fillers that render blank
+_EXTRA_UNSAFE = frozenset({"\u2065", "\u3164", "\uffa0"})
 _GRANT_FIELDS = frozenset({"plan_id", "plan_digest", "approver", "nonce", "issued_at", "expires_at", "mac"})
 
 
@@ -165,11 +170,16 @@ class InMemoryNonceStore:
 
 
 class FileNonceStore:
-    """Cross-process nonce store: one ``O_EXCL`` file per nonce in a ``0o700`` directory."""
+    """Cross-process nonce store: one ``O_EXCL`` file per nonce in a private ``0o700`` directory.
+
+    A pre-existing directory must be owned by the current user and grant no group/other
+    access (POSIX), otherwise construction raises :class:`PermissionError`. Burns are
+    fsynced (file and directory) so a used nonce survives a crash.
+    """
 
     def __init__(self, directory: str | Path) -> None:
         self._dir = Path(directory)
-        self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        ensure_private_dir(self._dir)
 
     def burn(self, nonce: str, *, expires_at: int) -> bool:
         """Mark ``nonce`` used; ``True`` on first use."""
@@ -182,28 +192,60 @@ class FileNonceStore:
             return False
         with os.fdopen(fd, "w", encoding="ascii") as handle:
             handle.write(str(int(expires_at)))
+            handle.flush()
+            os.fsync(handle.fileno())
+        fsync_dir(self._dir)
         return True
 
     def prune(self, *, now: float | None = None) -> int:
-        """Delete nonce files whose grants expired; returns how many were removed."""
+        """Delete nonce files whose grants expired; returns how many were removed.
+
+        A file is kept until both its recorded expiry and ``mtime + MAX_GRANT_TTL`` (plus
+        clock skew) have passed, so an empty or partially written file (crash during
+        :meth:`burn`) cannot be pruned while its grant may still be valid.
+        """
         cutoff = time.time() if now is None else now
+        bound = MAX_GRANT_TTL.total_seconds() + CLOCK_SKEW_SECONDS
         removed = 0
         for path in self._dir.iterdir():
             if not _NONCE.fullmatch(path.name):
                 continue
             try:
-                expired = int(path.read_text(encoding="ascii").strip() or "0") < cutoff
-            except (OSError, ValueError):
+                keep_until = path.stat().st_mtime + bound
+            except OSError:
                 continue
-            if expired:
+            try:
+                text = path.read_text(encoding="ascii").strip()
+            except (OSError, ValueError):
+                text = ""
+            if text.isdigit():
+                keep_until = max(keep_until, int(text))
+            if keep_until < cutoff:
                 path.unlink(missing_ok=True)
                 removed += 1
         return removed
 
 
+def _is_unsafe(char: str) -> bool:
+    return (
+        unicodedata.category(char) in _UNSAFE_CATEGORIES or ord(char) in _TAG_CHARS or char in _EXTRA_UNSAFE
+    )
+
+
+def _escape_char(char: str) -> str:
+    code = ord(char)
+    if code <= 0xFF:
+        return f"\\x{code:02x}"
+    return f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
+
+
 def _printable(text: str) -> str:
-    """Escape control characters so a plan cannot rewrite the operator's terminal."""
-    return _CONTROL.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
+    """Escape every control, format (bidi, zero-width, tag), line/paragraph separator and filler character.
+
+    Applied per field before lines are composed, so a plan cannot add fake lines,
+    reorder text visually, hide text or rewrite the operator's terminal.
+    """
+    return "".join(_escape_char(char) if _is_unsafe(char) else char for char in text)
 
 
 def _fmt_ts(epoch: int) -> str:
@@ -222,21 +264,33 @@ def _default_approver() -> str:
 
 
 def render_plan(plan: Plan) -> str:
-    """Human-readable plan summary (arguments redacted, control characters escaped)."""
-    args = json.dumps(redact(plan.body()["args"]), indent=2, sort_keys=True, ensure_ascii=False)
+    """Human-readable plan summary.
+
+    Arguments are redacted and dumped as ASCII-only JSON; every other field and each diff
+    entry is escaped individually (controls including newlines and tabs, bidi overrides,
+    zero-width characters), so one plan line always renders as one terminal line.
+
+    Args:
+        plan: The plan to show.
+
+    Returns:
+        The rendered text.
+    """
+    args = json.dumps(redact(plan.body()["args"]), indent=2, sort_keys=True, ensure_ascii=True)
+    precondition = _printable(plan.precondition) if plan.precondition is not None else "(none)"
     lines = [
-        f"plan id:      {plan.id}",
-        f"tool:         {plan.tool}",
+        f"plan id:      {_printable(plan.id)}",
+        f"tool:         {_printable(plan.tool)}",
         f"created at:   {_fmt_ts(plan.created_at)}",
         f"expires at:   {_fmt_ts(plan.expires_at)}",
-        f"precondition: {plan.precondition if plan.precondition is not None else '(none)'}",
-        f"digest:       {plan.digest}",
+        f"precondition: {precondition}",
+        f"digest:       {_printable(plan.digest)}",
         "arguments:",
-        *(f"  {line}" for line in args.splitlines()),
+        *(f"  {_printable(line)}" for line in args.splitlines()),
         "diff:",
-        *(f"  {line}" for line in plan.diff),
+        *(f"  {_printable(line)}" for line in plan.diff),
     ]
-    return "\n".join(_printable(line) for line in lines)
+    return "\n".join(lines)
 
 
 def approve_cli(

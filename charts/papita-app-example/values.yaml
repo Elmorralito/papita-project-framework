@@ -88,12 +88,16 @@ jobs:
 externalSecrets:
   enabled: true
   store:
-    name: "<secret-store>"
+    name: example-secret-store   # replace with your ClusterSecretStore name
     kind: ClusterSecretStore
   refreshInterval: 1h
   secrets:
+    # Rendered as <release>-papita-app-example-app-runtime. The pre-sync migrate Job loads it, so the
+    # ExternalSecret is a pre-sync hook too (weight -10, before the Job); otherwise a fresh install
+    # would wait for a Secret that is only created after the hooks.
     app-runtime:
       remoteKey: /<org>/<cluster>/example/dev/runtime
+      asHook: true
 
 datastores:
   postgres:

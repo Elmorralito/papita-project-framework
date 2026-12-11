@@ -23,9 +23,9 @@ def build_engine(
     """Create a pooled engine.
 
     PostgreSQL gets ``pool_pre_ping``, a server-side ``statement_timeout`` and an
-    ``application_name``. SQLite is refused unless ``allow_sqlite`` (it has no RLS, so
-    tenant isolation would silently not exist). ``echo`` is never enabled here: SQL logs
-    can contain bound secrets.
+    ``application_name``. Every other backend is refused because tenant isolation relies on
+    PostgreSQL row-level security; SQLite alone may be allowed with ``allow_sqlite`` for local
+    tooling. ``echo`` is never enabled here: SQL logs can contain bound secrets.
     """
     raw = url.get_secret_value() if isinstance(url, SecretStr) else url
     if not raw:
@@ -34,6 +34,10 @@ def build_engine(
     backend = parsed.get_backend_name()
     if backend == "sqlite" and not allow_sqlite:
         raise ValueError("SQLite has no row-level security; pass allow_sqlite=True for local tooling only")
+    if backend not in {"postgresql", "sqlite"}:
+        raise ValueError(
+            f"unsupported database backend {backend!r}: only PostgreSQL provides row-level security"
+        )
     kwargs.pop("echo", None)
     if backend == "postgresql":
         options = []

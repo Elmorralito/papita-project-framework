@@ -2,6 +2,8 @@
 
 **Status:** Accepted (opt-in module)
 
+**Implementation status:** planned. The bridge (`packages/ts/browser-cli-bridge/`) is not in the repository yet; this ADR fixes its design.
+
 ## Context
 
 A browser extension plus a Native Messaging host lets a web page reach local AI command-line tools without running a local server, which is the right shape. The usual weaknesses are trusting an origin that the content script reports about itself, matching every localhost port, and passing prompts without a `--` separator, all of which matter because the CLIs it can launch are agentic.

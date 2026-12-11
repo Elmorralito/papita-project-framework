@@ -250,6 +250,27 @@ class TestDiscovery:
         stages = [(f.stage, f.error_type) for f in registry.failures()]
         assert stages == [(FailureStage.DUPLICATE, "DuplicateEntryPoint")]
 
+    def test_case_variant_names_are_refused_before_import(self, entry_points: list[FakeEntryPoint]) -> None:
+        variant = FakeEntryPoint("CSV-File", make_plugin("csv-file"))
+        entry_points.append(variant)
+        registry: PluginRegistry[Any] = PluginRegistry(GROUP, allowlist=["csv-file"])
+        assert registry.names() == []
+        assert variant.loads == 0
+        stages = [(f.name, f.stage, f.error_type) for f in registry.failures()]
+        assert stages == [("CSV-File", FailureStage.MANIFEST, "InvalidEntryPointName")]
+
+    def test_case_variant_duplicates_refuse_the_canonical_name(
+        self, entry_points: list[FakeEntryPoint]
+    ) -> None:
+        canonical = FakeEntryPoint("csv-file", make_plugin("csv-file"))
+        variant = FakeEntryPoint("Csv-File", make_plugin("csv-file", priority=100))
+        entry_points.extend([canonical, variant, FakeEntryPoint("Csv-File", make_plugin("csv-file"))])
+        registry: PluginRegistry[Any] = PluginRegistry(GROUP)
+        assert registry.names() == []
+        assert canonical.loads == variant.loads == 0
+        stages = sorted((f.name, f.error_type) for f in registry.failures())
+        assert stages == [("Csv-File", "InvalidEntryPointName"), ("csv-file", "DuplicateEntryPoint")]
+
     def test_metadata_backend_failure(self, monkeypatch: pytest.MonkeyPatch) -> None:
         def broken(*, group: str) -> list[Any]:
             raise OSError("metadata unreadable")

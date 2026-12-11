@@ -14,7 +14,7 @@ Per-component policies below add the explicit allows. Call with the root context
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ printf "%s-default-deny" (include "papita.fullname" . | trunc 50 | trimSuffix "-") }}
+  name: {{ printf "%s-default-deny" (include "papita.fullname" . | trunc 50 | trimSuffix "-") | quote }}
   labels:
     {{- include "papita.labels" (dict "root" .) | nindent 4 }}
 spec:
@@ -48,6 +48,9 @@ networkPolicy.egress (default [dns]):
   orchestrator  networkPolicy.orchestrator namespace/port (requires orchestrator.enabled=true)
   <rule>        a named rule from networkPolicy.egressRules ({cidrs: [...], ports: [...]})
 extraIngress / extraEgress are appended verbatim.
+
+The policy of a pre hook Job is itself a pre-sync hook (weight -10), so it isolates the Job even on
+the first install, before the release default deny exists.
 
 Call with: (dict "root" $ "name" "api" ["component" $raw | "job" $raw]).
 */}}
@@ -171,9 +174,13 @@ Call with: (dict "root" $ "name" "api" ["component" $raw | "job" $raw]).
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ $c._full }}
+  name: {{ $c._full | quote }}
   labels:
     {{- include "papita.labels" (dict "root" $root "name" $c._name) | nindent 4 }}
+  {{- if and $c._job (eq (toString $c.hook) "pre") }}
+  annotations:
+    {{- include "papita.setupHookAnnotations" $v | nindent 4 }}
+  {{- end }}
 spec:
   podSelector:
     matchLabels:

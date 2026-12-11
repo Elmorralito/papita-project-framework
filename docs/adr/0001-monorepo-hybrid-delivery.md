@@ -2,6 +2,8 @@
 
 **Status:** Accepted
 
+**Implementation status:** partial. The versioned packages exist. The reusable workflows, composite actions, Copier template, `examples/` and `reusable-template-drift` are planned ([overview](../architecture/overview.md#roadmap-and-status)).
+
 ## Context
 
 Apps started from a shared copy of a template drift apart in CI, linters, Helm charts and agent configuration, because copy-paste reuse has no update path. Packages alone would not carry repository plumbing such as pre-commit, CODEOWNERS and agent files.

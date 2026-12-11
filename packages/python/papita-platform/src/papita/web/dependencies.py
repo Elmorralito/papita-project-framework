@@ -21,10 +21,15 @@ IdempotencyKey = Annotated[str, Depends(idempotency_key)]
 
 
 def client_ip(request: Request) -> str | None:
-    """Originating client IP, honouring only the app's trusted proxies."""
+    """Originating client IP, honouring only the app's trusted proxies.
+
+    Repeated ``X-Forwarded-For`` lines are one list (RFC 9110 §5.3), so a trusted proxy that
+    adds its own line cannot be overridden by a line the client sent first.
+    """
     proxies: TrustedProxies = getattr(request.app.state, "trusted_proxies", TrustedProxies())
     peer = request.client.host if request.client else None
-    return proxies.client_ip(peer, request.headers.get("x-forwarded-for"))
+    forwarded_for = ",".join(request.headers.getlist("x-forwarded-for")) or None
+    return proxies.client_ip(peer, forwarded_for)
 
 
 ClientIp = Annotated[str | None, Depends(client_ip)]

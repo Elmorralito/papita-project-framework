@@ -5,20 +5,29 @@ schema = 1
 [core]
 rules = ["guardrails", "secrets-hygiene", "adapters", "architecture", "conventions"]
 skills = ["papita-framework", "pr-description", "create-issue", "plan-issue", "guarded-deploy"]
+# Skills that earlier releases shipped: sync may still delete their unmodified files from a
+# consumer repo (and the matching `.claude/skills/<skill>` link). Never reuse a retired name.
+retired_skills = []
 
-# Stack packs: language and tooling rules. `detect` lists repo files whose presence enables
-# the pack when `stack = "auto"`; `node_dependency` checks any package.json.
+# Stack packs: language and tooling rules. `detect` lists repo-relative paths whose presence
+# enables the pack when `stack = "auto"`: exact paths, or globs such as `*/alembic/env.py` for
+# nested copies (a bare file name matches only at the repo root). `node_dependency` checks any
+# package.json.
 [stack.python]
-detect = ["pyproject.toml"]
+detect = ["pyproject.toml", "*/pyproject.toml"]
 
 [stack.migrations]
-detect = ["alembic.ini", "alembic/env.py", "migrations/env.py"]
+detect = [
+  "alembic.ini", "*/alembic.ini",
+  "alembic/env.py", "*/alembic/env.py",
+  "migrations/env.py", "*/migrations/env.py",
+]
 
 [stack.testing]
 always = true
 
 [stack.helm]
-detect = ["Chart.yaml"]
+detect = ["Chart.yaml", "*/Chart.yaml"]
 
 [stack.web-next]
 node_dependency = "next"
@@ -27,7 +36,8 @@ node_dependency = "next"
 node_dependency = "vite"
 
 # Framework components: one rule and one guide each. Detection when `components = "auto"`:
-# `python_module` matches `import papita.<x>` / `from papita.<x>`, `node_package` matches a
+# `python_module` matches `import papita.<x>`, `from papita.<x>` and `from papita import <x>, ...`
+# (also parenthesized), `node_package` matches a
 # package.json dependency, `file_contains` matches "<glob>:<text>" in tracked files.
 [components.core]
 title = "papita.core"
@@ -86,7 +96,7 @@ python_module = "testing"
 
 [components.cli]
 title = "papita CLI"
-summary = "doctor secrets/project, hub-snippets, versions, release, agents"
+summary = "doctor secrets/project, hub-snippets, gitops pin/check-commit, versions, release, agents"
 always = true
 
 [components.release]

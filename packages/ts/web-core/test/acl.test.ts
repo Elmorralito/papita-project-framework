@@ -68,6 +68,18 @@ describe("createAcl", () => {
     expect(acl.canAny([])).toBe(false);
   });
 
+  it("exposes grants as a copy that cannot change later checks", () => {
+    const acl = createAcl(["a.read"]);
+    const leaked = acl.grants as Set<string>;
+    leaked.add("*");
+    leaked.add("admin.write");
+    leaked.delete("a.read");
+    expect(acl.can("admin.write")).toBe(false);
+    expect(acl.can("anything.read")).toBe(false);
+    expect(acl.can("a.read")).toBe(true);
+    expect([...acl.grants]).toEqual(["a.read"]);
+  });
+
   it("is frozen and documented as display-only", async () => {
     const acl = createAcl(["a.read"]);
     expect(Object.isFrozen(acl)).toBe(true);

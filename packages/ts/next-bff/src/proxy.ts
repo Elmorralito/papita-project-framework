@@ -68,6 +68,9 @@ const MEDIA_TYPE_RE = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
 const MAX_SEGMENTS = 64;
 const MAX_SEGMENT_LENGTH = 1024;
 const MAX_URL_LENGTH = 8192;
+const MAX_DECODE_ROUNDS = 4;
+/** Largest delay `setTimeout` honours; larger values fire after ~1 ms. */
+const MAX_TIMEOUT_MS = 2_147_483_647;
 const DEFAULT_RESPONSE_CSP = "default-src 'none'; frame-ancestors 'none'; sandbox";
 // C0 controls, DEL and C1 controls.
 const CONTROL_RE = /[\u0000-\u001F\u007F-\u009F]/;
@@ -118,7 +121,8 @@ function isUnsafeSegmentForm(value: string): boolean {
  * Validates catch-all segments (already percent-decoded once, as Next.js
  * provides them) and returns them percent-encoded, or `null` if any segment
  * is unsafe in its raw form or any further-decoded form. A segment whose
- * further decoding is malformed (e.g. a literal `100%`) is rejected too.
+ * further decoding is malformed (e.g. a literal `100%`), or that is still
+ * changing after `MAX_DECODE_ROUNDS` decodes, is rejected too.
  */
 export function encodePathSegments(segments: readonly unknown[]): string[] | null {
   if (segments.length === 0 || segments.length > MAX_SEGMENTS) return null;
@@ -126,7 +130,8 @@ export function encodePathSegments(segments: readonly unknown[]): string[] | nul
   for (const segment of segments) {
     if (typeof segment !== "string" || segment.length > MAX_SEGMENT_LENGTH) return null;
     let current = segment;
-    for (let round = 0; round < 4; round += 1) {
+    let settled = false;
+    for (let round = 0; round <= MAX_DECODE_ROUNDS; round += 1) {
       if (isUnsafeSegmentForm(current)) return null;
       let decoded: string;
       try {
@@ -134,9 +139,13 @@ export function encodePathSegments(segments: readonly unknown[]): string[] | nul
       } catch {
         return null;
       }
-      if (decoded === current) break;
+      if (decoded === current) {
+        settled = true;
+        break;
+      }
       current = decoded;
     }
+    if (!settled) return null;
     out.push(encodeURIComponent(segment));
   }
   return out;
@@ -202,6 +211,65 @@ async function readBodyLimited(request: Request, limit: number): Promise<Uint8Ar
   return body;
 }
 
+/** Splits a header on commas outside quoted strings; `null` if a quote is left open. */
+function splitHeaderList(value: string): string[] | null {
+  const parts: string[] = [];
+  let current = "";
+  let quoted = false;
+  let escaped = false;
+  for (const char of value) {
+    if (escaped) {
+      escaped = false;
+    } else if (quoted && char === "\\") {
+      escaped = true;
+    } else if (char === '"') {
+      quoted = !quoted;
+    } else if (char === "," && !quoted) {
+      parts.push(current);
+      current = "";
+      continue;
+    }
+    current += char;
+  }
+  if (quoted || escaped) return null;
+  parts.push(current);
+  return parts;
+}
+
+/**
+ * Cache-Control for a response fetched with the user's session: drops the
+ * directives that let shared caches store it (`public`, `s-maxage`,
+ * `proxy-revalidate`, field-scoped `private="..."`) and adds a bare `private`
+ * unless `no-store` already forbids storage. Browser-cache directives
+ * (`max-age`, `no-cache`, ...) are kept. An unparseable value becomes `no-store`.
+ */
+function privateCacheControl(value: string): string {
+  const directiveName = (d: string): string => d.split("=", 1)[0]?.trim().toLowerCase() ?? "";
+  const parts = splitHeaderList(value);
+  if (parts === null) return "no-store";
+  const directives = parts
+    .map((d) => d.trim())
+    .filter((d) => {
+      const name = directiveName(d);
+      if (name === "private") return !d.includes("=");
+      return name !== "" && name !== "public" && name !== "s-maxage" && name !== "proxy-revalidate";
+    });
+  const names = new Set(directives.map(directiveName));
+  if (!names.has("private") && !names.has("no-store")) directives.unshift("private");
+  return directives.join(", ");
+}
+
+/** Upstream `Vary` plus `Cookie`, since every proxied response depends on the session cookie. */
+function varyWithCookie(value: string | null): string {
+  const fields = (value ?? "")
+    .split(",")
+    .map((f) => f.trim())
+    .filter((f) => f !== "");
+  if (fields.includes("*")) return "*";
+  if (!fields.some((f) => f.toLowerCase() === "cookie")) fields.push("Cookie");
+  return fields.join(", ");
+}
+
 function safeLocation(
   location: string,
   upstreamPrefix: string,
@@ -225,7 +293,9 @@ function safeLocation(
   if (parsed.origin !== "https://location.invalid") return null;
   let path = parsed.pathname;
   if (path.startsWith("//")) return null;
-  if (mountPath !== undefined && (path === upstreamPrefix || path.startsWith(`${upstreamPrefix}/`))) {
+  if (path === upstreamPrefix || path.startsWith(`${upstreamPrefix}/`)) {
+    // Without a mount path there is no browser-facing equivalent; never leak the internal prefix.
+    if (mountPath === undefined) return null;
     path = mountPath + path.slice(upstreamPrefix.length);
   }
   return `${path}${parsed.search}${parsed.hash}`;
@@ -245,7 +315,9 @@ export function createBffProxy(options: BffProxyOptions): BffProxyHandler {
     throw new RangeError("createBffProxy: maxBodyBytes must be a non-negative integer");
   }
   const timeoutMs = options.timeoutMs ?? 30_000;
-  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) throw new RangeError("createBffProxy: timeoutMs must be > 0");
+  if (!Number.isFinite(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new RangeError(`createBffProxy: timeoutMs must be between 1 and ${String(MAX_TIMEOUT_MS)}`);
+  }
   const allowedContentTypes = new Set(
     (options.allowedContentTypes ?? ["application/json"]).map((t) => {
       const lower = t.trim().toLowerCase();
@@ -344,6 +416,7 @@ export function createBffProxy(options: BffProxyOptions): BffProxyHandler {
       if (body !== undefined) init.body = body;
       upstream = await fetchImpl(target, init);
     } catch {
+      if (request.signal?.aborted === true) return fail(499, "CLIENT_CLOSED", "Client closed the request");
       return timedOut
         ? fail(504, "UPSTREAM_TIMEOUT", "Upstream did not respond in time")
         : fail(502, "UPSTREAM_UNAVAILABLE", "Upstream request failed");
@@ -361,7 +434,12 @@ export function createBffProxy(options: BffProxyOptions): BffProxyHandler {
       const value = upstream.headers.get(name);
       if (value !== null) out.set(name, value);
     }
-    if (!out.has("cache-control")) out.set("Cache-Control", "no-store");
+    const cacheControl = out.get("cache-control");
+    if (cacheControl === null || cacheControl.trim() === "") out.set("Cache-Control", "no-store");
+    else if (token !== null) out.set("Cache-Control", privateCacheControl(cacheControl));
+    // Also for anonymous requests: with optional sessions, a shared cache must never hand the
+    // anonymous variant to a signed-in user.
+    out.set("Vary", varyWithCookie(upstream.headers.get("vary")));
     const upstreamCorrelation = upstream.headers.get(CORRELATION_HEADER);
     out.set(CORRELATION_HEADER, isValidCorrelationId(upstreamCorrelation) ? upstreamCorrelation : correlationId);
     const location = upstream.headers.get("location");

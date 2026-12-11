@@ -15,6 +15,18 @@ _CAPABILITY = re.compile(r"^[a-z][a-z0-9_.:-]{0,63}$")
 _VERSION = re.compile(r"^\d{1,6}\.\d{1,6}\.\d{1,6}(?:-[0-9A-Za-z.-]{1,64})?(?:\+[0-9A-Za-z.-]{1,64})?$")
 
 
+def is_valid_plugin_name(name: str) -> bool:
+    """Return True when ``name`` is a valid (lowercase) :class:`PluginManifest` name.
+
+    Args:
+        name: Candidate plugin or entry point name.
+
+    Returns:
+        Whether ``name`` matches ``[a-z0-9][a-z0-9._-]{0,127}`` exactly.
+    """
+    return _NAME.fullmatch(name) is not None
+
+
 class PluginManifest(BaseModel):
     """Validated metadata describing one plugin.
 

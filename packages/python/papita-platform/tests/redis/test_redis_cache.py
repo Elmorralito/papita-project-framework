@@ -38,6 +38,13 @@ class TestVersionedCache:
         cache.get_or_set("tenant-a", "widgets", {"size": 10, "page": 1}, loader)
         assert loader.calls == 1
 
+    def test_string_and_mapping_keys_never_collide(self, cache: VersionedCache) -> None:
+        as_text, as_mapping = Loader({"from": "text"}), Loader({"from": "mapping"})
+        assert cache.get_or_set("tenant-a", "widgets", '{"page":1}', as_text) == {"from": "text"}
+        assert cache.get_or_set("tenant-a", "widgets", {"page": 1}, as_mapping) == {"from": "mapping"}
+        assert cache.get_or_set("tenant-a", "widgets", '{"page":1}', as_text) == {"from": "text"}
+        assert (as_text.calls, as_mapping.calls) == (1, 1)
+
     def test_invalidate_makes_entries_unreachable(self, cache: VersionedCache) -> None:
         loader = Loader()
         before = cache.current_version("tenant-a", "widgets")

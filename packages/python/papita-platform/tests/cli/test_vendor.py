@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import io
 import json
+import os
 import re
 import stat
 import zipfile
@@ -22,22 +23,37 @@ def _hook_cmd(prefix: str) -> str:
     return f'[ ! -f "{prefix}/{MARKER}" ] || "{prefix}/{MARKER}" hook'
 
 
-def _zip(extra: dict[str, bytes] | None = None, *, symlink: str | None = None) -> bytes:
+def _zip(
+    extra: dict[str, bytes] | None = None,
+    *,
+    symlink: str | None = None,
+    replace: dict[str, bytes | None] | None = None,
+) -> bytes:
+    """Build a pack archive; ``replace`` swaps (or, with ``None``, drops) a standard member."""
+    replace = replace or {}
     buffer = io.BytesIO()
     with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as bundle:
+
+        def put(name: str | zipfile.ZipInfo, data: str | bytes) -> None:
+            key = name if isinstance(name, str) else name.filename
+            if key not in replace:
+                bundle.writestr(name, data)
+            elif replace[key] is not None:
+                bundle.writestr(name, replace[key] or b"")
+
         for harness in (".cursor", ".claude"):
-            bundle.writestr(f"{harness}/skills/impeccable/SKILL.md", "---\nname: impeccable\n---\n")
-            bundle.writestr(f"{harness}/skills/impeccable/reference/audit.md", "# audit\n")
+            put(f"{harness}/skills/impeccable/SKILL.md", "---\nname: impeccable\n---\n")
+            put(f"{harness}/skills/impeccable/reference/audit.md", "# audit\n")
             launcher = zipfile.ZipInfo(f"{harness}/skills/impeccable/scripts/impeccable")
             launcher.external_attr = (stat.S_IFREG | 0o755) << 16
-            bundle.writestr(launcher, "#!/bin/sh\nexit 0\n")
-            bundle.writestr(f"{harness}/agents/impeccable-documenter.md", "# documenter\n")
-            bundle.writestr(f"{harness}/agents/other-agent.md", "# not ours\n")
+            put(launcher, "#!/bin/sh\nexit 0\n")
+            put(f"{harness}/agents/impeccable-documenter.md", "# documenter\n")
+            put(f"{harness}/agents/other-agent.md", "# not ours\n")
         cursor_hooks = {
             "version": 1,
             "hooks": {"postToolUse": [{"command": _hook_cmd(".cursor"), "matcher": "^Write$"}]},
         }
-        bundle.writestr(".cursor/hooks.json", json.dumps(cursor_hooks))
+        put(".cursor/hooks.json", json.dumps(cursor_hooks))
         claude_hooks = {
             "description": "upstream",
             "hooks": {
@@ -46,8 +62,8 @@ def _zip(extra: dict[str, bytes] | None = None, *, symlink: str | None = None) -
                 ]
             },
         }
-        bundle.writestr(".claude/settings.json", json.dumps(claude_hooks))
-        bundle.writestr(".gemini/skills/impeccable/SKILL.md", "skipped")
+        put(".claude/settings.json", json.dumps(claude_hooks))
+        put(".gemini/skills/impeccable/SKILL.md", "skipped")
         for name, data in (extra or {}).items():
             bundle.writestr(name, data)
         if symlink:
@@ -275,3 +291,174 @@ def test_cli_rejects_archive_that_does_not_match_standard_pin(
     assert "does not match the pinned" in capsys.readouterr().err
     assert main(["agents", "list", "--root", str(repo)]) == 0
     assert "impeccable" in capsys.readouterr().out
+
+
+# ------------------------------------------------------------------ audit regressions (F1, F13-F15)
+
+
+def _snapshot(repo: Path) -> dict[str, bytes]:
+    return {
+        path.relative_to(repo).as_posix(): path.read_bytes()
+        for path in sorted(repo.rglob("*"))
+        if path.is_file() and not path.is_symlink()
+    }
+
+
+def _tamper_vendor_lock(repo: Path, **changes: Any) -> None:
+    lock_path = repo / agents.LOCK_FILE
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    entry = lock["vendor"]["impeccable"]
+    extra_file = changes.pop("extra_file", None)
+    if extra_file is not None:
+        entry["files"].append(extra_file)
+    entry.update(changes)
+    lock_path.write_text(json.dumps(lock), encoding="utf-8")
+
+
+@pytest.mark.parametrize("operation", ["remove-force", "install-replace"])
+@pytest.mark.parametrize("case", ["dotdot", "absolute", "unmanaged", "papita-managed"])
+def test_vendor_refuses_tampered_lock_paths(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, operation: str, case: str
+) -> None:
+    archive = _zip()
+    _install(repo, archive)
+    victim = tmp_path_factory.mktemp("outside") / "victim.txt"
+    victim.write_text("precious\n", encoding="utf-8")
+    rel = {
+        "dotdot": os.path.relpath(victim, repo),
+        "absolute": str(victim),
+        "unmanaged": "README.md",
+        "papita-managed": ".cursor/rules/papita/core/guardrails.mdc",
+    }[case]
+    if case in {"unmanaged", "papita-managed"}:
+        victim = repo / rel
+        victim.write_text("precious\n", encoding="utf-8")
+    _tamper_vendor_lock(repo, extra_file={"path": rel, "sha256": _sha(b"precious\n")})
+
+    def run() -> object:
+        if operation == "remove-force":
+            return vendor.remove(repo, "impeccable", force=True)
+        return _install(repo, archive, replace_existing=True)
+
+    with pytest.raises(agents.AgentsError, match="refusing"):
+        run()
+    assert victim.read_text(encoding="utf-8") == "precious\n"
+    assert any(agents.LOCK_FILE in problem for problem in agents.verify(repo))
+
+
+@pytest.mark.parametrize(
+    ("replace", "message"),
+    [
+        ({".cursor/hooks.json": b"{not json"}, "not valid JSON"),
+        ({".claude/settings.json": b"[]"}, "must contain a JSON object"),
+        ({".claude/settings.json": b'{"hooks": []}'}, "must be a JSON object"),
+        ({".cursor/hooks.json": b'{"hooks": {"postToolUse": 3}}'}, "must be a JSON list"),
+        ({".claude/settings.json": None}, "archive has no"),
+    ],
+)
+def test_bad_archive_metadata_installs_nothing(
+    repo: Path, replace: dict[str, bytes | None], message: str
+) -> None:
+    before = _snapshot(repo)
+    with pytest.raises(agents.AgentsError, match=message):
+        _install(repo, _zip(replace=replace))
+    assert _snapshot(repo) == before
+
+
+def test_corrupt_archive_with_matching_hash_installs_nothing(repo: Path) -> None:
+    before = _snapshot(repo)
+    with pytest.raises(agents.AgentsError, match="cannot install impeccable"):
+        _install(repo, b"this is not a zip archive")
+    assert _snapshot(repo) == before
+
+
+def test_existing_hooks_file_with_bad_shape_installs_nothing(repo: Path) -> None:
+    (repo / ".claude/settings.json").write_text('{"hooks": {"Stop": "x"}}', encoding="utf-8")
+    before = _snapshot(repo)
+    with pytest.raises(agents.AgentsError, match="must be a JSON list"):
+        _install(repo, _zip())
+    assert _snapshot(repo) == before
+
+
+@pytest.mark.parametrize("marker", ["", "   ", agents.HOOK_SCRIPT, 7])
+def test_unusable_hook_marker_is_refused(marker: object) -> None:
+    catalogue = _catalogue(_zip())
+    catalogue["impeccable"]["hook_marker"] = marker
+    with pytest.raises(agents.AgentsError, match="hook_marker"):
+        vendor.resolve_pin("impeccable", catalogue=catalogue)
+
+
+@pytest.mark.parametrize("marker", ["", "papita", "python3", agents.HOOK_SCRIPT])
+def test_remove_ignores_tampered_lock_marker_and_keeps_papita_hooks(repo: Path, marker: str) -> None:
+    _install(repo, _zip())
+    _tamper_vendor_lock(repo, hook_marker=marker)
+    vendor.remove(repo, "impeccable")
+    for target in (".cursor/hooks.json", ".claude/settings.json"):
+        text = (repo / target).read_text(encoding="utf-8")
+        assert agents.HOOK_SCRIPT in text and MARKER not in text
+    assert agents.verify(repo) == []
+
+
+def test_remove_strips_only_vendor_hooks_inside_shared_claude_groups(repo: Path) -> None:
+    ours = agents.claude_hooks()["SessionStart"][0]["hooks"][0]
+    theirs = {"type": "command", "command": _hook_cmd("${CLAUDE_PROJECT_DIR}/.claude")}
+    settings_path = repo / ".claude/settings.json"
+    settings = json.loads(settings_path.read_text(encoding="utf-8"))
+    settings["hooks"]["Stop"] = [{"hooks": [ours, theirs]}]
+    settings_path.write_text(json.dumps(settings), encoding="utf-8")
+    _install(repo, _zip())
+    vendor.remove(repo, "impeccable")
+    stop = json.loads(settings_path.read_text(encoding="utf-8"))["hooks"]["Stop"]
+    assert stop == [{"hooks": [ours]}]
+
+
+def test_untracked_subagent_file_needs_replace(repo: Path) -> None:
+    manual = repo / ".cursor/agents/impeccable-documenter.md"
+    manual.parent.mkdir(parents=True)
+    manual.write_text("hand written", encoding="utf-8")
+    with pytest.raises(agents.AgentsError, match="--replace"):
+        _install(repo, _zip())
+    assert manual.read_text(encoding="utf-8") == "hand written"
+    assert not (repo / ".cursor/skills/impeccable").exists()
+
+
+@pytest.mark.parametrize(
+    "rel", [".cursor/skills/impeccable/SKILL.md", ".cursor/agents/impeccable-documenter.md"]
+)
+@pytest.mark.parametrize("replace_existing", [False, True])
+def test_symlinked_destination_is_refused(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, rel: str, replace_existing: bool
+) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "target.md"
+    outside.write_text("precious\n", encoding="utf-8")
+    link = repo / rel
+    link.parent.mkdir(parents=True, exist_ok=True)
+    link.symlink_to(outside)
+    with pytest.raises(agents.AgentsError, match="symlink"):
+        _install(repo, _zip(), replace_existing=replace_existing)
+    assert outside.read_text(encoding="utf-8") == "precious\n"
+
+
+@pytest.mark.parametrize("rel", [".cursor/skills/impeccable", ".cursor/agents"])
+def test_symlinked_destination_directory_is_refused(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, rel: str
+) -> None:
+    outside = tmp_path_factory.mktemp("outside")
+    (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+    (repo / rel).symlink_to(outside, target_is_directory=True)
+    with pytest.raises(agents.AgentsError, match=r"symlink|refusing"):
+        _install(repo, _zip(), replace_existing=True)
+    assert list(outside.iterdir()) == []
+
+
+def test_symlinked_hooks_target_is_refused(repo: Path, tmp_path_factory: pytest.TempPathFactory) -> None:
+    settings = repo / ".claude/settings.json"
+    outside = tmp_path_factory.mktemp("outside") / "settings.json"
+    outside.write_bytes(settings.read_bytes())
+    settings.unlink()
+    settings.symlink_to(outside)
+    before = outside.read_bytes()
+    with pytest.raises(agents.AgentsError, match="symlink"):
+        _install(repo, _zip())
+    assert outside.read_bytes() == before
+    assert not (repo / ".cursor/skills/impeccable").exists()

@@ -20,7 +20,7 @@ Call with: (dict "root" $ "name" "api" ["component" .Values.components.api]).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ $c._full }}
+  name: {{ $c._full | quote }}
   labels:
     {{- include "papita.labels" (dict "root" $root "name" $c._name) | nindent 4 }}
 spec:
@@ -36,10 +36,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "papita.labels" (dict "root" $root "name" $c._name) | nindent 8 }}
-        {{- with $c.podLabels }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
+        {{- include "papita.podLabels" (dict "root" $root "c" $c) | nindent 8 }}
       annotations:
         {{- include "papita.podAnnotations" (dict "c" $c "v" $v) | nindent 8 }}
     spec:
@@ -64,7 +61,7 @@ Call with: (dict "root" $ "name" "nightly" ["component" .Values.components.night
 apiVersion: batch/v1
 kind: CronJob
 metadata:
-  name: {{ $c._full }}
+  name: {{ $c._full | quote }}
   labels:
     {{- include "papita.labels" (dict "root" $root "name" $c._name) | nindent 4 }}
 spec:
@@ -72,8 +69,8 @@ spec:
   {{- with $c.timeZone }}
   timeZone: {{ . | quote }}
   {{- end }}
-  suspend: {{ $c.suspend }}
-  concurrencyPolicy: {{ $c.concurrencyPolicy }}
+  suspend: {{ eq (toString $c.suspend) "true" }}
+  concurrencyPolicy: {{ $c.concurrencyPolicy | quote }}
   startingDeadlineSeconds: {{ int $c.startingDeadlineSeconds }}
   successfulJobsHistoryLimit: {{ int $c.successfulJobsHistoryLimit }}
   failedJobsHistoryLimit: {{ int $c.failedJobsHistoryLimit }}
@@ -88,10 +85,7 @@ spec:
       template:
         metadata:
           labels:
-            {{- include "papita.labels" (dict "root" $root "name" $c._name) | nindent 12 }}
-            {{- with $c.podLabels }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
+            {{- include "papita.podLabels" (dict "root" $root "c" $c) | nindent 12 }}
           annotations:
             {{- include "papita.podAnnotations" (dict "c" $c "v" $v) | nindent 12 }}
         spec:
@@ -120,7 +114,7 @@ Call with: (dict "root" $ "name" "migrate" ["job" .Values.jobs.migrate]).
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: {{ $c._full }}
+  name: {{ $c._full | quote }}
   labels:
     {{- include "papita.labels" (dict "root" $root "name" $c._name) | nindent 4 }}
   {{- with $hooks }}
@@ -134,10 +128,7 @@ spec:
   template:
     metadata:
       labels:
-        {{- include "papita.labels" (dict "root" $root "name" $c._name) | nindent 8 }}
-        {{- with $c.podLabels }}
-        {{- toYaml . | nindent 8 }}
-        {{- end }}
+        {{- include "papita.podLabels" (dict "root" $root "c" $c) | nindent 8 }}
       annotations:
         {{- include "papita.podAnnotations" (dict "c" $c "v" $v) | nindent 8 }}
     spec:

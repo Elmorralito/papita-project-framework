@@ -16,27 +16,38 @@
   "bugs": {
     "url": "https://github.com/Elmorralito/papita-project-framework/issues"
   },
+  "engines": {
+    "node": ">=22"
+  },
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
     },
-    "./ui.css": "./src/ui.css"
+    "./ui.css": "./src/ui.css",
+    "./package.json": "./package.json"
   },
   "files": [
     "dist",
-    "src/ui.css"
+    "src"
   ],
   "scripts": {
-    "build": "tsc -p tsconfig.build.json",
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "prepare": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
-  "dependencies": {
-    "@papita/web-core": "workspace:*"
-  },
   "peerDependencies": {
+    "@papita/web-core": "^0.1.0",
     "react": ">=19",
     "react-dom": ">=19"
+  },
+  "devDependencies": {
+    "@papita/web-core": "workspace:*",
+    "@types/node": "26.6.11",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "19.3.0",
+    "typescript": "7.0.2"
   }
 }

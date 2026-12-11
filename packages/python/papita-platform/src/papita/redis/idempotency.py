@@ -1,14 +1,19 @@
 """Redis implementation of :class:`papita.core.idempotency.IdempotencyStore`.
 
 One key per scope (``<root>:tenant:<id>:idempotency:<digest of scope>``) holds either a
-pending marker or the completed response, each prefixed with the request hash:
+pending marker (``P|<request hash>|<claim id>``) or the completed response
+(``D|<request hash>|<json>``):
 
-* ``begin`` atomically claims the scope (pending marker, short TTL) or reads the record.
-  A different request hash raises ``IdempotencyKeyReusedError``; a pending record with the
-  same hash raises ``IdempotencyInProgressError``; a completed record is replayed.
+* ``begin`` atomically claims the scope (pending marker with a fresh random claim id and
+  a short TTL) or reads the record. A different request hash raises
+  ``IdempotencyKeyReusedError``; a pending record with the same hash raises
+  ``IdempotencyInProgressError``; a completed record is replayed. ``begin_claim`` does the
+  same and also returns the claim id.
 * ``complete`` stores the response for ``ttl_seconds`` and never overwrites a completed
-  record.
-* ``abandon`` deletes a pending marker so the client may retry after a failure.
+  record. Given a ``claim_id`` it only replaces that exact claim (or an expired one).
+* ``abandon`` deletes a pending marker so the client may retry after a failure, but only
+  when it is still the caller's claim: a late failure of an execution whose claim already
+  expired can never release a newer execution's claim.
   :func:`papita.core.idempotency.run_idempotent` does not call it (the Postgres store
   releases its lock by rolling back), so prefer :func:`run_idempotent_releasing` here;
   otherwise a failed request blocks retries until ``pending_ttl_seconds`` elapses.
@@ -25,8 +30,9 @@ from __future__ import annotations
 import json
 import logging
 import re
+import secrets
 from collections.abc import Callable
-from typing import Any
+from typing import Any, cast
 
 from papita.core.errors import ServiceUnavailableError
 from papita.core.idempotency import (
@@ -41,6 +47,7 @@ from papita.redis.keys import KeyBuilder, digest_segment
 logger = logging.getLogger(__name__)
 
 REQUEST_HASH_PATTERN = re.compile(r"[A-Za-z0-9+/=_.:-]{1,256}")
+CLAIM_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{16,64}")
 _PENDING = "P"
 _DONE = "D"
 
@@ -53,13 +60,18 @@ return false
 """
 )
 
+# ARGV[4] == '1': ARGV[3] is the exact pending marker to replace; otherwise it is the
+# 'P|<hash>|' prefix of any claim for the same request.
 _COMPLETE = LuaScript(
     """
 local raw = redis.call('GET', KEYS[1])
 if raw then
   if string.sub(raw, 1, 2) == 'D|' then return 0 end
-  local expected = 'P|' .. ARGV[3] .. '|'
-  if string.sub(raw, 1, #expected) ~= expected then return -1 end
+  if ARGV[4] == '1' then
+    if raw ~= ARGV[3] then return -1 end
+  elseif string.sub(raw, 1, #ARGV[3]) ~= ARGV[3] then
+    return -1
+  end
 end
 redis.call('SET', KEYS[1], ARGV[1], 'PX', ARGV[2])
 return 1
@@ -68,12 +80,7 @@ return 1
 
 _ABANDON = LuaScript(
     """
-local raw = redis.call('GET', KEYS[1])
-if not raw or string.sub(raw, 1, 2) ~= 'P|' then return 0 end
-if ARGV[1] ~= '' then
-  local expected = 'P|' .. ARGV[1] .. '|'
-  if string.sub(raw, 1, #expected) ~= expected then return 0 end
-end
+if redis.call('GET', KEYS[1]) ~= ARGV[1] then return 0 end
 redis.call('DEL', KEYS[1])
 return 1
 """
@@ -84,6 +91,12 @@ def _check_hash(req_hash: str) -> str:
     if not REQUEST_HASH_PATTERN.fullmatch(req_hash):
         raise ValueError("req_hash must be 1-256 chars of [A-Za-z0-9+/=_.:-]")
     return req_hash
+
+
+def _check_claim_id(claim_id: str) -> str:
+    if not isinstance(claim_id, str) or not CLAIM_ID_PATTERN.fullmatch(claim_id):
+        raise ValueError("claim_id must be 16-64 chars of [A-Za-z0-9_-]")
+    return claim_id
 
 
 class RedisIdempotencyStore:
@@ -116,8 +129,29 @@ class RedisIdempotencyStore:
 
     def begin(self, scope: IdempotencyScope, req_hash: str) -> StoredResponse | None:
         """Claim ``scope`` (``None``), replay its stored response, or raise a conflict."""
+        stored, _ = self.begin_claim(scope, req_hash)
+        return stored
+
+    def begin_claim(self, scope: IdempotencyScope, req_hash: str) -> tuple[StoredResponse | None, str | None]:
+        """Like :meth:`begin`, also returning the id of the new claim.
+
+        Args:
+            scope: The idempotency scope.
+            req_hash: Hash of the request (see :func:`papita.core.idempotency.request_hash`).
+
+        Returns:
+            ``(None, claim_id)`` when the scope was claimed, or ``(response, None)`` when a
+            completed response is replayed. Pass ``claim_id`` to :meth:`complete` and
+            :meth:`abandon`.
+
+        Raises:
+            IdempotencyKeyReusedError: The scope holds a different request.
+            IdempotencyInProgressError: The same request is still executing.
+            ServiceUnavailableError: Redis is unavailable.
+        """
         _check_hash(req_hash)
-        pending = f"{_PENDING}|{req_hash}|"
+        claim_id = secrets.token_urlsafe(16)
+        pending = f"{_PENDING}|{req_hash}|{claim_id}"
         try:
             raw = as_text(
                 _BEGIN(self._client, [self._key(scope)], [pending, self.pending_ttl_seconds * 1000])
@@ -126,7 +160,7 @@ class RedisIdempotencyStore:
             logger.warning("idempotency begin failed", extra={"error_type": type(exc).__name__})
             raise ServiceUnavailableError() from exc
         if raw is None:
-            return None
+            return None, claim_id
         state, _, rest = raw.partition("|")
         stored_hash, _, payload = rest.partition("|")
         if stored_hash != req_hash:
@@ -135,18 +169,48 @@ class RedisIdempotencyStore:
             raise IdempotencyInProgressError()
         try:
             data: dict[str, Any] = json.loads(payload)
-            return StoredResponse(
-                status_code=int(data["status_code"]),
-                body=data.get("body"),
-                headers=dict(data.get("headers") or {}),
+            return (
+                StoredResponse(
+                    status_code=int(data["status_code"]),
+                    body=data.get("body"),
+                    headers=dict(data.get("headers") or {}),
+                ),
+                None,
             )
         except (TypeError, ValueError, KeyError) as exc:
             logger.warning("idempotency record unreadable", extra={"error_type": type(exc).__name__})
             raise IdempotencyInProgressError() from exc
 
-    def complete(self, scope: IdempotencyScope, req_hash: str, response: StoredResponse) -> None:
-        """Store ``response`` for replay (``TypeError`` if the body is not JSON-serialisable)."""
+    def complete(
+        self,
+        scope: IdempotencyScope,
+        req_hash: str,
+        response: StoredResponse,
+        *,
+        claim_id: str | None = None,
+    ) -> None:
+        """Store ``response`` for replay.
+
+        Without ``claim_id`` (the core :class:`~papita.core.idempotency.IdempotencyStore`
+        call) any pending claim for the same ``req_hash`` is replaced. With ``claim_id``
+        only that exact claim is, so a stale execution cannot complete a newer one. A
+        missing (expired) claim is still completed; a completed record is never replaced.
+
+        Args:
+            scope: The idempotency scope.
+            req_hash: Hash of the request.
+            response: Response to replay.
+            claim_id: The id returned by :meth:`begin_claim`.
+
+        Raises:
+            TypeError: The body is not JSON-serialisable.
+            ValueError: ``req_hash`` or ``claim_id`` is malformed.
+        """
         _check_hash(req_hash)
+        if claim_id is None:
+            expected, exact = f"{_PENDING}|{req_hash}|", "0"
+        else:
+            expected, exact = f"{_PENDING}|{req_hash}|{_check_claim_id(claim_id)}", "1"
         payload = json.dumps(
             {"status_code": response.status_code, "body": response.body, "headers": dict(response.headers)},
             separators=(",", ":"),
@@ -155,7 +219,9 @@ class RedisIdempotencyStore:
         record = f"{_DONE}|{req_hash}|{payload}"
         try:
             result = int(
-                _COMPLETE(self._client, [self._key(scope)], [record, self.ttl_seconds * 1000, req_hash])
+                _COMPLETE(
+                    self._client, [self._key(scope)], [record, self.ttl_seconds * 1000, expected, exact]
+                )
             )
         except RedisError as exc:
             logger.warning("idempotency complete failed", extra={"error_type": type(exc).__name__})
@@ -163,15 +229,26 @@ class RedisIdempotencyStore:
         if result < 0:
             logger.warning("idempotency complete skipped: scope claimed by a different request")
 
-    def abandon(self, scope: IdempotencyScope, req_hash: str | None = None) -> bool:
-        """Release a pending claim (only if its hash matches ``req_hash``, when given).
+    def abandon(self, scope: IdempotencyScope, req_hash: str, claim_id: str) -> bool:
+        """Release the pending claim ``claim_id`` for ``req_hash``, if it is still held.
 
-        Completed records are never removed. Returns whether a claim was released;
-        Redis errors are logged and reported as ``False``.
+        Completed records and other executions' claims are never removed.
+
+        Args:
+            scope: The idempotency scope.
+            req_hash: Hash of the request.
+            claim_id: The id returned by :meth:`begin_claim`.
+
+        Returns:
+            Whether the claim was released; Redis errors are logged and reported as
+            ``False``.
+
+        Raises:
+            ValueError: ``req_hash`` or ``claim_id`` is malformed.
         """
-        expected = "" if req_hash is None else _check_hash(req_hash)
+        pending = f"{_PENDING}|{_check_hash(req_hash)}|{_check_claim_id(claim_id)}"
         try:
-            return int(_ABANDON(self._client, [self._key(scope)], [expected])) == 1
+            return int(_ABANDON(self._client, [self._key(scope)], [pending])) == 1
         except RedisError as exc:
             logger.warning("idempotency abandon failed", extra={"error_type": type(exc).__name__})
             return False
@@ -185,16 +262,16 @@ def run_idempotent_releasing(
 ) -> tuple[StoredResponse, bool]:
     """Like :func:`papita.core.idempotency.run_idempotent`, releasing the claim on failure.
 
-    Returns ``(response, replayed)``. If ``execute`` raises, the pending claim is
-    abandoned so a retry can run, and the original exception propagates.
+    Returns ``(response, replayed)``. If ``execute`` raises, this call's own pending claim
+    is abandoned so a retry can run, and the original exception propagates.
     """
-    stored = store.begin(scope, req_hash)
-    if stored is not None:
-        return stored, True
+    stored, claim_id = store.begin_claim(scope, req_hash)
+    if claim_id is None:
+        return cast(StoredResponse, stored), True
     try:
         response = execute()
     except BaseException:
-        store.abandon(scope, req_hash)
+        store.abandon(scope, req_hash, claim_id)
         raise
-    store.complete(scope, req_hash, response)
+    store.complete(scope, req_hash, response, claim_id=claim_id)
     return response, False

@@ -136,14 +136,16 @@ describe("error envelope", () => {
   });
 
   it("validates and resolves correlation ids", () => {
-    expect(isValidCorrelationId("abc-123._:")).toBe(true);
+    expect(isValidCorrelationId("abc-123._")).toBe(true);
+    expect(isValidCorrelationId("abc-123._:")).toBe(false);
+    expect(isValidCorrelationId("abc-123")).toBe(false);
     expect(isValidCorrelationId("a".repeat(128))).toBe(true);
     expect(isValidCorrelationId("a".repeat(129))).toBe(false);
     expect(isValidCorrelationId("")).toBe(false);
     expect(isValidCorrelationId("a b")).toBe(false);
     expect(isValidCorrelationId(null)).toBe(false);
-    const own = new Request(APP_ORIGIN, { headers: { [CORRELATION_HEADER]: "abc-123" } });
-    expect(resolveCorrelationId(own)).toBe("abc-123");
+    const own = new Request(APP_ORIGIN, { headers: { [CORRELATION_HEADER]: "abc-1234" } });
+    expect(resolveCorrelationId(own)).toBe("abc-1234");
     const bad = new Request(APP_ORIGIN, { headers: { [CORRELATION_HEADER]: "<script>" } });
     expect(resolveCorrelationId(bad)).toMatch(/^[0-9a-f-]{36}$/);
   });

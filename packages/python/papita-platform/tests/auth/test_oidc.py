@@ -95,6 +95,8 @@ class TestVerifier:
         token = id_token(rsa_pair.private_key)
         assert rejected(verifier, token, nonce="other") == "nonce"
         assert rejected(verifier, id_token(rsa_pair.private_key, nonce=None), nonce="n-123") == "nonce"
+        assert rejected(verifier, id_token(rsa_pair.private_key, nonce=""), nonce="") == "nonce"
+        assert rejected(verifier, token, nonce="") == "nonce"
         assert verifier.verify(token).subject == "subject-1"
 
     @pytest.mark.parametrize(
@@ -108,6 +110,9 @@ class TestVerifier:
             ({"iat": None}, "invalid"),
             ({"sub": "x" * 300}, "subject"),
             ({"sub": "  "}, "subject"),
+            ({"sub": " subject-1"}, "subject"),
+            ({"sub": "subject-1 "}, "subject"),
+            ({"sub": "subject-1\n"}, "subject"),
             ({"email_verified": False}, "unverified_email"),
             ({"email_verified": "false"}, "unverified_email"),
             ({"email": None}, "unverified_email"),
@@ -289,6 +294,19 @@ class TestProviderConfig:
         with pytest.raises(ValueError):
             provider(**overrides)
 
+    @pytest.mark.parametrize("algorithms", [("HS256",), ("none",), ("RS256", "HS256"), ()])
+    def test_algorithms_must_be_asymmetric(self, algorithms: tuple[str, ...]) -> None:
+        with pytest.raises(ValueError, match="algorithms"):
+            provider(algorithms=algorithms)
+
+    def test_asymmetric_algorithms_accepted(self) -> None:
+        assert provider(algorithms=["ES256", "RS256"]).algorithms == ("ES256", "RS256")
+
+    @pytest.mark.parametrize("issuer", [ISSUER + "?tenant=a", ISSUER + "/?", ISSUER + "#frag"])
+    def test_issuer_without_query_or_fragment(self, issuer: str) -> None:
+        with pytest.raises(ValueError, match="issuer"):
+            provider(issuer=issuer)
+
     def test_from_discovery(self) -> None:
         document = {
             "issuer": ISSUER,
@@ -312,14 +330,41 @@ class TestProviderConfig:
             {k: v for k, v in document.items() if not k.startswith("id_token")},
             client_id=CLIENT,
             redirect_uri="https://app.example.com/cb",
+            expected_issuer=ISSUER,
         )
         assert defaults.algorithms == ("RS256",)
+
+    def test_from_discovery_requires_expected_issuer(self) -> None:
+        document = {
+            "issuer": ISSUER,
+            "authorization_endpoint": ISSUER + "/a",
+            "token_endpoint": ISSUER + "/t",
+            "jwks_uri": JWKS,
+        }
+        with pytest.raises(TypeError, match="expected_issuer"):
+            OidcProviderConfig.from_discovery(  # type: ignore[call-arg]
+                document, client_id=CLIENT, redirect_uri="https://app.example.com/cb"
+            )
+        with pytest.raises(ValueError, match="expected_issuer"):
+            OidcProviderConfig.from_discovery(
+                document,
+                client_id=CLIENT,
+                redirect_uri="https://app.example.com/cb",
+                expected_issuer=None,  # type: ignore[arg-type]
+            )
+        with pytest.raises(ValueError, match="expected_issuer"):
+            OidcProviderConfig.from_discovery(
+                document,
+                client_id=CLIENT,
+                redirect_uri="https://app.example.com/cb",
+                expected_issuer=ISSUER + "/",
+            )
 
     def test_from_discovery_errors(self) -> None:
         base = {"issuer": ISSUER, "authorization_endpoint": ISSUER + "/a", "token_endpoint": ISSUER + "/t"}
         with pytest.raises(ValueError, match="jwks_uri"):
             OidcProviderConfig.from_discovery(
-                base, client_id=CLIENT, redirect_uri="https://app.example.com/cb"
+                base, client_id=CLIENT, redirect_uri="https://app.example.com/cb", expected_issuer=ISSUER
             )
         full = {**base, "jwks_uri": JWKS}
         with pytest.raises(ValueError, match="expected_issuer"):
@@ -334,6 +379,7 @@ class TestProviderConfig:
                 {**full, "id_token_signing_alg_values_supported": ["HS256"]},
                 client_id=CLIENT,
                 redirect_uri="https://app.example.com/cb",
+                expected_issuer=ISSUER,
             )
 
 

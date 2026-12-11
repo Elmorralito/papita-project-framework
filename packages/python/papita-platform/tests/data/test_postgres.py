@@ -12,7 +12,12 @@ from sqlalchemy.exc import DBAPIError, ProgrammingError
 from sqlalchemy.orm import Mapped, Session, mapped_column, sessionmaker
 
 from papita.core import context
-from papita.core.idempotency import IdempotencyKeyReusedError, IdempotencyScope, StoredResponse
+from papita.core.idempotency import (
+    IdempotencyInProgressError,
+    IdempotencyKeyReusedError,
+    IdempotencyScope,
+    StoredResponse,
+)
 from papita.data import Base, TenancyConfig, TenancyMode, TenantOwnedMixin, TenantSessionFactory, build_engine
 from papita.data.idempotency import PostgresIdempotencyStore, idempotency_table, purge_expired
 from papita.data.migrations import (
@@ -138,6 +143,105 @@ def test_rls_coverage_assertion(engine: Engine) -> None:
         with pytest.raises(AssertionError, match="unprotected: missing ENABLE, FORCE, policy"):
             assert_rls_coverage(conn, exempt=["idempotency_keys", "outbox_events"])
         assert_rls_coverage(conn, exempt=["unprotected", "idempotency_keys", "outbox_events"])
+
+
+def test_rls_coverage_requires_tenant_policy_for_app_role(engine: Engine) -> None:
+    with engine.connect() as conn:
+        tx = conn.begin()
+        try:
+            conn.execute(text("CREATE SCHEMA rls_probe"))
+            with pytest.raises(AssertionError, match="no tables"):
+                assert_rls_coverage(conn, schema="rls_probe")
+            conn.execute(text("CREATE TABLE rls_probe.docs (tenant_id uuid NOT NULL, body text)"))
+            conn.execute(text("ALTER TABLE rls_probe.docs ENABLE ROW LEVEL SECURITY"))
+            conn.execute(text("ALTER TABLE rls_probe.docs FORCE ROW LEVEL SECURITY"))
+            conn.execute(text("CREATE POLICY open_all ON rls_probe.docs TO papita_app USING (true)"))
+            with pytest.raises(AssertionError, match="docs: missing policy"):
+                assert_rls_coverage(conn, schema="rls_probe")
+            for statement in enable_tenant_rls_sql("rls_probe.docs"):
+                conn.execute(text(statement))
+            with pytest.raises(AssertionError, match="docs: permissive policy open_all does not filter"):
+                assert_rls_coverage(conn, schema="rls_probe")
+            conn.execute(text("DROP POLICY open_all ON rls_probe.docs"))
+            assert_rls_coverage(conn, schema="rls_probe")
+            conn.execute(
+                text(
+                    "CREATE POLICY open_insert ON rls_probe.docs FOR INSERT TO PUBLIC "
+                    "WITH CHECK (body IS NOT NULL)"
+                )
+            )
+            with pytest.raises(AssertionError, match="docs: permissive policy open_insert does not filter"):
+                assert_rls_coverage(conn, schema="rls_probe")
+            conn.execute(text("DROP POLICY open_insert ON rls_probe.docs"))
+            conn.execute(
+                text(
+                    "CREATE POLICY ops_only ON rls_probe.docs AS RESTRICTIVE TO papita_app "
+                    "USING (body IS NOT NULL)"
+                )
+            )
+            assert_rls_coverage(conn, schema="rls_probe")
+            with pytest.raises(AssertionError, match="docs: missing policy"):
+                assert_rls_coverage(conn, schema="rls_probe", app_role="papita_other")
+        finally:
+            tx.rollback()
+
+
+def test_rls_coverage_sees_inherited_roles_and_subquery_bypasses(engine: Engine) -> None:
+    with engine.connect() as conn:
+        tx = conn.begin()
+        try:
+            conn.execute(text("CREATE SCHEMA rls_probe"))
+            conn.execute(text("CREATE TABLE rls_probe.admins (tenant_id uuid, name text)"))
+            conn.execute(text("CREATE TABLE rls_probe.docs (tenant_id uuid NOT NULL, body text)"))
+            for statement in enable_tenant_rls_sql("rls_probe.docs"):
+                conn.execute(text(statement))
+            assert_rls_coverage(conn, schema="rls_probe", exempt=["admins"])
+
+            conn.execute(text("CREATE ROLE papita_readers NOLOGIN"))
+            conn.execute(text("GRANT papita_readers TO papita_app"))
+            conn.execute(text("CREATE POLICY readers_all ON rls_probe.docs TO papita_readers USING (true)"))
+            with pytest.raises(AssertionError, match="docs: permissive policy readers_all does not filter"):
+                assert_rls_coverage(conn, schema="rls_probe", exempt=["admins"])
+            conn.execute(text("DROP POLICY readers_all ON rls_probe.docs"))
+
+            conn.execute(
+                text(
+                    "CREATE POLICY admin_bypass ON rls_probe.docs TO papita_app USING (EXISTS ("
+                    "SELECT 1 FROM rls_probe.admins a WHERE a.tenant_id IS NOT NULL AND a.name = current_user))"
+                )
+            )
+            with pytest.raises(AssertionError, match="docs: permissive policy admin_bypass does not filter"):
+                assert_rls_coverage(conn, schema="rls_probe", exempt=["admins"])
+            conn.execute(text("DROP POLICY admin_bypass ON rls_probe.docs"))
+
+            conn.execute(
+                text(
+                    "CREATE POLICY member ON rls_probe.docs TO papita_readers USING (EXISTS ("
+                    "SELECT 1 FROM rls_probe.admins a WHERE a.tenant_id = docs.tenant_id))"
+                )
+            )
+            assert_rls_coverage(conn, schema="rls_probe", exempt=["admins"])
+        finally:
+            tx.rollback()
+
+
+def test_app_role_refuses_existing_bypassrls_role(engine: Engine) -> None:
+    with engine.connect() as conn:
+        tx = conn.begin()
+        try:
+            conn.execute(text("CREATE ROLE papita_bypass NOLOGIN BYPASSRLS"))
+            with pytest.raises(DBAPIError, match="bypasses row-level security"):
+                conn.execute(text(create_app_role_sql("papita_bypass")))
+        finally:
+            tx.rollback()
+
+
+def test_idempotency_concurrent_duplicate_is_in_progress(factory: sessionmaker[Session]) -> None:
+    scope = IdempotencyScope(str(TENANT_A), "user-3", "POST", "/v1/items", f"key-{uuid.uuid4().hex}")
+    with factory() as first, first.begin():
+        assert PostgresIdempotencyStore(first, IDEMPOTENCY).begin(scope, "h") is None
+        with factory() as second, second.begin(), pytest.raises(IdempotencyInProgressError):
+            PostgresIdempotencyStore(second, IDEMPOTENCY).begin(scope, "h")
 
 
 def test_idempotency_store(factory: sessionmaker[Session]) -> None:

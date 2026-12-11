@@ -53,17 +53,41 @@ describe("isTrustedSameOrigin", () => {
   });
 
   it("checkTrustedSameOrigin takes pre-normalized origins", () => {
-    const trusted = normalizeOrigins(["https://www.example.com/some/path"]);
+    const trusted = normalizeOrigins(["https://www.example.com/"]);
     expect([...trusted]).toEqual(["https://www.example.com"]);
     expect(checkTrustedSameOrigin(request("POST", { origin: "https://www.example.com" }), trusted)).toBe(true);
   });
 
-  it.each(["", "null", "not a url", "javascript:alert(1)", "ftp://files.example.com"])(
-    "normalizeOrigins rejects %j",
-    (origin) => {
-      expect(() => normalizeOrigins([origin])).toThrow(TypeError);
-    },
-  );
+  it.each<[string, string]>([
+    ["https://www.example.com", "https://www.example.com"],
+    ["HTTPS://WWW.Example.com:443/", "https://www.example.com"],
+    ["https://www.example.com:8443", "https://www.example.com:8443"],
+    ["http://localhost:3000", "http://localhost:3000"],
+    ["http://127.0.0.1:3000/", "http://127.0.0.1:3000"],
+    ["http://[::1]:3000", "http://[::1]:3000"],
+  ])("normalizeOrigins accepts %j", (raw, expected) => {
+    expect([...normalizeOrigins([raw])]).toEqual([expected]);
+  });
+
+  it.each([
+    "",
+    "null",
+    "not a url",
+    "javascript:alert(1)",
+    "ftp://files.example.com",
+    "https://www.example.com/some/path",
+    "https://www.example.com/?x=1",
+    "https://www.example.com?",
+    "https://www.example.com/#x",
+    "https://www.example.com#",
+    "https://user:pw@www.example.com",
+    "https://@www.example.com",
+    "http://www.example.com",
+    "http://192.0.2.10",
+    "http://localhost.example.com",
+  ])("normalizeOrigins rejects %j", (origin) => {
+    expect(() => normalizeOrigins([origin])).toThrow(TypeError);
+  });
 });
 
 describe("safeRedirectPath", () => {

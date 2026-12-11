@@ -1,8 +1,10 @@
 """Named registry of AI adapters, usually built from :class:`~papita.ai.settings.AISettings`.
 
 Adapters are constructed lazily on first :meth:`AdapterRegistry.get`, so DNS resolution
-and SSRF validation of an adapter's ``base_url`` happen when it is first used. A
-construction failure is raised to the caller and not cached; the next ``get`` retries.
+and SSRF validation of an adapter's ``base_url`` happen when it is first used. Builds
+run outside the registry lock (one build per name at a time), so a slow resolver never
+blocks lookups of other adapters. A construction failure is raised to the caller and
+not cached; the next ``get`` retries.
 """
 
 from __future__ import annotations
@@ -38,6 +40,8 @@ class AdapterRegistry:
         self._lock = threading.Lock()
         self._factories: dict[str, AdapterFactory] = {}
         self._instances: dict[str, AIAdapter] = {}
+        self._stale: list[AIAdapter] = []
+        self._build_locks: dict[str, threading.Lock] = {}
         self._default = default
 
     @classmethod
@@ -74,7 +78,9 @@ class AdapterRegistry:
             if name in self._factories and not replace:
                 raise AIConfigurationError(f"adapter {name!r} is already registered")
             self._factories[name] = factory
-            self._instances.pop(name, None)
+            previous = self._instances.pop(name, None)
+            if previous is not None:
+                self._stale.append(previous)
 
     def register(self, adapter: AIAdapter, *, replace: bool = False) -> None:
         """Register an already-built adapter under its :attr:`~AIAdapter.name`."""
@@ -84,6 +90,9 @@ class AdapterRegistry:
             if adapter.name in self._factories and not replace:
                 raise AIConfigurationError(f"adapter {adapter.name!r} is already registered")
             self._factories[adapter.name] = lambda: adapter
+            previous = self._instances.get(adapter.name)
+            if previous is not None and previous is not adapter:
+                self._stale.append(previous)
             self._instances[adapter.name] = adapter
 
     def names(self) -> list[str]:
@@ -122,22 +131,53 @@ class AdapterRegistry:
             instance = self._instances.get(name)
             if instance is not None:
                 return instance
-            factory = self._factories.get(name)
-            if factory is None:
+            if name not in self._factories:
                 raise AdapterNotFoundError(f"no AI adapter named {name!r}")
-            instance = factory()
-            if not isinstance(instance, AIAdapter):
-                raise AIConfigurationError(f"factory for {name!r} did not return an AIAdapter")
-            self._instances[name] = instance
-            return instance
+            build_lock = self._build_locks.setdefault(name, threading.Lock())
+        # Building resolves DNS; only callers of the same name wait for it.
+        with build_lock:
+            while True:
+                with self._lock:
+                    instance = self._instances.get(name)
+                    if instance is not None:
+                        return instance
+                    factory = self._factories[name]
+                built = factory()
+                if not isinstance(built, AIAdapter):
+                    raise AIConfigurationError(f"factory for {name!r} did not return an AIAdapter")
+                with self._lock:
+                    if self._factories.get(name) is factory:
+                        self._instances.setdefault(name, built)
+                        return self._instances[name]
+                    # get() is synchronous, so the stale build is closed by aclose().
+                    self._stale.append(built)
 
     async def aclose(self) -> None:
-        """Close every adapter built so far."""
+        """Close every adapter built so far, including adapters replaced by ``register``/``register_factory``.
+
+        Each adapter is closed once, even if registered under several names, and a
+        failing ``aclose`` does not stop the others from being closed.
+
+        Raises:
+            Exception: The error raised by the only adapter that failed to close.
+            ExceptionGroup: Several adapters failed to close.
+        """
         with self._lock:
-            instances = list(self._instances.values())
+            instances = list(
+                {id(instance): instance for instance in (*self._instances.values(), *self._stale)}.values()
+            )
             self._instances.clear()
+            self._stale.clear()
+        errors: list[Exception] = []
         for instance in instances:
-            await instance.aclose()
+            try:
+                await instance.aclose()
+            except Exception as exc:  # noqa: BLE001 - re-raised once every adapter has been closed
+                errors.append(exc)
+        if len(errors) == 1:
+            raise errors[0]
+        if errors:
+            raise ExceptionGroup(f"{len(errors)} AI adapters failed to close", errors)
 
 
 def _settings_factory(

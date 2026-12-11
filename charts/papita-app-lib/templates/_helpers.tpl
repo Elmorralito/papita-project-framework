@@ -36,10 +36,10 @@ Selector labels. Call with: (dict "root" $ ["name" "api"]).
 Without a name the selector matches every pod of the release.
 */}}
 {{- define "papita.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "papita.name" .root }}
-app.kubernetes.io/instance: {{ .root.Release.Name }}
+app.kubernetes.io/name: {{ include "papita.name" .root | quote }}
+app.kubernetes.io/instance: {{ .root.Release.Name | quote }}
 {{- with .name }}
-app.kubernetes.io/component: {{ . }}
+app.kubernetes.io/component: {{ . | quote }}
 {{- end }}
 {{- end -}}
 
@@ -50,15 +50,15 @@ Call with: (dict "root" $ ["name" "api"]).
 {{- define "papita.labels" -}}
 {{- $root := .root -}}
 {{- $app := $root.Values.app | default dict -}}
-helm.sh/chart: {{ include "papita.chart" $root }}
+helm.sh/chart: {{ include "papita.chart" $root | quote }}
 {{ include "papita.selectorLabels" . }}
 {{- with $root.Chart.AppVersion }}
 app.kubernetes.io/version: {{ . | quote }}
 {{- end }}
-app.kubernetes.io/managed-by: {{ $root.Release.Service }}
-app.kubernetes.io/part-of: {{ $app.partOf | default (include "papita.name" $root) }}
+app.kubernetes.io/managed-by: {{ $root.Release.Service | quote }}
+app.kubernetes.io/part-of: {{ $app.partOf | default (include "papita.name" $root) | quote }}
 {{- with $app.clientId }}
-{{ $app.clientLabelKey | default "papita.io/client" }}: {{ . | quote }}
+{{ $app.clientLabelKey | default "papita.io/client" | quote }}: {{ . | quote }}
 {{- end }}
 {{- end -}}
 
@@ -105,14 +105,19 @@ Call with: (dict "v" $values "c" $component).
 {{- end -}}
 {{- end -}}
 
-{{/* Resolve a logical secret name (externalSecrets.secrets key) to the Kubernetes Secret name. Call with: (dict "v" $values "name" "app-runtime"). */}}
+{{/*
+Resolve a logical secret name (externalSecrets.secrets key) to the Kubernetes Secret name:
+existingSecret, else targetName, else <fullname>-<name> (release-prefixed so releases never collide).
+Fails on a name that is not declared in externalSecrets.secrets.
+Call with: (dict "root" $ "v" $values "name" "app-runtime" ["path" "components.api"]).
+*/}}
 {{- define "papita.secretName" -}}
-{{- $s := index (.v.externalSecrets.secrets | default dict) .name -}}
-{{- if kindIs "map" $s -}}
-{{- $s.existingSecret | default ($s.targetName | default .name) -}}
-{{- else -}}
-{{- .name -}}
+{{- $secrets := .v.externalSecrets.secrets | default dict -}}
+{{- if not (hasKey $secrets .name) -}}
+{{- fail (printf "papita: %senvFromSecrets entry %q is not declared in externalSecrets.secrets (declare it, with existingSecret for a pre-created Secret)" (ternary (printf "%s." (toString .path)) "" (not (empty .path))) .name) -}}
 {{- end -}}
+{{- $s := index $secrets .name | default dict -}}
+{{- $s.existingSecret | default ($s.targetName | default (include "papita.componentFullname" (dict "root" .root "name" .name))) -}}
 {{- end -}}
 
 {{/*
@@ -135,18 +140,21 @@ then podAnnotations. Call with: (dict "c" $component ["v" $values]).
 {{- toYaml $a -}}
 {{- end -}}
 
-{{/* Hook annotations for jobs (hook: pre | post | none) in Helm or Argo CD style. Call with: (dict "v" $values "c" $job). */}}
+{{/*
+Hook annotations for jobs (hook: pre | post) in Helm or Argo CD style. There is no "none": a Job
+outside the sync hooks has an immutable pod template, so upgrades that change it fail.
+Call with: (dict "v" $values "c" $job).
+*/}}
 {{- define "papita.hookAnnotations" -}}
 {{- $c := .c -}}
 {{- $hook := toString $c.hook -}}
-{{- if not (has $hook (list "pre" "post" "none")) -}}
-{{- fail (printf "papita: %s.hook must be pre, post or none" $c._path) -}}
+{{- if not (has $hook (list "pre" "post")) -}}
+{{- fail (printf "papita: %s.hook must be pre or post (got %q); a Job outside the sync hooks cannot be upgraded because its pod template is immutable, so use a hook or a kind=cronjob component" $c._path $hook) -}}
 {{- end -}}
 {{- $style := toString .v.hooks.style -}}
 {{- if not (has $style (list "helm" "argocd")) -}}
 {{- fail "papita: hooks.style must be helm or argocd" -}}
 {{- end -}}
-{{- if ne $hook "none" -}}
 {{- if eq $style "argocd" -}}
 argocd.argoproj.io/hook: {{ ternary "PreSync" "PostSync" (eq $hook "pre") }}
 argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
@@ -157,4 +165,23 @@ helm.sh/hook-weight: {{ int $c.hookWeight | quote }}
 helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 {{- end -}}
 {{- end -}}
+
+{{/*
+Pod template labels: common labels plus podLabels. podLabels may not set app.kubernetes.io/*, helm.sh/*
+or the client label key, because those carry the selector and ownership.
+Call with: (dict "root" $ "c" $component).
+*/}}
+{{- define "papita.podLabels" -}}
+{{- $root := .root -}}
+{{- $c := .c -}}
+{{- $clientKey := ($root.Values.app | default dict).clientLabelKey | default "papita.io/client" -}}
+{{- range $k := keys ($c.podLabels | default dict) | sortAlpha -}}
+{{- if or (hasPrefix "app.kubernetes.io/" $k) (hasPrefix "helm.sh/" $k) (eq $k $clientKey) -}}
+{{- fail (printf "papita: %s.podLabels.%s is reserved (app.kubernetes.io/*, helm.sh/* and %s carry the selector and ownership labels)" $c._path $k $clientKey) -}}
+{{- end -}}
+{{- end -}}
+{{- include "papita.labels" (dict "root" $root "name" $c._name) }}
+{{- with $c.podLabels }}
+{{ toYaml . }}
+{{- end }}
 {{- end -}}

@@ -187,8 +187,12 @@ class Authorizer:
         """True when a live grant gives ``principal`` ``permission`` at ``scope_id``.
 
         ``scope_id=None`` asks about the tenant as a whole, which only tenant-root grants
-        and ``tenant_wide_roles`` satisfy. Raises :class:`UnknownPermissionError` for a
-        permission the catalog does not declare.
+        and ``tenant_wide_roles`` satisfy. A given ``scope_id`` is always resolved through
+        :class:`ScopeResolver`, even for tenant-wide grants, so a node from another tenant
+        raises the resolver's error instead of being authorized.
+
+        Raises:
+            UnknownPermissionError: ``permission`` is not declared in the catalog.
         """
         self._catalog.validate(permission)
         tenant_id = principal.tenant_id
@@ -201,11 +205,11 @@ class Authorizer:
         matching = self._matching_grants(principal, tenant_id, permission)
         if not matching:
             return False
+        anchors: set[str | None] = set()
+        if scope_id is not None:
+            anchors = {scope_id, *self._resolver.ancestors(tenant_id, scope_id)}
         if any(grant.scope_id is None or grant.role in self._tenant_wide for grant in matching):
             return True
-        if scope_id is None:
-            return False
-        anchors = {scope_id, *self._resolver.ancestors(tenant_id, scope_id)}
         return any(grant.scope_id in anchors for grant in matching)
 
     def require(self, principal: Principal, permission: str, scope_id: str | None = None) -> None:

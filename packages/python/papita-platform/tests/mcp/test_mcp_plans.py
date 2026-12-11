@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import os
 import stat
 from datetime import timedelta
 from pathlib import Path
@@ -16,6 +17,7 @@ from papita.mcp import (
     PlanStore,
     PlanTamperedError,
 )
+from papita.mcp import _fs as fs_mod
 from papita.mcp._canonical import canonical_json, sha256_hex
 
 
@@ -131,6 +133,21 @@ class TestStore:
         assert stat.S_IMODE(directory.stat().st_mode) == 0o700
         assert stat.S_IMODE((directory / f"{plan.id}.json").stat().st_mode) == 0o600
         assert store.get(plan.id) == plan
+
+    @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
+    @pytest.mark.parametrize("mode", [0o755, 0o740, 0o701])
+    def test_shared_directory_is_refused(self, tmp_path: Path, mode: int) -> None:
+        directory = tmp_path / "plans"
+        directory.mkdir()
+        directory.chmod(mode)
+        with pytest.raises(PermissionError, match="group/other"):
+            _store(directory)
+
+    @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
+    def test_foreign_owner_is_refused(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(fs_mod.os, "geteuid", lambda: os.stat(tmp_path).st_uid + 1)
+        with pytest.raises(PermissionError, match="not owned"):
+            _store(tmp_path / "plans")
 
     def test_tampered_file_is_detected(self, tmp_path: Path) -> None:
         store = _store(tmp_path)

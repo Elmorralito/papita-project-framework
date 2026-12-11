@@ -18,3 +18,5 @@ Guide: `.cursor/skills/papita-framework/references/plugins.md`.
   errors in `Sink.persist`; raise in `Parser.parse` for bad input (returning `None` skips).
 - `DeadLetterSink.write` raises on failure; dead letters are built with `DeadLetter.build`
   (redacted). Never store or log raw payloads or plugin exception messages.
+- Payload digests are HMACs: pass a secret `digest_key` / `dead_letter_digest_key` (>= 16
+  bytes) to correlate items; without it no digest is stored.

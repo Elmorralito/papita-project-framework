@@ -2,7 +2,10 @@
 
 `pnpm add "@papita/web-core@github:Elmorralito/papita-project-framework#vX.Y.Z&path:/packages/ts/web-core"`
 (pin the framework tag; every `@papita/*` package shares one version). Zero runtime
-dependencies, ESM only.
+dependencies, ESM only, Node.js 22+. `dist` is not committed: a git install builds it with the
+package's `prepare` script (`tsc`), so pnpm may need it allowed to run build scripts
+(`onlyBuiltDependencies: ["@papita/web-core"]` in `pnpm-workspace.yaml`, or
+`pnpm.onlyBuiltDependencies` in `package.json`).
 
 The framework-agnostic core that both frontend profiles share. It runs in browsers, Next.js
 (server and client), Vite and Node using only web-standard APIs (`fetch`, `Headers`,
@@ -52,17 +55,17 @@ export async function submitItem(draft: ItemDraft, setError: (name: string, e: {
 
 | Name | Purpose |
 |---|---|
-| `createApiClient({ baseUrl, fetch?, onUnauthorized?, headers?, timeoutMs=30000 })` | `get(path, opts?)`, `post\|put\|patch(path, body, { idempotencyKey, query?, headers?, signal?, timeoutMs? })`, `delete(path, { idempotencyKey, body? })`, `download(path, { fallbackFilename?, method? })` → `{ blob, filename, contentType }`. Always `credentials: "same-origin"` and `X-Requested-With: XMLHttpRequest` |
+| `createApiClient({ baseUrl, fetch?, onUnauthorized?, headers?, timeoutMs=30000 })` | `get(path, opts?)`, `post\|put\|patch(path, body, { idempotencyKey, query?, headers?, signal?, timeoutMs? })`, `delete(path, { idempotencyKey, body? })`, `download(path, { fallbackFilename?, method? })` → `{ blob, filename, contentType }`. Always `credentials: "same-origin"` and `X-Requested-With: XMLHttpRequest`. `timeoutMs`: `0` disables, else 1..2147483647 (`RangeError` otherwise). JSON bodies get `application/json`; raw `Blob`/buffer/`URLSearchParams` bodies keep a caller `Content-Type`; `FormData` and bodyless requests never carry one |
 | `` apiPath`/items/${id}` `` | Percent-encodes each interpolated value as one path segment |
 | `withIdempotency(fn, { key?, retries=2, shouldRetry?, retryDelayMs?, signal? })` | Runs `fn(idempotencyKey, attempt)` with one key reused on every retry; backoff honours `Retry-After` |
 | `generateIdempotencyKey`, `isValidIdempotencyKey`, `isRetryableError` | Key helpers; retryable = network/timeout, 408, 429, 5xx except 501, `IDEMPOTENCY_IN_PROGRESS` |
 | `ApiError { status, errorCode, message, details, correlationId, retryAfterSeconds }`, `isApiError` | Typed failure from the envelope; `status: 0` with `NETWORK_ERROR` / `TIMEOUT` for transport errors |
 | `apiErrorFromResponse`, `apiErrorFromBody`, `parseRetryAfter`, `genericErrorMessage` | Envelope parsing for custom transports; non-envelope bodies become `HTTP_<status>` |
 | `mapServerErrors(source, { fieldMap?, allowNested? })`, `locToPath` | `{ fields, entries, formErrors }` for react-hook-form `setError` |
-| `createQueryKeys({ tenantId, principalId })` | `.all`, `.resource(name).{all, lists(), list(params), details(), detail(id)}`, `.key(...parts)`; every key starts `[tenantId, principalId]` |
+| `createQueryKeys({ tenantId, principalId })` | `.all`, `.resource(name).{all, lists(), list(params), details(), detail(id)}`, `.key(...parts)`; every key starts `[tenantId, principalId]`; a `__proto__` list-param key throws `TypeError` (filter URL-derived params to known keys first) |
 | `createI18n(catalogs, { fallback, detect?, onMissingKey? })` | `t`, `plural`, `setLocale`, `registerLocale`, `forLocale` (per request), `subscribe`; plus `negotiateLocale`, `browserLanguages`, `canonicalLocale` |
 | `toCsv(rows, columns, { delimiter, newline, header, bom })`, `safeCsvCell(value, delimiter?)` | RFC 4180 CSV with formula-injection neutralisation |
-| `createAcl(grants, { implies })` | `can`, `canAny`, `canAll` for hiding or disabling UI only |
+| `createAcl(grants, { implies })` | `can`, `canAny`, `canAll` for hiding or disabling UI only; `grants` returns a fresh copy of the expanded set |
 | `filenameFromContentDisposition`, `sanitizeFilename` | Bare, safe download filenames |
 | `IDEMPOTENCY_HEADER`, `CORRELATION_HEADER`, `REQUESTED_WITH_HEADER`, `IDEMPOTENCY_KEY_PATTERN`, `CORRELATION_ID_PATTERN` | Wire constants shared with the backend |
 | `@papita/web-core/tokens.css` | Token roles (`--papita-ground`, `--papita-surface`, `--papita-ink`, `--papita-accent`, `--papita-ok\|warn\|block\|info`, `--papita-focus`, spacing, radii, type, motion) with light/dark defaults |
@@ -95,7 +98,7 @@ export async function submitItem(draft: ItemDraft, setError: (name: string, e: {
 ## Verify
 
 ```bash
-pnpm --filter @papita/web-core build      # consumers and @papita/ui import dist
+pnpm --filter @papita/web-core build      # consumers and @papita/ui import dist (prepare runs it on install)
 pnpm --filter @papita/web-core typecheck
 pnpm --filter @papita/web-core test
 # in the app: inject `fetch` into createApiClient and assert Idempotency-Key on every unsafe call
@@ -105,6 +108,8 @@ pnpm --filter @papita/web-core test
 
 - Calling `generateIdempotencyKey()` inside a retry loop, which turns a replay into a duplicate.
 - Passing absolute URLs, `//host` or `..` segments to client methods (they throw `TypeError`).
+- Sending binary uploads without a `Content-Type` header (the BFF answers `415`); pass it in
+  `headers` together with the raw body.
 - `error instanceof ApiError` across bundles; use `isApiError`.
 - Hand-built query key arrays without the tenant/principal prefix.
 - Rendering `String(error)` or `error.details` to users.

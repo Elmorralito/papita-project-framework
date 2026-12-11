@@ -197,15 +197,33 @@ describe("createAuthProxy", () => {
 
   it("answers JSON 401 for API paths without a session", async () => {
     const proxy = createAuthProxy(options);
-    const res = proxy(page("/api/items", { "x-correlation-id": "corr-9" })) as Response;
+    const res = proxy(page("/api/items", { "x-correlation-id": "corr-0009" })) as Response;
     expect(res.status).toBe(401);
     expect(res.headers.get("content-type")).toBe("application/json; charset=utf-8");
     expect(res.headers.get("cache-control")).toBe("no-store");
     expect(res.headers.get("content-security-policy")).toContain("'strict-dynamic'");
     expect(await envelope(res)).toEqual({
-      error: { error_code: "UNAUTHORIZED", message: "Authentication required", details: null, correlation_id: "corr-9" },
+      error: { error_code: "UNAUTHORIZED", message: "Authentication required", details: null, correlation_id: "corr-0009" },
     });
   });
+
+  it.each([
+    "not a url",
+    "ftp://www.example.com",
+    "javascript:alert(1)",
+    "",
+    "null",
+    "https://www.example.com/ignored/path",
+    "https://www.example.com/?next=/x",
+    "https://www.example.com/#x",
+    "https://user:pw@www.example.com",
+    "http://www.example.com",
+  ])(
+    "rejects publicOrigin %j at creation",
+    (publicOrigin) => {
+      expect(() => createAuthProxy({ ...options, publicOrigin })).toThrow(TypeError);
+    },
+  );
 
   it("redirects pages to loginPath?next=<safe path>", () => {
     const proxy = createAuthProxy(options);
@@ -217,9 +235,13 @@ describe("createAuthProxy", () => {
   });
 
   it("uses an absolute Location when publicOrigin is set", () => {
-    const proxy = createAuthProxy({ ...options, publicOrigin: "https://www.example.com/ignored/path" });
+    const proxy = createAuthProxy({ ...options, publicOrigin: "https://www.example.com/" });
     const res = proxy(page("/dashboard")) as Response;
     expect(res.headers.get("location")).toBe("https://www.example.com/login?next=%2Fdashboard");
+    const local = createAuthProxy({ ...options, publicOrigin: "http://localhost:3000" });
+    expect((local(page("/dashboard")) as Response).headers.get("location")).toBe(
+      "http://localhost:3000/login?next=%2Fdashboard",
+    );
   });
 
   it("hands a per-request nonce and CSP to next() and sets CSP on the response", () => {

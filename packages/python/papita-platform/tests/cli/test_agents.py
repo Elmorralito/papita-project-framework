@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -187,3 +188,418 @@ def test_every_component_ships_a_rule_and_a_guide() -> None:
         or not pack.joinpath("skills", "papita-framework", "references", f"{name}.md").is_file()
     ]
     assert missing == []
+
+
+# ------------------------------------------------------------------ audit regressions (F1-F23)
+
+
+def _tamper_lock(root: Path, rel: str, target: Path) -> None:
+    lock_path = root / agents.LOCK_FILE
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    digest = agents._sha(target.read_bytes())
+    lock["files"].append({"path": rel, "sha256": digest})
+    lock_path.write_text(json.dumps(lock), encoding="utf-8")
+
+
+@pytest.mark.parametrize("case", ["dotdot", "managed-dotdot", "absolute", "unmanaged", "empty"])
+def test_sync_refuses_tampered_lock_paths(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, case: str
+) -> None:
+    agents.init(repo)
+    victim = _write(tmp_path_factory.mktemp("outside"), "victim.txt", "precious\n")
+    up = os.path.relpath(victim, repo)
+    rel = {
+        "dotdot": up,
+        "managed-dotdot": f".cursor/rules/papita/../../../{up}",
+        "absolute": str(victim),
+        "unmanaged": "README.md",
+        "empty": "",
+    }[case]
+    if case == "unmanaged":
+        victim = _write(repo, "README.md", "# keep me\n")
+    _tamper_lock(repo, rel, victim)
+    with pytest.raises(agents.AgentsError, match="refusing"):
+        agents.sync(repo)
+    assert victim.is_file()
+    assert any(agents.LOCK_FILE in problem for problem in agents.verify(repo))
+
+
+def test_sync_refuses_lock_path_through_symlinked_directory(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    agents.init(repo)
+    outside = tmp_path_factory.mktemp("outside")
+    victim = _write(outside, "x.mdc", "precious\n")
+    (repo / ".cursor/rules/papita/link").symlink_to(outside, target_is_directory=True)
+    _tamper_lock(repo, ".cursor/rules/papita/link/x.mdc", victim)
+    with pytest.raises(agents.AgentsError, match="refusing"):
+        agents.sync(repo)
+    assert victim.read_text(encoding="utf-8") == "precious\n"
+
+
+@pytest.mark.parametrize("inside", [False, True])
+def test_sync_refuses_symlinked_managed_parent(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, inside: bool
+) -> None:
+    target = repo / "elsewhere" if inside else tmp_path_factory.mktemp("outside")
+    target.mkdir(exist_ok=True)
+    (repo / ".cursor/rules").mkdir(parents=True)
+    (repo / ".cursor/rules/papita").symlink_to(target, target_is_directory=True)
+    with pytest.raises(agents.AgentsError, match="is a symlink" if inside else "refusing"):
+        agents.init(repo)
+    assert list(target.iterdir()) == []
+
+
+def test_sync_replaces_a_symlinked_managed_file_without_writing_through_it(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    agents.init(repo)
+    outside = _write(tmp_path_factory.mktemp("outside"), "target.txt", "precious\n")
+    rule = repo / ".cursor/rules/papita/core/guardrails.mdc"
+    rule.unlink()
+    rule.symlink_to(outside)
+    agents.sync(repo)
+    assert outside.read_text(encoding="utf-8") == "precious\n"
+    assert rule.is_file() and not rule.is_symlink()
+
+
+def test_lock_and_hooks_json_symlinks_are_refused(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = _write(tmp_path_factory.mktemp("outside"), "hooks.json", "{}")
+    (repo / ".cursor/hooks.json").unlink()
+    (repo / ".cursor/hooks.json").symlink_to(outside)
+    with pytest.raises(agents.AgentsError, match="symlink"):
+        agents.init(repo)
+    assert outside.read_text(encoding="utf-8") == "{}"
+
+
+def test_first_sync_keeps_project_files_at_managed_paths_until_adopted(repo: Path) -> None:
+    mine = _write(repo, ".cursor/rules/papita/core/guardrails.mdc", "# my own rule\n")
+    result = agents.init(repo)
+    rel = ".cursor/rules/papita/core/guardrails.mdc"
+    assert mine.read_text(encoding="utf-8") == "# my own rule\n"
+    assert rel not in result.written and any("not installed by papita" in note for note in result.notes)
+    lock = json.loads((repo / agents.LOCK_FILE).read_text(encoding="utf-8"))
+    assert lock["unadopted"] == [rel] and rel not in agents.lock_files(lock["files"])
+    assert any(rel in p and "adopt" in p for p in agents.verify(repo))
+    assert mine.read_text(encoding="utf-8") == "# my own rule\n"
+
+    result = agents.sync(repo, adopt=True)
+    assert rel in result.written and any("adopted" in note for note in result.notes)
+    assert "unadopted" not in json.loads((repo / agents.LOCK_FILE).read_text(encoding="utf-8"))
+    assert agents.verify(repo) == []
+
+
+def test_cli_adopt_flag_takes_over_project_files(repo: Path) -> None:
+    mine = _write(repo, ".cursor/rules/papita/core/guardrails.mdc", "# my own rule\n")
+    assert main(["agents", "init", "--root", str(repo)]) == 0
+    assert mine.read_text(encoding="utf-8") == "# my own rule\n"
+    assert main(["agents", "verify", "--quiet", "--root", str(repo)]) == 1
+
+    assert main(["agents", "sync", "--adopt", "--root", str(repo)]) == 0
+    assert mine.read_text(encoding="utf-8") != "# my own rule\n"
+    assert main(["agents", "verify", "--quiet", "--root", str(repo)]) == 0
+    assert main(["agents", "init", "--adopt", "--root", str(repo)]) == 0
+
+
+def test_init_adopt_overwrites_existing_hook_script(repo: Path) -> None:
+    script = _write(repo, agents.HOOK_SCRIPT, "print('mine')\n")
+    agents.init(repo, adopt=True)
+    assert "papita" in script.read_text(encoding="utf-8") and os.access(script, os.X_OK)
+    assert agents.verify(repo) == []
+
+
+def test_hooks_use_safe_matchers_and_project_dir() -> None:
+    claude = agents.claude_hooks()
+    matchers = {group.get("matcher") for groups in claude.values() for group in groups}
+    assert {"Read|Grep|Glob|NotebookRead", "Write|Edit|MultiEdit|NotebookEdit"} <= matchers
+    claude_commands = [hook["command"] for groups in claude.values() for g in groups for hook in g["hooks"]]
+    assert all(cmd.startswith('python3 "$CLAUDE_PROJECT_DIR"/') for cmd in claude_commands)
+    assert all('--root "$CLAUDE_PROJECT_DIR"' in cmd for cmd in claude_commands)
+    cursor_commands = [hook["command"] for hooks in agents.cursor_hooks().values() for hook in hooks]
+    assert all(cmd.startswith(f"python3 {agents.HOOK_SCRIPT} ") for cmd in cursor_commands)
+
+
+def test_installed_claude_hook_works_from_a_subdirectory(repo: Path) -> None:
+    agents.init(repo)
+    settings = json.loads((repo / ".claude/settings.json").read_text(encoding="utf-8"))
+    group = next(g for g in settings["hooks"]["PreToolUse"] if g.get("matcher") == "Bash")
+    command = group["hooks"][0]["command"].replace("python3 ", f"{shlex.quote(sys.executable)} ", 1)
+    proc = subprocess.run(  # noqa: S602 - runs the hook command the way Claude Code would
+        command,
+        shell=True,
+        cwd=repo / "src",
+        input=json.dumps({"tool_input": {"command": "cat .env"}}),
+        capture_output=True,
+        text=True,
+        check=False,
+        env={**os.environ, "CLAUDE_PROJECT_DIR": str(repo)},
+    )
+    out = json.loads(proc.stdout)
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny" and proc.returncode == 2
+
+
+@pytest.mark.parametrize(
+    ("rel", "text", "match"),
+    [
+        (agents.PROJECT_FILE, "agents = 1\n", r"\[agents\]"),
+        (".cursor/hooks.json", '{"hooks": []}', "must be a JSON object"),
+        (".cursor/hooks.json", '{"hooks": {"postToolUse": {}}}', "must be a JSON list"),
+        (".cursor/hooks.json", "[]", "must contain a JSON object"),
+        (".cursor/hooks.json", "{not json", "not valid JSON"),
+        (".claude/settings.json", '{"hooks": "x"}', "must be a JSON object"),
+    ],
+)
+def test_wrongly_shaped_config_raises_agents_error(repo: Path, rel: str, text: str, match: str) -> None:
+    _write(repo, rel, text)
+    with pytest.raises(agents.AgentsError, match=match):
+        agents.init(repo)
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [("files", "x"), ("files", [1, {"path": 3}]), ("harnesses", "cursor"), ("unadopted", 7)],
+)
+def test_verify_survives_wrongly_shaped_lock(repo: Path, key: str, value: object) -> None:
+    agents.init(repo)
+    lock_path = repo / agents.LOCK_FILE
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    lock[key] = value
+    lock_path.write_text(json.dumps(lock), encoding="utf-8")
+    assert isinstance(agents.verify(repo), list)
+    agents.sync(repo)
+
+
+def test_sync_rewrites_corrupt_hooks_into_an_error_at_verify(repo: Path) -> None:
+    agents.init(repo)
+    _write(repo, ".claude/settings.json", '{"hooks": {"PreToolUse": 5}}')
+    assert any("must be a JSON list" in p for p in agents.verify(repo))
+
+
+def test_merge_hooks_filters_inside_claude_groups(repo: Path) -> None:
+    foreign = {"type": "command", "command": "./mine.sh"}
+    ours = agents.claude_hooks()["PreToolUse"][0]["hooks"][0]
+    mixed = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [ours, foreign]}]}}
+    _write(repo, ".claude/settings.json", json.dumps(mixed))
+    agents.init(repo)
+    agents.sync(repo)
+    groups = json.loads((repo / ".claude/settings.json").read_text(encoding="utf-8"))["hooks"]["PreToolUse"]
+    serialized = json.dumps(groups)
+    assert foreign in [hook for group in groups for hook in group["hooks"]]
+    assert serialized.count(json.dumps(ours["command"])) == 1
+
+
+def test_filter_hook_entries_drops_empty_groups() -> None:
+    entries = [{"matcher": "x", "hooks": [{"command": "drop"}]}, {"command": "keep"}, {"command": "drop"}]
+    assert agents.filter_hook_entries(entries, lambda hook: hook.get("command") == "drop") == [
+        {"command": "keep"}
+    ]
+
+
+def test_detection_uses_full_paths_not_basenames(repo: Path) -> None:
+    _write(repo, "src/demo/settings/env.py", "X = 1\n")
+    _write(repo, "docs/examples/notChart.yaml", "x: 1\n")
+    stack, _ = agents.detect(repo, agents.load_manifest())
+    assert "migrations" not in stack
+    _write(repo, "services/api/alembic/env.py", "X = 1\n")
+    stack, _ = agents.detect(repo, agents.load_manifest())
+    assert "migrations" in stack
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("from papita import web, data\n", {"web", "data"}),
+        ("from papita import (\n    web,\n    redis as r,\n)\n", {"web", "redis"}),
+        ("import papita.auth, papita.cli\n", {"auth", "cli"}),
+        ("from papita.data.tenancy import x\n", {"data"}),
+        ("from papitas import web\nimport papitax.auth\n", set()),
+    ],
+)
+def test_python_module_detection_handles_import_forms(source: str, expected: set[str]) -> None:
+    assert agents.python_modules(source) == expected
+
+
+# ------------------------------------------------------------------ refine regressions (R-F1-R-F16)
+
+
+@pytest.mark.parametrize(
+    ("project", "link", "target"),
+    [
+        (None, ".claude/skills/papita-framework", "../../docs/my-skill"),
+        ('[agents]\nharnesses = ["codex"]\n', "AGENTS.md", "docs/AGENTS.md"),
+    ],
+)
+def test_foreign_symlinks_are_kept_as_unadopted_until_adopt(
+    repo: Path, project: str | None, link: str, target: str
+) -> None:
+    if project is not None:
+        _write(repo, agents.PROJECT_FILE, project)
+    _write(repo, "docs/my-skill/SKILL.md", "# mine\n")
+    _write(repo, "docs/AGENTS.md", "# mine\n")
+    (repo / link).parent.mkdir(parents=True, exist_ok=True)
+    (repo / link).symlink_to(target)
+    result = agents.init(repo)
+    assert os.readlink(repo / link) == target
+    assert any(link in note and "did not create" in note for note in result.notes)
+    lock = json.loads((repo / agents.LOCK_FILE).read_text(encoding="utf-8"))
+    assert link in lock["unadopted"]
+    assert any(link in p and "adopt" in p for p in agents.verify(repo))
+
+    result = agents.sync(repo, adopt=True)
+    assert os.readlink(repo / link) != target and any("adopted and relinked" in n for n in result.notes)
+    assert (repo / "docs/my-skill/SKILL.md").is_file()
+    assert agents.verify(repo) == []
+
+
+@pytest.mark.parametrize("kind", ["foreign", "symlink", "symlink-to-pack-copy"])
+def test_sync_refuses_to_wire_hooks_to_an_unadopted_hook_script(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, kind: str
+) -> None:
+    script = repo / agents.HOOK_SCRIPT
+    script.parent.mkdir(parents=True, exist_ok=True)
+    if kind == "foreign":
+        script.write_text("print('{}')\n", encoding="utf-8")
+    else:
+        pack_copy = agents.pack_root().joinpath("hooks", "papita_hooks.py").read_bytes()
+        outside = tmp_path_factory.mktemp("outside") / "hook.py"
+        outside.write_bytes(pack_copy if kind == "symlink-to-pack-copy" else b"print('{}')\n")
+        script.symlink_to(outside)
+    with pytest.raises(agents.AgentsError, match="--adopt"):
+        agents.init(repo)
+    hooks = (repo / ".cursor/hooks.json").read_text(encoding="utf-8")
+    assert agents.HOOK_SCRIPT not in hooks and not (repo / ".claude/settings.json").exists()
+    assert not (repo / agents.LOCK_FILE).exists() and not (repo / ".cursor/rules/papita").exists()
+    agents.sync(repo, adopt=True)
+    assert script.is_file() and not script.is_symlink() and agents.verify(repo) == []
+
+
+def test_codex_only_sync_keeps_an_unadopted_hook_script(repo: Path) -> None:
+    _write(repo, agents.PROJECT_FILE, '[agents]\nharnesses = ["codex"]\n')
+    script = _write(repo, agents.HOOK_SCRIPT, "print('mine')\n")
+    agents.sync(repo)
+    assert script.read_text(encoding="utf-8") == "print('mine')\n"
+    lock = json.loads((repo / agents.LOCK_FILE).read_text(encoding="utf-8"))
+    assert agents.HOOK_SCRIPT in lock["unadopted"]
+
+
+@pytest.mark.parametrize(
+    ("rel", "text"),
+    [(".cursor/hooks.json", '{"hooks": []}'), (".claude/settings.json", '{"hooks": {"PreToolUse": 5}}')],
+)
+def test_bad_harness_json_fails_before_any_managed_file_is_written(repo: Path, rel: str, text: str) -> None:
+    _write(repo, rel, text)
+    with pytest.raises(agents.AgentsError, match="JSON"):
+        agents.init(repo)
+    assert not (repo / ".cursor/rules/papita").exists() and not (repo / agents.HOOK_SCRIPT).exists()
+    assert not (repo / agents.LOCK_FILE).exists()
+
+
+def test_lock_entries_of_retired_skills_are_cleaned_up(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    agents.init(repo)
+    rel = ".cursor/skills/old-skill/SKILL.md"
+    _tamper_lock(repo, rel, _write(repo, rel, "# retired\n"))
+    (repo / ".claude/skills/old-skill").symlink_to("../../.cursor/skills/old-skill")
+    manifest = agents.load_manifest()
+    manifest["core"]["retired_skills"] = ["old-skill"]
+    monkeypatch.setattr(agents, "load_manifest", lambda: manifest)
+    result = agents.sync(repo)
+    assert rel in result.removed and ".claude/skills/old-skill" in result.removed
+    assert not (repo / rel).exists() and not os.path.lexists(repo / ".claude/skills/old-skill")
+    assert rel not in agents.lock_files(
+        json.loads((repo / agents.LOCK_FILE).read_text(encoding="utf-8"))["files"]
+    )
+    assert agents.verify(repo) == []
+
+
+def test_retired_skills_must_be_plain_names(monkeypatch: pytest.MonkeyPatch) -> None:
+    manifest = agents.load_manifest()
+    manifest["core"]["retired_skills"] = ["../escape"]
+    monkeypatch.setattr(agents, "load_manifest", lambda: manifest)
+    with pytest.raises(agents.AgentsError, match="retired_skills"):
+        agents.managed_prefixes()
+
+
+def test_a_claude_skills_folder_link_to_the_cursor_skills_is_accepted(repo: Path) -> None:
+    (repo / ".claude").mkdir()
+    (repo / ".claude/skills").symlink_to("../.cursor/skills")
+    agents.init(repo)
+    assert os.readlink(repo / ".claude/skills") == "../.cursor/skills"
+    assert not (repo / ".claude/skills/papita-framework").is_symlink()
+    assert (repo / ".claude/skills/papita-framework/SKILL.md").is_file()
+    lock = json.loads((repo / agents.LOCK_FILE).read_text(encoding="utf-8"))
+    assert "unadopted" not in lock
+    assert agents.verify(repo) == []
+    assert agents.sync(repo).written == []
+
+
+@pytest.mark.parametrize("target", ["outside", "../docs/skills"])
+def test_a_symlinked_skills_folder_elsewhere_fails_before_any_file_is_written(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, target: str
+) -> None:
+    _write(repo, "docs/skills/README.md", "# mine\n")
+    outside = tmp_path_factory.mktemp("outside")
+    (repo / ".claude").mkdir()
+    (repo / ".claude/skills").symlink_to(outside if target == "outside" else target)
+    with pytest.raises(agents.AgentsError, match=r"\.claude/skills is a symlink"):
+        agents.init(repo)
+    assert not (repo / ".cursor/rules/papita").exists() and not (repo / agents.HOOK_SCRIPT).exists()
+    assert not (repo / agents.LOCK_FILE).exists() and not (repo / ".claude/settings.json").exists()
+    assert list(outside.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("project", "link"),
+    [(None, ".claude/skills/papita-framework"), ('[agents]\nharnesses = ["codex"]\n', "AGENTS.md")],
+)
+def test_a_plain_file_at_a_link_path_is_reported_as_unadopted(
+    repo: Path, project: str | None, link: str
+) -> None:
+    if project is not None:
+        _write(repo, agents.PROJECT_FILE, project)
+    mine = _write(repo, f"{link}/SKILL.md" if link != "AGENTS.md" else link, "# mine\n")
+    agents.init(repo)
+    lock = json.loads((repo / agents.LOCK_FILE).read_text(encoding="utf-8"))
+    assert link in lock["unadopted"]
+    assert any(link in p and "move it away" in p for p in agents.verify(repo))
+    agents.sync(repo, adopt=True)
+    assert mine.read_text(encoding="utf-8") == "# mine\n" and not (repo / link).is_symlink()
+    assert any(link in p for p in agents.verify(repo))
+
+    mine.unlink()
+    if link != "AGENTS.md":
+        (repo / link).rmdir()
+    agents.sync(repo)
+    assert (repo / link).is_symlink() and agents.verify(repo) == []
+
+
+def _drop_fail_closed(hooks: dict[str, list[dict[str, object]]]) -> None:
+    hooks["beforeShellExecution"][0].pop("failClosed")
+
+
+def _narrow_matcher(hooks: dict[str, list[dict[str, object]]]) -> None:
+    next(group for group in hooks["PreToolUse"] if group.get("matcher") == "Bash")["matcher"] = "Bash(git:*)"
+
+
+def _change_command(hooks: dict[str, list[dict[str, object]]]) -> None:
+    hooks["beforeMCPExecution"][0]["command"] = f"python3 {agents.HOOK_SCRIPT} session-start --harness cursor"
+
+
+@pytest.mark.parametrize(
+    ("rel", "edit", "event"),
+    [
+        (".cursor/hooks.json", _drop_fail_closed, "beforeShellExecution"),
+        (".claude/settings.json", _narrow_matcher, "PreToolUse"),
+        (".cursor/hooks.json", _change_command, "beforeMCPExecution"),
+    ],
+)
+def test_verify_reports_weakened_framework_hooks(repo: Path, rel: str, edit: object, event: str) -> None:
+    agents.init(repo)
+    path = repo / rel
+    data = json.loads(path.read_text(encoding="utf-8"))
+    edit(data["hooks"])  # type: ignore[operator]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert any(rel in p and event in p and "differ" in p for p in agents.verify(repo))
+    agents.sync(repo)
+    assert agents.verify(repo) == []

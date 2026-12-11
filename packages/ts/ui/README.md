@@ -10,8 +10,24 @@ import "@papita/ui/ui.css";           // component styles
 import { Button, Dialog, FormField, Input } from "@papita/ui";
 ```
 
-Peer dependencies: `react` and `react-dom` 19+. Runtime dependency: `@papita/web-core`.
-Brand styling belongs in your app: override the `--papita-*` roles, not these classes.
+Peer dependencies: `react` and `react-dom` 19+, and `@papita/web-core` (same framework
+version). Brand styling belongs in your app: override the `--papita-*` roles, not these classes.
+
+## Install
+
+Install `@papita/web-core` alongside `@papita/ui`, both from the same framework tag:
+
+```sh
+pnpm add \
+  "@papita/web-core@github:Elmorralito/papita-project-framework#vX.Y.Z&path:/packages/ts/web-core" \
+  "@papita/ui@github:Elmorralito/papita-project-framework#vX.Y.Z&path:/packages/ts/ui"
+```
+
+`dist` is not committed: a git install builds it with each package's `prepare` script
+(`tsc`), and the tarball ships `src` so source and declaration maps resolve. pnpm may skip
+dependency build scripts unless the packages are allowed, e.g.
+`onlyBuiltDependencies: ["@papita/web-core", "@papita/ui"]` in `pnpm-workspace.yaml` (or
+`"pnpm": { "onlyBuiltDependencies": [...] }` in `package.json`). Requires Node.js 22+.
 
 ## Components
 
@@ -21,11 +37,11 @@ Brand styling belongs in your app: override the `--papita-*` roles, not these cl
 | `IconButton` | Icon-only button; the required `label` becomes `aria-label` and the icon is `aria-hidden`. |
 | `Input` | Styled `<input>`; inside a `FormField` it receives id and ARIA wiring automatically. `invalid` sets `aria-invalid` when used standalone. |
 | `FormField` | Label + control + description + error, linked with `useId`: `<label for>`, `aria-describedby` (description, then error, then the control's own ids), `aria-invalid` when `error` is set, `aria-required` when `required`. Wires `Input` and native `input`/`select`/`textarea`; use the render prop or `useFormFieldControl()` for custom controls. |
-| `Dialog` | Portal to `document.body` (or `container`); `role="dialog"` (`alertdialog` with `alert`), `aria-modal`, labelled by `title`, described by `description`. Focus moves inside on open (`initialFocusRef`, else first focusable, else the dialog), Tab/Shift+Tab are trapped, focus that escapes is pulled back, Escape closes, focus returns to the trigger (or `finalFocusRef`), and body scroll is locked (reference-counted for nested dialogs). Backdrop clicks close unless `alert` or `closeOnBackdropClick={false}`. |
+| `Dialog` | Portal to `document.body` (or `container`); `role="dialog"` (`alertdialog` with `alert`), `aria-modal`, labelled by `title`, described by `description`. Focus moves inside on open (`initialFocusRef`, else first focusable, else the dialog), Tab/Shift+Tab are trapped, focus that escapes is pulled back, Escape closes (also when focus has left the panel, but not from inside another `aria-modal` element; only the topmost dialog closes, where a nested dialog always sits above the one it is rendered in), focus returns to the trigger (or `finalFocusRef`), and body scroll is locked (reference-counted for nested dialogs). Backdrop clicks close unless `alert` or `closeOnBackdropClick={false}`, and never move focus out of the dialog. |
 | `StatusNotice` | Polite live region (`role="status"`, `aria-atomic`) with tones `ok` \| `warn` \| `block` \| `info`. Tone is shown with an icon and text, never color alone. Keep it mounted and change its content so updates are announced. |
 | `FocusAlert` | `role="alert"` that takes focus on mount and whenever `focusKey` changes, e.g. after a failed submit. |
 | `ErrorPanel` | Turns any caught value into a safe summary: the `ApiError` envelope message (user-safe by contract) or a generic message for everything else, plus the correlation id with a copy button and a polite "Copied" announcement. Never renders stack traces, `cause`, `details` or plain `Error.message`. `describe(error)` maps errors (e.g. by `errorCode`) to localized text; `labels` localizes the chrome. |
-| `ErrorBoundary` | Class boundary with `fallback={({ error, reset }) => …}`, `onError`, `onReset` and `resetKeys`. |
+| `ErrorBoundary` | Class boundary with `fallback={({ error, reset }) => …}`, `onError`, `onReset` and `resetKeys`. A `resetKeys` change resets an error that was already showing; an error thrown by the render that changed the keys stays caught (no `onReset`, reported once). |
 | `useTablePreferences` | Column visibility, column order and page size persisted in `localStorage`. |
 
 ```tsx
@@ -86,7 +102,8 @@ prefs.reset();                   // defaults + removes the stored entry
 
 ## Development
 
-`@papita/web-core` resolves to its `dist`, so build it first:
+`@papita/web-core` (a `workspace:*` dev dependency here) resolves to its `dist`. `pnpm install`
+builds it through `prepare`; after changing web-core, rebuild it first:
 
 ```sh
 pnpm --filter @papita/web-core build

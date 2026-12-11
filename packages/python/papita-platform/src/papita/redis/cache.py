@@ -69,8 +69,8 @@ class Serializer(Protocol):
 
 def _canonical(key: str | Mapping[str, Any]) -> str:
     if isinstance(key, str):
-        return key
-    return json.dumps(dict(key), sort_keys=True, separators=(",", ":"), default=str)
+        return f"s:{key}"
+    return "m:" + json.dumps(dict(key), sort_keys=True, separators=(",", ":"), default=str)
 
 
 class VersionedCache:
@@ -81,8 +81,10 @@ class VersionedCache:
         keys: Key builder for this deployment.
         ttl: Default entry TTL (``timedelta`` or seconds).
         serializer: Codec for values; defaults to :mod:`json`.
-        version_ttl: Lifetime of an idle version counter. Losing a counter only causes
-            a round of cache misses, so it can be bounded to avoid unbounded key growth.
+        version_ttl: Lifetime of a version counter, set when the counter is created and
+            reset by each :meth:`invalidate`; reads do not extend it. Losing a counter only
+            causes a round of cache misses, so it can be bounded to avoid unbounded key
+            growth.
     """
 
     def __init__(
@@ -125,6 +127,7 @@ class VersionedCache:
         """Return the cached value for ``key`` or call ``loader`` and cache its result.
 
         ``key`` may be a string or a mapping of parameters (canonicalised, then hashed).
+        Strings and mappings are tagged before hashing, so they never share an entry.
         Loader exceptions propagate and nothing is cached. A cached ``None`` is a hit.
         """
         version_key = self._version_key(tenant_id, namespace)

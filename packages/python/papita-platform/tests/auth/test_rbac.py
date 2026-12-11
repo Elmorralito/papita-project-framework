@@ -241,6 +241,22 @@ class TestCan:
         with pytest.raises(NotFoundError):
             authorizer.can(principal(), "items:read", "foreign-1")
 
+    def test_tenant_root_grant_does_not_cover_foreign_scope(
+        self, authorizer: Authorizer, grants: MemoryGrants
+    ) -> None:
+        grants.give(Grant("user-1", "viewer"))
+        with pytest.raises(NotFoundError):
+            authorizer.can(principal(), "items:read", "foreign-1")
+        with pytest.raises(NotFoundError):
+            authorizer.require(principal(), "items:read", "foreign-1")
+
+    def test_tenant_wide_role_does_not_cover_foreign_scope(
+        self, authorizer: Authorizer, grants: MemoryGrants
+    ) -> None:
+        grants.give(Grant("user-1", "auditor", "team-1"))
+        with pytest.raises(NotFoundError):
+            authorizer.can(principal(), "reports:read", "foreign-1")
+
     def test_grant_for_other_principal_ignored(self, authorizer: Authorizer, grants: MemoryGrants) -> None:
         grants.grants[("user-1", TENANT)] = [Grant("user-2", "viewer")]
         assert not authorizer.can(principal(), "items:read")

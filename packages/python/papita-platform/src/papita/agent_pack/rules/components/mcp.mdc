@@ -19,3 +19,5 @@ Guide: `.cursor/skills/papita-framework/references/mcp.md`.
 - WRITE/DESTRUCTIVE tools pass `audit=`; anchor the last hash and check `verify_chain`.
 - No secrets in tool arguments; keep `redact_output=True`; raise `ToolError` subclasses.
   Smoke tests run READ tools only; multi-process servers use `FileNonceStore`.
+- Plan, nonce and audit directories are private to the service user (`chmod 700`); the
+  stores refuse shared or foreign-owned directories.

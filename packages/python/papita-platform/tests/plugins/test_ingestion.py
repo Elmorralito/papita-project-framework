@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import hmac
 import json
 import secrets
 from collections.abc import Iterator
@@ -147,6 +149,18 @@ class TestErrorTaxonomy:
         assert CARD_PLACEHOLDER in letter.payload
         assert letter.error_type == "JSONDecodeError"
         assert result.errors[0].dead_lettered
+        assert letter.payload_sha256 is None
+
+    def test_dead_letter_digest_key_is_used(self) -> None:
+        key = secrets.token_bytes(32)
+
+        class Source:
+            def fetch(self) -> list[RawItem]:
+                return [RawItem("bad", "{")]
+
+        _, _, dead = run(Source(), dead_letter_digest_key=key)
+        (letter,) = dead.letters
+        assert letter.payload_sha256 == hmac.new(key, b"{", hashlib.sha256).hexdigest()
 
     def test_persist_error_is_not_acknowledged_and_run_continues(self) -> None:
         source = CsvSource("id,amount\na,1\nb,2\nc,3\n")
@@ -257,7 +271,12 @@ class TestLimits:
         assert len(dead.letters) == 5
 
     @pytest.mark.parametrize(
-        ("kwargs", "match"), [({"max_items": 0}, "max_items"), ({"max_recorded_errors": -1}, "max_recorded")]
+        ("kwargs", "match"),
+        [
+            ({"max_items": 0}, "max_items"),
+            ({"max_recorded_errors": -1}, "max_recorded"),
+            ({"dead_letter_digest_key": b"short"}, "digest_key"),
+        ],
     )
     def test_constructor_validation(self, kwargs: dict[str, Any], match: str) -> None:
         with pytest.raises(ValueError, match=match):

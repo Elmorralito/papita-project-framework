@@ -11,6 +11,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from starlette.datastructures import Headers, MutableHeaders
+from starlette.exceptions import HTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from papita.core import context
@@ -77,8 +78,16 @@ class CorrelationMiddleware:
                 await send_error(send_wrapper, 500, "INTERNAL_ERROR", "An unexpected error occurred.")
 
 
-class _BodyTooLargeError(Exception):
-    pass
+def _under(path: str, prefix: str) -> bool:
+    """True when ``path`` is ``prefix`` or below it (whole path segments only)."""
+    return path == prefix or path.startswith(prefix.rstrip("/") + "/")
+
+
+class _BodyTooLargeError(HTTPException):
+    """Raised from ``receive``; an HTTPException so frameworks re-raise it as a 413."""
+
+    def __init__(self) -> None:
+        super().__init__(413, "The request body is too large.")
 
 
 class BodySizeLimitMiddleware:
@@ -148,7 +157,7 @@ class SecurityHeadersMiddleware:
             await self.app(scope, receive, send)
             return
         cfg = self.config
-        is_api = scope["path"].startswith(cfg.api_prefix)
+        is_api = _under(scope["path"], cfg.api_prefix)
 
         async def send_wrapper(message: Message) -> None:
             if message["type"] == "http.response.start":
@@ -194,9 +203,9 @@ def _origin_of(url: str | None) -> str | None:
 class CookieCsrfMiddleware:
     """Rejects cross-site unsafe requests that would ride on a session cookie.
 
-    Requests with ``Authorization: Bearer`` and no session cookie are exempt (not
-    cookie-authenticated). Signals checked in order: ``Sec-Fetch-Site``, ``Origin``,
-    ``Referer``. The ``Host`` header is never trusted.
+    Requests that carry none of ``cookie_names`` are exempt (not cookie-authenticated),
+    whatever other credentials such as ``Authorization: Bearer`` they send. Signals checked
+    in order: ``Sec-Fetch-Site``, ``Origin``, ``Referer``. The ``Host`` header is never trusted.
     """
 
     def __init__(self, app: ASGIApp, config: CsrfConfig) -> None:
@@ -207,7 +216,7 @@ class CookieCsrfMiddleware:
         cfg = self.config
         if scope["method"] not in UNSAFE_METHODS:
             return None
-        if any(scope["path"].startswith(p) for p in cfg.exempt_paths):
+        if any(_under(scope["path"], p) for p in cfg.exempt_paths):
             return None
         headers = Headers(scope=scope)
         cookie_header = headers.get("cookie", "")
@@ -245,7 +254,7 @@ class MetricsMiddleware:
         self.skip_paths = tuple(skip_paths)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["path"].startswith(self.skip_paths):
+        if scope["type"] != "http" or any(_under(scope["path"], p) for p in self.skip_paths):
             await self.app(scope, receive, send)
             return
         start = time.perf_counter()

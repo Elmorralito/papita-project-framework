@@ -42,7 +42,7 @@ METADATA_ADDRESSES: frozenset[IPAddress] = frozenset(
         ipaddress.ip_address("169.254.169.254"),
         ipaddress.ip_address("169.254.170.2"),
         ipaddress.ip_address("100.100.100.200"),  # papita: allow-secret (blocked range)
-        ipaddress.ip_address("fd00:ec2::254"),
+        ipaddress.ip_address("fd00:ec2::254"),  # papita: allow-secret (blocked range)
     }
 )
 METADATA_HOSTNAMES: frozenset[str] = frozenset(

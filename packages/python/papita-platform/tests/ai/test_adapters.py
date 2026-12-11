@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import json
 import logging
 import secrets
@@ -198,6 +199,73 @@ class TestOpenAICompatible:
         with pytest.raises(AIResponseFormatError, match="too large"):
             await adapter.complete(AIRequest.from_prompt("hi"))
 
+    async def test_requests_identity_encoding(self, resolver: Any) -> None:
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return chat_ok()
+
+        adapter = openai(handler, resolver)
+        await adapter.complete(AIRequest.from_prompt("hi"))
+        await adapter.health()
+        assert [r.headers["Accept-Encoding"] for r in seen] == ["identity", "identity"]
+
+    @pytest.mark.parametrize("encoding", ["gzip", "deflate", "br", "GZIP "])
+    async def test_compressed_bodies_are_refused_before_decoding(self, resolver: Any, encoding: str) -> None:
+        bomb = gzip.compress(b"{" + b" " * 2_000_000 + b"}")
+        calls = 0
+
+        async def stream() -> Any:
+            yield bomb
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(200, content=stream(), headers={"Content-Encoding": encoding})
+
+        adapter = openai(handler, resolver, max_response_bytes=len(bomb) + 10)
+        with pytest.raises(AIResponseFormatError, match="content encoding"):
+            await adapter.complete(AIRequest.from_prompt("hi"))
+        assert calls == 1
+
+    async def test_identity_encoding_is_accepted(self, resolver: Any) -> None:
+        def handler(request: httpx.Request) -> httpx.Response:
+            response = chat_ok()
+            response.headers["Content-Encoding"] = "identity"
+            return response
+
+        assert (
+            await openai(handler, resolver).complete(AIRequest.from_prompt("hi"))
+        ).text == "suggested answer"
+
+    async def test_decoding_error_maps_to_format_error(self, resolver: Any) -> None:
+        calls = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            raise httpx.DecodingError("broken body", request=request)
+
+        with pytest.raises(AIResponseFormatError) as info:
+            await openai(handler, resolver).complete(AIRequest.from_prompt("hi"))
+        assert calls == 1
+        assert "broken body" not in str(info.value)
+
+    async def test_other_httpx_errors_map_to_provider_error(self, resolver: Any) -> None:
+        calls = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            raise httpx.TooManyRedirects("detail-must-not-leak", request=request)
+
+        with pytest.raises(AIProviderError, match="TooManyRedirects") as info:
+            await openai(handler, resolver).complete(AIRequest.from_prompt("hi"))
+        assert calls == 1
+        assert not info.value.retryable
+        assert "detail-must-not-leak" not in str(info.value)
+
     async def test_transport_timeout_maps_and_retries(self, resolver: Any) -> None:
         calls = 0
 
@@ -341,6 +409,44 @@ class TestConstruction:
             api_key=key,
         )
         assert adapter.target.port == 8000
+
+    async def test_api_key_rule_is_rechecked_after_re_resolution(self, make_resolver: Any) -> None:
+        key = SecretStr(secrets.token_urlsafe(32))
+        private = "10.1.2.3"  # papita: allow-secret (private-range SSRF test vector)
+        rebinding = make_resolver({"localhost": [["127.0.0.1"], ["127.0.0.1", private]]})
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return chat_ok()
+
+        adapter = openai(
+            handler,
+            rebinding,
+            base_url="http://localhost:8000/v1",
+            allow_http=True,
+            allow_loopback=True,
+            api_key=key,
+            pin_ttl=1e-9,
+        )
+        with pytest.raises(UnsafeURLError, match="api_key requires https"):
+            await adapter.complete(AIRequest.from_prompt("hi"))
+        with pytest.raises(UnsafeURLError, match="api_key requires https"):
+            await adapter.complete(AIRequest.from_prompt("hi"))
+        assert seen == []
+
+    async def test_keyless_plain_http_may_rotate_to_private(self, make_resolver: Any) -> None:
+        private = "10.1.2.3"  # papita: allow-secret (private-range SSRF test vector)
+        rotating = make_resolver({"localhost": [["127.0.0.1"], [private]]})
+        adapter = openai(
+            lambda r: chat_ok(),
+            rotating,
+            base_url="http://localhost:8000/v1",
+            allow_http=True,
+            allow_loopback=True,
+            pin_ttl=1e-9,
+        )
+        assert (await adapter.complete(AIRequest.from_prompt("hi"))).text == "suggested answer"
 
     def test_repr_has_no_secrets(self, resolver: Any) -> None:
         key = SecretStr(secrets.token_urlsafe(32))

@@ -19,11 +19,38 @@ function toOrigin(raw: string): string | null {
   }
 }
 
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** A configured origin: bare `https://host[:port]`, or `http:` for a loopback host (local development). */
+function toConfiguredOrigin(raw: string): string | null {
+  if (/[?#@]/.test(raw)) return null;
+  let url: URL;
+  try {
+    url = new URL(raw);
+  } catch {
+    return null;
+  }
+  const secure = url.protocol === "https:" || (url.protocol === "http:" && LOOPBACK_HOSTS.has(url.hostname));
+  if (
+    !secure ||
+    url.username !== "" ||
+    url.password !== "" ||
+    url.pathname !== "/" ||
+    url.search !== "" ||
+    url.hash !== ""
+  ) {
+    return null;
+  }
+  return url.origin;
+}
+
 export function normalizeOrigins(origins: readonly string[] | undefined): Set<string> {
   const out = new Set<string>();
   for (const raw of origins ?? []) {
-    const origin = toOrigin(raw);
-    if (origin === null) throw new TypeError("trustedOrigins entries must be http(s) origins");
+    const origin = toConfiguredOrigin(raw);
+    if (origin === null) {
+      throw new TypeError("trustedOrigins entries must be bare https origins (http only for localhost)");
+    }
     out.add(origin);
   }
   return out;

@@ -60,10 +60,10 @@ if not result.ok:
 | `.register(manifest, factory, *, replace=False)` | Explicit registration for built-ins and tests; same allowlist and API-version rules |
 | `PluginManifest(name, kind, version="1.0.0", priority=0, capabilities=frozenset(), api_version=CURRENT_API_VERSION, description="")` | Frozen metadata exposed as `PLUGIN_MANIFEST` (`MANIFEST_ATTRIBUTE`); `name` must equal the entry-point name |
 | `parse_allowlist(raw)` | `None` = no allowlist; set-but-empty = refuse everything |
-| `IngestionRunner(source, parser, sink, *, dead_letters, validator=None, acknowledger=None, max_items=None, max_recorded_errors=1000).run()` | Returns `RunResult` (`fetched`, `parsed`, `skipped`, `persisted`, `acknowledged`, `dead_lettered`, `failed`, `aborted`, `errors`, `errors_by_stage`, `ok`) |
+| `IngestionRunner(source, parser, sink, *, dead_letters, validator=None, acknowledger=None, max_items=None, max_recorded_errors=1000, dead_letter_digest_key=None).run()` | Returns `RunResult` (`fetched`, `parsed`, `skipped`, `persisted`, `acknowledged`, `dead_lettered`, `failed`, `aborted`, `errors`, `errors_by_stage`, `ok`) |
 | `Source.fetch()`, `Parser.parse(item)`, `Sink.persist(parsed, item)`, `Acknowledger.acknowledge(item)`, `Validator` | Ports; `RawItem(ref, payload, content_type=None, metadata={})` |
 | `ErrorStage` (`FETCH`, `PARSE`, `VALIDATION`, `PERSIST`, `ACK`), `ItemError` | Per-item outcome; messages are redacted and bounded |
-| `DeadLetter.build(...)`, `DeadLetterSink`, `InMemoryDeadLetterSink`, `redact_payload`, `redact_text` | Redacted dead letters (card numbers, tokens, control/bidi characters; long or binary payloads become a hash + length) |
+| `DeadLetter.build(..., digest_key=None)`, `DeadLetterSink`, `InMemoryDeadLetterSink`, `redact_payload(payload, *, max_chars, digest_key=None)`, `redact_text`, `mask_card_numbers` | Redacted dead letters (card numbers, tokens, control/bidi/invisible characters). Long or binary payloads become `[hmac-sha256:<hex> length:<n>]` with a deployment `digest_key` (>= 16 bytes), else `[redacted length:<n>]`; `payload_sha256` is that HMAC or `None` |
 | `PluginError`, `PluginNotFoundError`, `PluginRefusedError`, `PluginLoadError`, `MissingItemRefError` | Errors |
 
 ## Invariants
@@ -80,6 +80,21 @@ if not result.ok:
 - NEVER store or log raw payloads or plugin exception messages; build dead letters with
   `DeadLetter.build` and log exception types only.
 - Manifests carry non-secret metadata only; treat plugin code as untrusted.
+- Entry-point names that are not valid lowercase manifest names (for example `CSV-File`)
+  are refused before import, and case variants count as duplicates of each other.
+- Text is NFKC-normalised (fullwidth and other Unicode digits become ASCII) and stripped of
+  control, bidi, zero-width, soft-hyphen and line-separator characters before masking. A
+  digit run (digit groups separated by one `-`, `.`, `/`, `_` with up to three whitespace
+  characters on each side, or by one to three whitespace characters) is masked whole when
+  any 13-19 digit window passes Luhn, so a trailing expiry or CVV cannot keep the card
+  visible. `mask_card_numbers` replaces only the matched characters and leaves the rest of
+  the text unchanged; with `whole_run=True` (MCP redaction) it masks only spans of whole
+  groups forming a Luhn-valid card starting with 2-6 (`is_plausible_card_number`).
+- Provider credential shapes (`PROVIDER_TOKEN_RULES`: `sk-`, `xox?-`, cloud access key ids,
+  `sk_live_`/`rk_live_`/`sk_test_`, `AIza`, `glpat-`) are shared with MCP redaction.
+- Dead-letter digests are keyed: pass the same secret `digest_key` (from a secret store) to
+  every writer that must correlate items. Without it no digest is stored, because a plain
+  hash of a short payload can be brute-forced.
 
 ## Extension points
 
@@ -93,7 +108,7 @@ if not result.ok:
 ## Verify
 
 ```bash
-poetry run pytest -q tests/plugins tests/ingestion
+poetry run pytest -q tests/plugins
 # in the app's tests: assert registry.failures() == () and set(registry.refused()) <= expected
 ```
 

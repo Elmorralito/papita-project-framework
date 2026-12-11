@@ -1,16 +1,23 @@
 from __future__ import annotations
 
+import threading
+import time
+from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 
+import anyio
 import pytest
 from fastapi import APIRouter, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
+from starlette.requests import Request
 
 from papita.core.errors import ErrorRegistry, NotFoundError
 from papita.core.settings import PlatformSettings
 from papita.web import CsrfConfig, HealthRegistry, IdempotencyKey, TrustedProxies, create_app
-from papita.web.dependencies import ClientIp
+from papita.web.dependencies import ClientIp, client_ip
+from papita.web.middleware import MetricsMiddleware
 
 # Built at runtime so secret scanners do not mistake test fixtures for credentials.
 IDEM_KEY = "-".join(["idem", "test", "0001"])
@@ -37,6 +44,8 @@ def build(**overrides: Any) -> TestClient:
             raise DomainBoom("secret internal detail")
         if item_id == "crash":
             raise RuntimeError("db password=hunter2")
+        if item_id == "hidden":
+            raise NotFoundError("internal detail", details={"table": "internal_table"}, expose=False)
         return {"id": item_id}
 
     @router.post("/v1/items", status_code=201)
@@ -92,6 +101,15 @@ def test_error_envelope(client: TestClient, item: str, status: int, code: str) -
     assert "secret internal detail" not in res.text
 
 
+def test_unexposed_error_hides_details(client: TestClient) -> None:
+    res = client.get("/api/v1/items/hidden")
+    assert res.status_code == 404
+    body = res.json()["error"]
+    assert body["details"] == {}
+    assert body["message"] == NotFoundError.default_message
+    assert "internal_table" not in res.text
+
+
 def test_unknown_route_envelope(client: TestClient) -> None:
     res = client.get("/api/v1/nope")
     assert res.status_code == 404
@@ -119,6 +137,69 @@ def test_body_limit(client: TestClient) -> None:
     res = client.post("/api/v1/items", content=b"x" * 5000, headers={"Idempotency-Key": IDEM_KEY})
     assert res.status_code == 413
     assert res.json()["error"]["error_code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_body_limit_chunked(client: TestClient) -> None:
+    def chunks() -> Iterator[bytes]:
+        for _ in range(5):
+            yield b"x" * 1000
+
+    res = client.post(
+        "/api/v1/items",
+        content=chunks(),
+        headers={"Idempotency-Key": IDEM_KEY, "content-type": "application/json"},
+    )
+    assert res.status_code == 413
+    assert res.json()["error"]["error_code"] == "PAYLOAD_TOO_LARGE"
+
+
+def test_api_prefix_matches_whole_segments(client: TestClient) -> None:
+    assert "content-security-policy" in client.get("/api/v1/items/1").headers
+    assert "content-security-policy" not in client.get("/apixyz").headers
+
+
+def test_hung_sync_check_times_out() -> None:
+    release = threading.Event()
+
+    def hung() -> None:
+        release.wait(5)
+
+    health = HealthRegistry()
+    health.add("slow", hung, timeout=0.05)
+    try:
+        overall, checks = anyio.run(health.run)
+    finally:
+        release.set()
+    assert (overall, checks) == ("fail", {"slow": "timeout"})
+
+
+def test_hung_sync_check_holds_one_thread_across_probes() -> None:
+    release = threading.Event()
+    finished = threading.Event()
+    calls: list[int] = []
+
+    def hung() -> None:
+        calls.append(threading.get_ident())
+        try:
+            release.wait(5)
+        finally:
+            finished.set()
+
+    health = HealthRegistry()
+    health.add("slow", hung, timeout=0.05)
+    try:
+        first = anyio.run(health.run)
+        second = anyio.run(health.run)
+    finally:
+        release.set()
+    assert first == second == ("fail", {"slow": "timeout"})
+    assert len(calls) == 1
+    assert finished.wait(5)
+    deadline = time.monotonic() + 5
+    while health._running and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert anyio.run(health.run) == ("ok", {"slow": "ok"})
+    assert len(calls) == 2
 
 
 def test_health(client: TestClient) -> None:
@@ -149,6 +230,24 @@ def test_metrics_route(client: TestClient) -> None:
     text = client.get("/metrics").text
     assert 'route="/api/v1/items/{item_id}"' in text
     assert '/items/1"' not in text
+
+
+def test_metrics_skip_paths_match_whole_segments() -> None:
+    observed: list[tuple[Any, ...]] = []
+
+    async def endpoint(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 204, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    async def noop_send(message: Any) -> None:
+        return None
+
+    middleware = MetricsMiddleware(
+        endpoint, SimpleNamespace(observe=lambda *args: observed.append(args)), skip_paths=("/health",)
+    )
+    for path in ("/health", "/health/ready", "/healthcare", "/api/health"):
+        anyio.run(middleware, {"type": "http", "method": "GET", "path": path}, None, noop_send)
+    assert [args[:3] for args in observed] == [("GET", "unmatched", 204), ("GET", "unmatched", 204)]
 
 
 def test_docs_disabled_by_default(client: TestClient) -> None:
@@ -195,6 +294,15 @@ class TestCsrf:
     def test_missing_origin_rejected(self, csrf_client: TestClient) -> None:
         assert self._post(csrf_client) == 403
 
+    def test_exempt_paths_match_whole_segments(self) -> None:
+        def cfg(*exempt: str) -> CsrfConfig:
+            return CsrfConfig(cookie_names=frozenset({"session"}), exempt_paths=exempt)
+
+        cross_site = {"Sec-Fetch-Site": "cross-site"}
+        assert self._post(build(csrf=cfg("/api/v1/item")), **cross_site) == 403
+        assert self._post(build(csrf=cfg("/api/v1/items")), **cross_site) == 201
+        assert self._post(build(csrf=cfg("/api/v1/")), **cross_site) == 201
+
     def test_no_cookie_not_checked(self, csrf_client: TestClient) -> None:
         res = csrf_client.post(
             "/api/v1/items",
@@ -220,6 +328,16 @@ class TestClientIp:
     def test_garbage_hop(self) -> None:
         proxies = TrustedProxies(["192.0.2.0/24"])
         assert proxies.client_ip("192.0.2.2", "not-an-ip") == "192.0.2.2"
+
+    def test_dependency_reads_every_forwarded_header_line(self) -> None:
+        app = SimpleNamespace(state=SimpleNamespace(trusted_proxies=TrustedProxies(["192.0.2.0/24"])))
+        scope = {
+            "type": "http",
+            "headers": [(b"x-forwarded-for", b"1.2.3.4"), (b"x-forwarded-for", b"203.0.113.9")],
+            "client": ("192.0.2.2", 1234),
+            "app": app,
+        }
+        assert client_ip(Request(scope)) == "203.0.113.9"
 
     def test_dependency_ignores_header_without_trusted_proxies(self, client: TestClient) -> None:
         res = client.get("/api/v1/whoami", headers={"X-Forwarded-For": "198.51.100.7"})

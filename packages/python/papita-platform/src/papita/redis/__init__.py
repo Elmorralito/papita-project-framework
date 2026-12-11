@@ -7,18 +7,23 @@ synchronous client satisfying :class:`RedisClient` (``redis.Redis`` does) and a
 Deployment requirements
 -----------------------
 
-**Separate cache from security state.** Sessions, idempotency records and rate-limit
-buckets are security state: evicting them silently resurrects revoked sessions, re-runs
-side effects or resets brute-force counters. Never let cache pressure evict them:
+**Separate cache from security state.** Sessions, the per-principal session index,
+idempotency records and rate-limit buckets are security state: evicting them silently
+resurrects revoked sessions, lifts concurrency caps, re-runs side effects or resets
+brute-force counters. Never let memory pressure evict them:
 
-* Preferred: a dedicated Redis instance (or at least a separate logical database and
-  client) for security state with ``maxmemory-policy noeviction`` (writes fail loudly
-  when full, and the session store then fails closed) or ``volatile-lru``/``volatile-ttl``.
-  Every key written here carries a TTL, so ``volatile-*`` policies keep working.
-* Avoid ``allkeys-*`` policies on any instance that holds security state. If cache and
-  security state must share one instance, use ``volatile-*`` and give them distinct
-  ``KeyBuilder`` apps or prefixes so they can be monitored and flushed independently.
-  Note that ``maxmemory-policy`` is per instance, not per logical database.
+* Required: a dedicated Redis instance for security state with
+  ``maxmemory-policy noeviction``. Writes then fail loudly when memory is full: the
+  session and idempotency stores fail closed, and rate limiters follow their
+  ``FailurePolicy`` (use ``CLOSED`` for auth). ``maxmemory-policy`` is per instance, not
+  per logical database, so a separate database on a shared instance only helps if that
+  whole instance runs ``noeviction``.
+* Never use ``volatile-*`` or ``allkeys-*`` policies where security state lives. Every key
+  written here carries a TTL, so ``volatile-*`` policies evict exactly these keys.
+* Eviction policies (``allkeys-lru``, ``volatile-*``, ...) belong only on cache-only
+  instances used by :class:`VersionedCache`. Give cache and security state distinct
+  clients and ``KeyBuilder`` apps or prefixes so they can be monitored and flushed
+  independently.
 
 **Authenticate and encrypt.** Require ACL users or ``requirepass`` and TLS
 (``rediss://``) for anything beyond a loopback development instance. Load the URL and

@@ -19,6 +19,10 @@ from papita.core.errors import ConflictError, PlatformError
 KEY_PATTERN = re.compile(r"^[A-Za-z0-9._:-]{8,128}$")
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 NO_TENANT = "00000000-0000-0000-0000-000000000000"
+MAX_TENANT_ID_LENGTH = 64
+MAX_PRINCIPAL_ID_LENGTH = 128
+MAX_METHOD_LENGTH = 8
+MAX_ROUTE_LENGTH = 256
 
 
 class IdempotencyKeyRequiredError(PlatformError):
@@ -63,10 +67,17 @@ class IdempotencyScope:
     def __post_init__(self) -> None:
         validate_key(self.key)
         object.__setattr__(self, "method", self.method.upper())
-        if not self.route.startswith("/") or len(self.route) > 256:
+        if not self.route.startswith("/") or len(self.route) > MAX_ROUTE_LENGTH:
             raise ValueError("route must be a route template starting with '/'")
         if not self.tenant_id or not self.principal_id:
             raise ValueError("tenant_id and principal_id are required (use NO_TENANT for none)")
+        for name, value, limit in (
+            ("tenant_id", self.tenant_id, MAX_TENANT_ID_LENGTH),
+            ("principal_id", self.principal_id, MAX_PRINCIPAL_ID_LENGTH),
+            ("method", self.method, MAX_METHOD_LENGTH),
+        ):
+            if len(value) > limit:
+                raise ValueError(f"{name} must be at most {limit} characters")
 
     def lock_name(self) -> str:
         """Stable string used for advisory locks and cache keys."""

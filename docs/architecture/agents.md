@@ -37,36 +37,77 @@ Components: `core`, `web`, `data`, `auth`, `redis`, `crypto`, `plugins`, `ai`, `
 
 ## Hooks
 
-One stdlib-only script (`papita_hooks.py`, Python ≥ 3.12) serves both harnesses; each check is
-a pure function with unit tests.
+One stdlib-only script (`papita_hooks.py`, Python ≥ 3.9, so a system `python3` is usually
+enough) serves both harnesses; each check is a pure function with unit tests.
 
 | Check | Cursor event | Claude Code event | Behaviour | On hook failure |
 |---|---|---|---|---|
-| `read-guard` | `beforeReadFile` | `PreToolUse` `Read` | Denies `.env*` (not examples), `mcp.json`, kubeconfigs, keys and certificates, `*.tfvars`, `*.tfstate`, cloud and registry credential files, `secrets/` | deny |
-| `shell-gate` | `beforeShellExecution` | `PreToolUse` `Bash` | **Denies** secret dumps (`cat .env`, `printenv`, `kubectl get secret -o`, `gh auth token`, decrypted parameter reads, `docker compose config`), `curl … \| sh`, `--no-verify`, force pushes without a lease. **Asks** before commits, pushes, tags, GitHub writes, `helm`/`kubectl` mutations, Terraform, Argo CD, migrations, `papita release prepare`, publishing and SSH | ask |
-| `mcp-gate` | `beforeMCPExecution` | `PreToolUse` `mcp__.*` | Allows read-verb tools; asks for destructive or write verbs, unknown tools and `confirm: true`. `[agents.mcp] allow_tools` can allow more read tools but never a destructive verb | ask |
-| `post-edit` | `postToolUse` (`Write\|Edit\|…`) | `PostToolUse` | Scans the written file for keys, tokens, private IPs, tailnet names and real emails (reports kind and line, never the value) and adds the matching component reminder (migrations, domain layer, routers, workflows, charts, BFF edge, UI, manifests, agent config) | silent |
+| `read-guard` | `beforeReadFile` | `PreToolUse` `Read\|Grep\|Glob\|NotebookRead` | Denies `.env*` (not examples), `.envrc`, `mcp.json`, kubeconfigs, keys and certificates, `*.tfvars`, `*.tfstate`, cloud, registry and package-manager credential files (`.npmrc`, `.yarnrc.yml`, `.vault-token`, `.terraformrc`, `application_default_credentials.json`), `.htpasswd`, `secrets.{yaml,yml,json}`, `secrets/`, anything under `.ssh/` or `.gnupg/`, `gh/hosts.yml`, private keys named `id_<type>*` (not `.pub`), tfstate backups, and `/proc/*/environ`. Backup, editor-swap and numbered copies of these (`.bak`, `~`, `.orig`, `.old`, `.swp`, `.1`) count too. Symlinks are resolved first; a Grep or Glob over a secret path or glob, or a Glob pattern that names secret files (`.env*`, `**/*.pem`), is denied | deny |
+| `shell-gate` | `beforeShellExecution` | `PreToolUse` `Bash` | Each command is tokenised and normalised first: `$'…'` strings are decoded, brace expansions (`{a,b}`, `{1..3}`; one too large to expand is checked as a `*` glob) and variables the command itself assigns (`F=.env; cat $F`, `for f in a b`) are expanded, `sudo`/`env`/`command`/`nohup`/`time`/`timeout`/`xargs` and similar wrappers, git global options (`-C`, `-c`, `--git-dir`) and full paths are stripped, quotes removed, and `sh -c`, `eval`, `$(…)`, `find -exec`, here-strings and literal text piped into a shell (`echo … \| sh`) are checked as commands. So are the commands runners and containers start: `uv run`/`uvx`, `poetry`/`pipenv`/`hatch`/`pdm`/`rye run`, `npx`, `npm exec`, `pnpm exec\|dlx`, `yarn exec\|dlx`, `bunx`, and `docker`/`podman` `exec`/`run` or `docker compose`/`docker-compose`/`podman compose` `exec`/`run` (their options and the container, service or image name are skipped). Here-document bodies (`<<`, `<<-`, quoted or not) are data, unless they feed a shell or interpreter (`bash <<EOF`, `cat <<EOF \| sh`) or an unquoted body holds `$(…)`. Inline interpreter code (`python3 -c`, `node -e/-p`, `perl -e`, `ruby -e`, and text piped, here-stringed or here-documented into one) and `sed`/`awk` programs are scanned for secret file names and environment APIs (`os.environ`, `getenv`, `process.env`, `ENV[`). **Denies** naming a secret file as an operand, redirect or inline-code token of any command except write and metadata verbs (`ls`, `touch`, `chmod`, `test`, `echo … >>`, the destination of `cp`/`mv`, an `--env-file` that `docker compose`, `docker run` or `uv run` only loads), including `dd if=`, `git show REV:path`, `scp host:path`, globs that match a secret, and `ln` to a secret. The search pattern of `grep`/`rg`/`ag`/`git grep` is not a file operand, and `process.env`, `import.meta.env`, `Deno.env` and `Bun.env` are not file names. Also denies environment dumps (bare `printenv`, `env`, `export`, `declare -p`, `set`, `printenv`/`declare -p` of anything but plain settings such as `PATH` or `HOME`, `compgen -v`, `/proc/*/environ`, interpreter env APIs, `echo`/`printf`/here-strings of `$*TOKEN*`, `$*PAT*`, `$*AUTH*`-style variables) and credential dumps (`kubectl get` of a Secret with `-o yaml\|json\|jsonpath\|template` in any order, `secret/name` or comma lists included; `terraform`/`tofu output` and `state pull`, `helm get values\|all`, `gh auth token`, `gh auth status -t`, `git credential fill`, decrypted parameter reads, `docker compose config` unless it only lists names with `--services`, `--volumes`, `--profiles`, `--images`, `--networks` or `--hash`); recursive `rm` of `/`, `~` or `$HOME`; downloads piped or substituted into an interpreter; hook bypasses (`--no-verify`, `commit -n`, `core.hooksPath` overrides); force pushes without a lease, including `+refspec`. **Asks** before commits, pushes, tags, GitHub writes (PR and issue changes, `gh release create\|edit\|delete\|upload`, `gh repo create\|delete\|edit\|rename\|archive\|fork\|sync`, deploy keys, reviews and comments, `gh workflow run\|enable\|disable`, `gh secret`/`gh variable` changes, `gh api` with a write method or fields), defining git aliases (`-c alias.*`, `git config alias.*`), `helm`/`kubectl` mutations, `helm get manifest\|hooks`, Terraform, Argo CD, migrations, `papita release prepare`, publishing, SSH and remote `rsync`, setting `core.hooksPath`, content verbs whose file operand is picked at run time (`… \| xargs cat`, `find -exec cat` without a non-secret `-name` filter, `cat "$(…)"`, a `$VAR` the command never assigns a literal value, loop and `read` variables included), recursive `grep` without a non-secret `--include` when a bounded walk of its targets (2000 entries, skipping `.git`, `node_modules`, `.venv`, `__pycache__`, `dist`, `build`, symlinks not followed) finds a secret file, hits the bound or leaves the repo, `grep -R` over a tree holding a symlink, `rg --hidden`/`-uu` without a type or include glob, and commands longer than 64 KB | ask |
+| `mcp-gate` | `beforeMCPExecution` | `PreToolUse` `mcp__.*` | Matches verbs on the tool name after the `mcp__<server>__` prefix. Asks when any destructive or write verb appears anywhere in the name (`run_query`, `get_or_create_user`, `rotate_keys`), for unknown tools and for `confirm: true`; allows a tool only when its name starts with a read verb, optionally after one namespace word (`list_nodes`, `infra_list_nodes`). `[agents.mcp] allow_tools` can allow more tools but never one whose name contains a write or destructive verb; on Python older than 3.11 (no `tomllib`) the allowlist is not applied, so those tools ask | ask |
+| `post-edit` | `postToolUse` (`Write\|Edit\|…`) | `PostToolUse` `Write\|Edit\|MultiEdit\|NotebookEdit` | Scans the written file for keys (including PGP private key blocks), tokens (GitHub classic and fine-grained, `sk-`, `AIza`, `glpat-`, `npm_`, chat-platform, JWTs), long `Bearer` tokens, passwords in URLs (`scheme://user:pass@host`), quoted, YAML or `KEY=value` credential values that are not placeholders, type annotations or code references, private IPs (not version strings), tailnet names and real emails (lookalike domains count; `git@host:` remotes do not). It reports kind and line, never the value, and adds the matching component reminder (migrations, domain layer, routers, workflows, charts, BFF edge, UI, manifests, agent config) | silent |
 | `session-start` | `sessionStart` | `SessionStart` | Orients the agent (enabled components, guardrails) and reports agent-pack drift | silent |
 
-Hooks are a safety net, not the boundary: CI repeats the checks (`papita doctor secrets`,
-gitleaks, `papita agents verify`), and protected environments gate releases and deploys.
+The hooks never approve anything: an allowed action produces an empty response (`{}`), so the
+harness's own permission rules and prompts still apply. A gate that cannot decide (malformed
+event, missing command or tool name, shells nested too deeply, an internal error, or `python3`
+older than 3.9) returns its fail-closed decision from the table. Failures outside the script
+are up to the harness: Cursor entries set `failClosed: true`, while Claude Code treats a hook
+that crashes, times out or cannot start (no `python3`) as non-blocking. Claude Code commands
+run the script through `"$CLAUDE_PROJECT_DIR"` so they work from any subdirectory; the script
+also falls back to the repo it is installed in when `--root` is missing.
+
+Hooks are defence in depth, not a sandbox. The shell gate reads the command line, not what
+programs do once they run: a script file, a compiled tool, a test, or code that assembles a
+file name at run time can still open a secret, and the gate cannot follow it. It asks when a
+content verb's file operand is visibly picked at run time (`xargs`, `find -exec`, `$(…)`, a
+variable the command never assigns), and denies only what the command line itself shows.
+Keep real secrets out of the agent's working tree where you can, and rely on CI repeating the
+checks (`papita doctor secrets`, gitleaks, `papita agents verify`) and on protected
+environments that gate releases and deploys.
 
 ## Ownership and drift
 
 - **Managed** (hashed in `agents.lock.json`, overwritten by `sync`): `.cursor/rules/papita/**`,
   the framework skills, `.cursor/hooks/papita_hooks.py`, `.cursor/CLAUDE.md`.
 - **Merged**: the framework's entries in `.cursor/hooks.json` and `.claude/settings.json`;
-  other entries (vendor packs, project hooks) are preserved.
+  other entries (vendor packs, project hooks) are preserved. In Claude Code groups the
+  framework's hooks are filtered one by one, so a project hook that shares a group survives.
 - **Project-owned** (never overwritten): `.cursor/AGENTS.md`, `.cursor/rules/project/**`,
   project skills, `.papita/project.toml`, root `CLAUDE.md` (sync only creates it with
-  `@.cursor/CLAUDE.md`).
+  `@.cursor/CLAUDE.md`). A file that already sits at a managed path but was not installed by
+  papita is also left alone: `sync` notes it, records it under `unadopted` in the lock and
+  `verify` reports it until you either move it or re-run with adopt
+  (`papita agents sync --adopt`), which replaces it with the framework copy. The same holds
+  for a symlink papita did not create at `.claude/skills/<skill>` or `AGENTS.md`; a plain file
+  or directory there (a project's own `AGENTS.md`, say) is never replaced, even with adopt, and
+  `verify` reports it until you move it away. The hook
+  script is the exception: when a project file sits at `.cursor/hooks/papita_hooks.py` and
+  Cursor or Claude Code is enabled, `sync` stops with an error instead of wiring the hooks to
+  a script the framework did not ship.
 - Claude Code reads the pack through `CLAUDE.md` imports and `.claude/skills/*` symlinks; Codex
   through an `AGENTS.md` symlink (`harnesses = ["codex"]`).
+- Skills the pack no longer ships are listed under `[core] retired_skills` in the manifest, so
+  `sync` can still delete their unmodified files (and their `.claude/skills/` link) from a repo.
 
-`verify` fails when a managed file is missing or edited, when the framework hooks were removed,
-or when the lock was written by another framework version. CODEOWNERS should cover
-`.cursor/hooks*`, `.claude/settings.json` and `agents.lock.json`, because hooks run on every
-agent action.
+`sync` writes and deletes only under the managed paths above. A lock entry that is absolute,
+contains `..`, resolves outside the repo or falls outside those paths stops the run with an
+error, and so does a symlinked directory on the way to a managed file. Files are written
+through a temporary file and an atomic rename, so a symlink at a managed path is replaced
+rather than written through; the hooks and settings JSON files are never written through a
+symlink. The hooks and settings JSON files are read and validated, and the symlinks `sync`
+would create or remove (`.claude/skills/<skill>`, retired skill links, `AGENTS.md`) are checked
+for symlinked parent directories, before any managed file is written, so JSON or TOML with the
+wrong shape (for example `hooks` as a list) or a symlinked `.claude/skills` stops the run with
+an error, not a traceback, and leaves the repo untouched. The one accepted case is
+`.claude/skills` itself linking to `../.cursor/skills` inside the repo: the whole skills folder
+is then already shared, and `sync` skips the per-skill links.
+
+`verify` fails when a managed file is missing or edited, when a project file occupies a managed
+path, when the framework's hook entries were removed or differ from the pack (a dropped
+`failClosed`, a narrowed matcher, a changed command), or when the lock was written by another
+framework version. CODEOWNERS should cover `.cursor/hooks*`, `.claude/settings.json` and
+`agents.lock.json`, because hooks run on every agent action.
 
 ## Configuration (`.papita/project.toml`)
 
@@ -102,12 +143,21 @@ framework repository.
 1. downloads the pinned release archive over HTTPS (redirects must stay HTTPS) or takes a local
    copy with `--archive`, and checks its size and SHA-256 against the pin, plus the SHA-256 of
    the upstream LICENSE fetched from the same tag;
-2. extracts only the harness trees the repo uses, refusing absolute paths, `..`, symlinks and
-   zip bombs;
-3. refuses to overwrite an untracked or locally edited copy unless `--replace` is given;
-4. merges the pack's own hook entries next to the framework's and appends its runtime files
-   to `.gitignore`;
+2. extracts only the harness trees the repo uses into a staging directory, refusing absolute
+   paths, `..`, symlinks and zip bombs, and parses the pack's hook files;
+3. checks every destination before touching the repo: an untracked or locally edited copy needs
+   `--replace`, and a symlinked file, directory or hooks file is refused even with `--replace`;
+4. only then writes each file atomically, merges the pack's own hook entries next to the
+   framework's and appends its runtime files to `.gitignore`;
 5. records every file's hash under `vendor` in `agents.lock.json`; `verify` checks them.
+
+A pack may only write or delete under the `include` paths and LICENSE targets its catalogue
+entry declares, so a tampered lock cannot make `install --replace` or `remove --force` touch
+other files. The hook marker used to recognise and strip a pack's hook entries comes from the
+catalogue, never from the lock, must be non-empty, and never matches the framework's own hook
+entries. Any failure (download, hash, archive, JSON shape) is reported as an error. A failure
+while validating (before step 4) installs nothing; once writing starts, each file is replaced
+atomically, so an I/O error part-way leaves complete files, never partial ones.
 
 A version other than the standard needs an explicit `--version X.Y.Z --sha256 <archive>`
 (compare with upstream's `universal.zip.sig.json`). Moving the standard is a framework change:

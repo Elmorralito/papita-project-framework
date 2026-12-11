@@ -145,7 +145,9 @@ export function hasSecurePrefix(name: string): boolean {
 
 function sessionAttrs(opts: SessionCookieOptions): { name: string; secure: boolean } {
   const secure = resolveSecure(opts.secure);
-  const name = opts.name ?? (secure ? DEFAULT_SESSION_COOKIE : DEFAULT_INSECURE_SESSION_COOKIE);
+  // Same default as the readers (`readSessionToken`, the proxy, the auth gate), so an explicit
+  // `secure: true` under the insecure-dev switch still writes the name they read.
+  const name = opts.name ?? defaultSessionCookieName();
   return { name, secure: secure || hasSecurePrefix(name) };
 }
 

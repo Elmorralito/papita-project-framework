@@ -31,6 +31,7 @@ from papita.plugins.deadletter import (
     ErrorStage,
     redact_text,
     safe_error_message,
+    validate_digest_key,
 )
 
 logger = logging.getLogger(__name__)
@@ -175,6 +176,8 @@ class IngestionRunner[P]:
             implements :class:`Acknowledger`, otherwise acknowledgement is skipped.
         max_items: Stop after this many fetched items (the source is closed early).
         max_recorded_errors: Bound on :attr:`RunResult.errors` to cap memory.
+        dead_letter_digest_key: Deployment secret passed to :meth:`DeadLetter.build`
+            as ``digest_key``; without it dead letters carry no payload digest.
     """
 
     def __init__(
@@ -188,11 +191,14 @@ class IngestionRunner[P]:
         acknowledger: Acknowledger | None = None,
         max_items: int | None = None,
         max_recorded_errors: int = DEFAULT_MAX_RECORDED_ERRORS,
+        dead_letter_digest_key: bytes | None = None,
     ) -> None:
         if max_items is not None and max_items < 1:
             raise ValueError("max_items must be positive")
         if max_recorded_errors < 0:
             raise ValueError("max_recorded_errors must not be negative")
+        validate_digest_key(dead_letter_digest_key)
+        self._digest_key = dead_letter_digest_key
         self._source = source
         self._parser = parser
         self._sink = sink
@@ -304,6 +310,7 @@ class IngestionRunner[P]:
                 source=self._source_name,
                 content_type=item.content_type,
                 metadata=item.metadata,
+                digest_key=self._digest_key,
             )
             self._dead_letters.write(letter)
         except Exception as dlq_exc:  # noqa: BLE001 - the dead-letter store may be down

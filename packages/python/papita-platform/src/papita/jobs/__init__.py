@@ -10,6 +10,7 @@ from papita.jobs.hatchet import (
     HatchetAdapter,
     HatchetSettings,
     TenantJobInput,
+    deferred_input_validator,
     non_retryable_on_invalid_input,
     tenant_concurrency_key,
 )
@@ -26,6 +27,7 @@ __all__ = [
     "RelayLike",
     "TenantJobInput",
     "build_outbox_relay",
+    "deferred_input_validator",
     "non_retryable_on_invalid_input",
     "run_outbox_relay",
     "tenant_concurrency_key",

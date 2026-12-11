@@ -231,6 +231,60 @@ class TestExpiry:
         lenient = TokenService({"access": hs_spec(secrets_pair[0])}, leeway=timedelta(seconds=60))
         assert lenient.verify("access", old.issue("access", "u").token).subject == "u"
 
+    def test_verify_uses_injected_clock(self, secrets_pair: tuple[str, str]) -> None:
+        past = datetime.now(UTC) - timedelta(days=1)
+        frozen = TokenService({"access": hs_spec(secrets_pair[0])}, clock=lambda: past)
+        token = frozen.issue("access", "u").token
+        assert frozen.verify("access", token).subject == "u"
+        later = TokenService({"access": hs_spec(secrets_pair[0])}, clock=lambda: past + timedelta(minutes=16))
+        with pytest.raises(TokenExpiredError):
+            later.verify("access", token)
+
+    def test_injected_clock_rejects_tokens_from_its_future(self, secrets_pair: tuple[str, str]) -> None:
+        past = datetime.now(UTC) - timedelta(days=1)
+        frozen = TokenService({"access": hs_spec(secrets_pair[0])}, clock=lambda: past)
+        current = TokenService({"access": hs_spec(secrets_pair[0])})
+        assert reason_of(frozen, "access", current.issue("access", "u").token) == "invalid"
+
+    def test_injected_clock_honours_leeway(self, secrets_pair: tuple[str, str]) -> None:
+        issued_at = datetime.now(UTC) - timedelta(days=1)
+        token = TokenService({"access": hs_spec(secrets_pair[0])}, clock=lambda: issued_at).issue(
+            "access", "u"
+        )
+        just_after = issued_at + timedelta(minutes=15, seconds=10)
+        strict = TokenService({"access": hs_spec(secrets_pair[0])}, clock=lambda: just_after)
+        lenient = TokenService(
+            {"access": hs_spec(secrets_pair[0])}, clock=lambda: just_after, leeway=timedelta(seconds=60)
+        )
+        with pytest.raises(TokenExpiredError):
+            strict.verify("access", token.token)
+        assert lenient.verify("access", token.token).subject == "u"
+        early = issued_at - timedelta(seconds=30)
+        assert (
+            reason_of(
+                TokenService({"access": hs_spec(secrets_pair[0])}, clock=lambda: early), "access", token.token
+            )
+            == "invalid"
+        )
+        assert (
+            TokenService(
+                {"access": hs_spec(secrets_pair[0])}, clock=lambda: early, leeway=timedelta(seconds=60)
+            )
+            .verify("access", token.token)
+            .subject
+            == "u"
+        )
+
+    @pytest.mark.parametrize("claim", ["exp", "iat", "nbf"])
+    @pytest.mark.parametrize("value", [float("nan"), float("inf"), 1e300, -1, "9999999999", True])
+    def test_time_claims_must_be_finite_numbers(
+        self, service: TokenService, secrets_pair: tuple[str, str], claim: str, value: Any
+    ) -> None:
+        assert reason_of(service, "access", forge(secrets_pair[0], **{claim: value})) == "invalid"
+
+    def test_nbf_is_optional(self, service: TokenService, secrets_pair: tuple[str, str]) -> None:
+        assert service.verify("access", forge(secrets_pair[0], nbf=None)).subject == "user-1"
+
     def test_naive_clock_is_utc(self, secrets_pair: tuple[str, str]) -> None:
         naive = TokenService(
             {"access": hs_spec(secrets_pair[0])}, clock=lambda: datetime.now(UTC).replace(tzinfo=None)

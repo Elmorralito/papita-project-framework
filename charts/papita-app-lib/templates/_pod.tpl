@@ -75,6 +75,8 @@ Call with: (dict "root" $ "v" $values "c" $component ["restartPolicy" "Never"]).
 {{- $v := .v -}}
 {{- $c := .c -}}
 {{- include "papita.validate.resources" (dict "c" $c) -}}
+{{- include "papita.validate.extraVolumes" (dict "c" $c) -}}
+{{- include "papita.validate.configKeys" (dict "c" $c) -}}
 {{- $sa := "" -}}
 {{- if $c.serviceAccount.create -}}
 {{- $sa = $c.serviceAccount.name | default $c._full -}}
@@ -103,7 +105,7 @@ Call with: (dict "root" $ "v" $values "c" $component ["restartPolicy" "Never"]).
 {{- $envFrom = append $envFrom (dict "configMapRef" (dict "name" .)) -}}
 {{- end -}}
 {{- range $c.envFromSecrets -}}
-{{- $envFrom = append $envFrom (dict "secretRef" (dict "name" (include "papita.secretName" (dict "v" $v "name" .)))) -}}
+{{- $envFrom = append $envFrom (dict "secretRef" (dict "name" (include "papita.secretName" (dict "root" $root "v" $v "name" . "path" $c._path)))) -}}
 {{- end -}}
 {{- /* volumes: /tmp is always mounted so readOnlyRootFilesystem works for every image */ -}}
 {{- $mounts := list (dict "name" "tmp" "mountPath" "/tmp") -}}
@@ -136,13 +138,13 @@ Call with: (dict "root" $ "v" $values "c" $component ["restartPolicy" "Never"]).
   "labelSelector" (dict "matchLabels" (include "papita.selectorLabels" (dict "root" $root "name" $c._name) | fromYaml))) -}}
 {{- end -}}
 {{- with $sa }}
-serviceAccountName: {{ . }}
+serviceAccountName: {{ . | quote }}
 {{- end }}
-automountServiceAccountToken: {{ $c._automount }}
+automountServiceAccountToken: {{ eq (toString $c._automount) "true" }}
 enableServiceLinks: false
 terminationGracePeriodSeconds: {{ int $c.terminationGracePeriodSeconds }}
 {{- with .restartPolicy }}
-restartPolicy: {{ . }}
+restartPolicy: {{ . | quote }}
 {{- end }}
 securityContext:
   {{- toYaml $c._pod | nindent 2 }}
@@ -151,7 +153,7 @@ imagePullSecrets:
   {{- toYaml . | nindent 2 }}
 {{- end }}
 {{- with $c.priorityClassName }}
-priorityClassName: {{ . }}
+priorityClassName: {{ . | quote }}
 {{- end }}
 {{- with $c.nodeSelector }}
 nodeSelector:
@@ -170,9 +172,9 @@ topologySpreadConstraints:
   {{- toYaml . | nindent 2 }}
 {{- end }}
 containers:
-  - name: {{ $c._name }}
+  - name: {{ $c._name | quote }}
     image: {{ include "papita.image" (dict "v" $v "c" $c) | quote }}
-    imagePullPolicy: {{ $c.image.pullPolicy | default $v.image.pullPolicy }}
+    imagePullPolicy: {{ $c.image.pullPolicy | default $v.image.pullPolicy | quote }}
     {{- with $c.command }}
     command:
       {{- toYaml . | nindent 6 }}

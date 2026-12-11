@@ -154,6 +154,49 @@ def test_refuses_dirty_tree_bad_channel_and_missing_marker(repo: Path) -> None:
         prepare_release(repo)
 
 
+def test_changelog_is_validated_before_stamping(repo: Path) -> None:
+    _commit(repo, "feat: first")
+    (repo / "CHANGELOG.md").write_text("# Changelog\n", encoding="utf-8")
+    _git(repo, "commit", "-qam", "docs: drop marker")
+    with pytest.raises(VersionError, match="marker"):
+        prepare_release(repo)
+    assert _git(repo, "status", "--porcelain").strip() == ""
+    outside = repo.parent / f"{repo.name}-outside.md"
+    for changelog in (f"../{outside.name}", str(outside)):
+        with pytest.raises(VersionError, match="inside the repository"):
+            prepare_release(repo, changelog=changelog)
+        assert not outside.exists()
+        assert _git(repo, "status", "--porcelain").strip() == ""
+
+
+def test_cli_notes_file_is_relative_to_root(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _commit(repo, "feat: notes")
+    elsewhere = tmp_path_factory.mktemp("cwd")
+    monkeypatch.chdir(elsewhere)
+    assert main(["release", "plan", "--root", str(repo), "--notes-file", "release-notes.md"]) == 0
+    assert "- notes" in (repo / "release-notes.md").read_text(encoding="utf-8")
+    assert not (elsewhere / "release-notes.md").exists()
+
+
+def test_unwritable_notes_file_fails_before_the_release_is_cut(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _commit(repo, "feat: first")
+    (repo / "notes-dir").mkdir()
+    head = _git(repo, "rev-parse", "HEAD")
+    assert main(["release", "prepare", "--root", str(repo), "--notes-file", "notes-dir"]) == 1
+    err = capsys.readouterr().err
+    assert err.startswith("papita release: ") and "Traceback" not in err
+    assert _git(repo, "rev-parse", "HEAD") == head
+    assert _git(repo, "tag").strip() == ""
+    assert _git(repo, "status", "--porcelain", "--untracked-files=no").strip() == ""
+    assert main(["release", "prepare", "--root", str(repo), "--notes-file", "notes.md"]) == 0
+    assert "- first" in (repo / "notes.md").read_text(encoding="utf-8")
+    assert _git(repo, "tag").strip() == "v0.1.0"
+
+
 def test_base_is_latest_stable_tag(repo: Path) -> None:
     _commit(repo, "feat: first")
     _git(repo, "tag", "v0.1.0-rc.1")

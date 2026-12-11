@@ -8,7 +8,9 @@ version: 0.1.0
 appVersion: "0.1.0"
 dependencies:
   - name: papita-app-lib
-    version: 0.1.0
+    # A range, not an exact pin: release stamping rewrites only the top-level versions, so the
+    # in-repo library must keep matching across lockstep bumps (pre-releases included).
+    version: ">=0.1.0-0"
     repository: file://../papita-app-lib
 home: https://github.com/Elmorralito/papita-project-framework
 sources:

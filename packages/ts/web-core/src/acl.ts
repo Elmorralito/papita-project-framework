@@ -61,8 +61,6 @@ export function createAcl(grants: Iterable<string> | null | undefined, options: 
       expanded.add(`${parts.resource}.${action}`);
     }
   }
-  const frozen: ReadonlySet<string> = expanded;
-
   const can = (permission: string): boolean => {
     if (typeof permission !== "string" || permission.trim() === "") return false;
     const p = permission.trim();
@@ -72,7 +70,10 @@ export function createAcl(grants: Iterable<string> | null | undefined, options: 
   };
 
   return Object.freeze({
-    grants: frozen,
+    /** A fresh copy per read: mutating it can never change what `can()` answers. */
+    get grants(): ReadonlySet<string> {
+      return new Set(expanded);
+    },
     can,
     canAny: (permissions: Iterable<string>) => {
       for (const p of permissions) if (can(p)) return true;

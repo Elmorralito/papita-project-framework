@@ -10,6 +10,7 @@ alwaysApply: false
 
 Guide: `.cursor/skills/papita-framework/references/ui.md`.
 
+- Install `@papita/web-core` (peer dependency) alongside `@papita/ui` from the same framework tag.
 - No domain logic in components: render state and call use cases from the data layer;
   primitives never fetch or encode business rules.
 - Use `Button`, `IconButton` (with `label`), `Input`, `FormField` and `Dialog` (with `title`)

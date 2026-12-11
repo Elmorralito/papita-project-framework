@@ -24,6 +24,7 @@ from sqlalchemy import Connection, event, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from papita.core import context
+from papita.core.errors import BadRequestError, UnauthorizedError
 
 logger = logging.getLogger("papita.data.tenancy")
 
@@ -38,6 +39,18 @@ class TenancyMode(enum.StrEnum):
 
     MULTI = "multi"
     SINGLE_OWNER = "single_owner"
+
+
+class TenantRequiredError(UnauthorizedError, PermissionError):
+    """No tenant is bound to the request (still a ``PermissionError`` for older callers)."""
+
+    default_message = "A tenant is required for this request."
+
+
+class InvalidTenantError(BadRequestError, ValueError):
+    """The tenant id is malformed (still a ``ValueError`` for older callers)."""
+
+    default_message = "The tenant id is invalid."
 
 
 def _identifier(value: str, *, what: str) -> str:
@@ -57,6 +70,12 @@ class TenancyConfig:
     unscoped_role: str | None = None
 
     def __post_init__(self) -> None:
+        try:
+            mode = TenancyMode(self.mode)
+        except ValueError:
+            allowed = ", ".join(m.value for m in TenancyMode)
+            raise ValueError(f"mode must be one of: {allowed}") from None
+        object.__setattr__(self, "mode", mode)
         _identifier(self.app_role, what="app_role")
         if self.unscoped_role is not None:
             _identifier(self.unscoped_role, what="unscoped_role")
@@ -81,12 +100,22 @@ class TenantSessionFactory:
         self.config = config or TenancyConfig()
 
     def resolve_tenant(self, tenant_id: uuid.UUID | str | None) -> uuid.UUID:
-        """Validate the tenant id; single-owner mode always yields the fixed tenant."""
-        if self.config.mode is TenancyMode.SINGLE_OWNER:
+        """Validate the tenant id; single-owner mode always yields the fixed tenant.
+
+        Raises:
+            TenantRequiredError: no tenant is bound (renders as 401).
+            InvalidTenantError: the tenant id is not a UUID (renders as 400).
+        """
+        if self.config.mode == TenancyMode.SINGLE_OWNER:
             return self.config.single_owner_tenant
         if tenant_id is None:
-            raise PermissionError("no tenant bound to this request")
-        return tenant_id if isinstance(tenant_id, uuid.UUID) else uuid.UUID(str(tenant_id))
+            raise TenantRequiredError("no tenant bound to this request")
+        if isinstance(tenant_id, uuid.UUID):
+            return tenant_id
+        try:
+            return uuid.UUID(str(tenant_id))
+        except ValueError as exc:
+            raise InvalidTenantError() from exc
 
     @contextmanager
     def tenant_session(self, tenant_id: uuid.UUID | str | None = None) -> Iterator[Session]:

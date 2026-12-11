@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import dataclasses
 import io
+import os
 import secrets
 import stat
+import time
 from collections.abc import Callable
 from datetime import timedelta
 from pathlib import Path
@@ -30,6 +32,7 @@ from papita.mcp import (
     render_plan,
     verify_grant,
 )
+from papita.mcp import _fs as fs_mod
 from papita.mcp import approval as approval_mod
 from papita.mcp._canonical import canonical_json, sha256_hex
 
@@ -189,6 +192,103 @@ class TestApproveCli:
         assert plan.digest in text
         assert "precondition: (none)" in text
 
+    @pytest.mark.parametrize(
+        "evil",
+        [
+            "\n",
+            "\r",
+            "\t",
+            "\u202e",
+            "\u202a",
+            "\u2066",
+            "\u2069",
+            "\u200b",
+            "\u200d",
+            "\ufeff",
+            "\u2028",
+            "\x85",
+        ],
+    )
+    def test_render_plan_fields_cannot_forge_lines(self, clock: Clock, evil: str) -> None:
+        forged = f"ok{evil}digest:       {'0' * 64}"
+        plan = PlanStore(clock=clock).create(
+            "delete_volume",
+            {"note": forged, f"key{evil}": "v"},
+            diff=["- volume vol-1"],
+            precondition=forged,
+        )
+        body = plan.body()
+        body["diff"] = [forged]
+        crafted = Plan.from_dict({**body, "digest": sha256_hex(canonical_json(body))})
+        text = render_plan(crafted)
+        lines = text.split("\n")
+        assert all(evil not in line for line in lines)
+        assert lines == text.splitlines()
+        assert sum(line.startswith("digest:") for line in lines) == 1
+        assert not any(
+            line.lstrip().startswith("digest:") for line in lines if not line.startswith("digest:")
+        )
+        assert "\\u" in text or "\\x" in text
+
+    @pytest.mark.parametrize(
+        "char",
+        [
+            "\x1b",
+            "\u00ad",
+            "\u061c",
+            "\u2065",
+            "\u206f",
+            "\U000e0001",
+            "\U000e0041",
+            "\U000e007f",
+            "\U000e0000",
+            "\u3164",
+            "\uffa0",
+            "\U0001d173",
+        ],
+    )
+    def test_render_plan_escapes_format_tag_and_filler_characters(self, clock: Clock, char: str) -> None:
+        plan = PlanStore(clock=clock).create("delete_volume", {}, diff=[f"a{char}b"], precondition=f"p{char}")
+        text = render_plan(plan)
+        assert char not in text
+        code = ord(char)
+        escaped = (
+            f"\\x{code:02x}" if code <= 0xFF else f"\\u{code:04x}" if code <= 0xFFFF else f"\\U{code:08x}"
+        )
+        assert f"a{escaped}b" in text
+        assert f"precondition: p{escaped}" in text
+
+    def test_render_plan_shows_long_numeric_ids_and_masks_cards(self, clock: Clock) -> None:
+        nineteen = "1234567890123456789"
+        twenty_four = "123456789012345678901234"
+        args = {
+            "volume_id": nineteen,
+            "snapshot_id": twenty_four,
+            "numeric_id": int(nineteen),
+            "note": "card 4111 1111 1111 1111",
+            "ref": "4111" + "1" * 12,
+        }
+        text = render_plan(
+            PlanStore(clock=clock).create("delete_volume", args, diff=[f"- volume {nineteen}"])
+        )
+        assert f'"volume_id": "{nineteen}"' in text
+        assert f'"snapshot_id": "{twenty_four}"' in text
+        assert f'"numeric_id": {nineteen}' in text
+        assert '"note": "card [REDACTED_CARD]"' in text
+        assert '"ref": "[REDACTED_CARD]"' in text
+
+    def test_render_plan_shows_the_real_argument_around_a_masked_card(self, clock: Clock) -> None:
+        fullwidth_path = "/srv/\uff50\uff52\uff4f\uff44"
+        args = {"path": f"{fullwidth_path}\u202e 4111 1111 1111 1111"}
+        text = render_plan(PlanStore(clock=clock).create("delete_volume", args, diff=["- x"]))
+        assert '"path": "/srv/\\uff50\\uff52\\uff4f\\uff44\\u202e [REDACTED_CARD]"' in text
+        assert "/srv/prod" not in text
+        assert "\u202e" not in text
+
+    def test_diff_entries_with_newlines_are_split_on_create(self, clock: Clock) -> None:
+        plan = PlanStore(clock=clock).create("delete_volume", {}, diff=["a\nb", "", "c"])
+        assert plan.diff == ("a", "b", "", "c")
+
 
 class TestVerifyGrant:
     def test_single_use(self, plan: Plan, secret: str, clock: Clock) -> None:
@@ -207,6 +307,16 @@ class TestVerifyGrant:
         with pytest.raises(PreconditionFailedError):
             verify_grant(plan, grant, secret=secret, nonce_store=store, clock=clock)
         verify_grant(plan, grant, secret=secret, nonce_store=store, precondition="rev-1", clock=clock)
+
+    def test_unexpected_observed_precondition_fails_closed(self, secret: str, clock: Clock) -> None:
+        unconditioned = PlanStore(clock=clock).create("delete_volume", {"target": "vol-1"}, diff=["- vol-1"])
+        grant = _approve(unconditioned, secret, clock)
+        store = InMemoryNonceStore(clock=clock)
+        with pytest.raises(PreconditionFailedError):
+            verify_grant(
+                unconditioned, grant, secret=secret, nonce_store=store, precondition="rev-1", clock=clock
+            )
+        assert verify_grant(unconditioned, grant, secret=secret, nonce_store=store, clock=clock) == grant
 
     @pytest.mark.parametrize(
         "change",
@@ -343,14 +453,91 @@ class TestNonceStores:
 
     def test_file_store_prune(self, tmp_path: Path) -> None:
         store = FileNonceStore(tmp_path)
-        old, fresh = secrets.token_hex(16), secrets.token_hex(16)
+        bound = int(approval_mod.MAX_GRANT_TTL.total_seconds()) + approval_mod.CLOCK_SKEW_SECONDS
+        written = 10_000
+        old, fresh, garbage = (secrets.token_hex(16) for _ in range(3))
         store.burn(old, expires_at=100)
-        store.burn(fresh, expires_at=1000)
-        garbage = secrets.token_hex(16)
+        store.burn(fresh, expires_at=written + bound + 5_000)
         (tmp_path / garbage).write_text("not-a-number")
         (tmp_path / "README").write_text("ignored")
-        assert store.prune(now=500) == 1
+        for name in (old, fresh, garbage):
+            os.utime(tmp_path / name, (written, written))
+        assert store.prune(now=written + bound - 1) == 0
+        assert store.prune(now=written + bound + 1) == 2
         assert not (tmp_path / old).exists()
+        assert not (tmp_path / garbage).exists()
         assert (tmp_path / fresh).exists()
-        assert (tmp_path / garbage).exists()
-        assert store.prune() == 1
+        assert (tmp_path / "README").exists()
+        assert store.prune(now=written + bound + 5_001) == 1
+
+    @pytest.mark.parametrize("content", ["", "17", "\xff"])
+    def test_crash_leftovers_are_kept_while_a_grant_may_be_valid(self, tmp_path: Path, content: str) -> None:
+        store = FileNonceStore(tmp_path)
+        nonce = secrets.token_hex(16)
+        (tmp_path / nonce).write_text(content, encoding="latin-1")
+        assert store.prune(now=time.time() + 60) == 0
+        assert not store.burn(nonce, expires_at=int(time.time()) + 300)
+        assert store.prune(now=time.time() + 2 * 3600) == 1
+
+    def test_burn_fsyncs_file_and_directory(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        store = FileNonceStore(tmp_path)
+        synced: list[int] = []
+        real_fsync = os.fsync
+
+        def spy(fd: int) -> None:
+            synced.append(fd)
+            real_fsync(fd)
+
+        monkeypatch.setattr(approval_mod.os, "fsync", spy)
+        assert store.burn(secrets.token_hex(16), expires_at=1)
+        assert len(synced) == 2
+
+    @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
+    @pytest.mark.parametrize("mode", [0o750, 0o705, 0o770, 0o777])
+    def test_file_store_refuses_shared_directory(self, tmp_path: Path, mode: int) -> None:
+        directory = tmp_path / "nonces"
+        directory.mkdir(mode=0o700)
+        directory.chmod(mode)
+        with pytest.raises(PermissionError, match="group/other"):
+            FileNonceStore(directory)
+        directory.chmod(0o700)
+        FileNonceStore(directory)
+
+    @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
+    def test_file_store_refuses_foreign_owner(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(fs_mod.os, "geteuid", lambda: os.stat(tmp_path).st_uid + 1)
+        with pytest.raises(PermissionError, match="not owned"):
+            FileNonceStore(tmp_path / "nonces")
+
+    @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
+    def test_file_store_refuses_symlinked_directory(self, tmp_path: Path) -> None:
+        real = tmp_path / "real"
+        real.mkdir(mode=0o700)
+        link = tmp_path / "nonces"
+        link.symlink_to(real, target_is_directory=True)
+        with pytest.raises(PermissionError, match="symlink"):
+            FileNonceStore(link)
+        FileNonceStore(real)
+
+    @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX ownership checks")
+    @pytest.mark.parametrize("mode", [0o777, 0o770, 0o722])
+    def test_file_store_refuses_shared_non_sticky_parent(self, tmp_path: Path, mode: int) -> None:
+        parent = tmp_path / "shared"
+        parent.mkdir()
+        (parent / "nonces").mkdir(mode=0o700)
+        parent.chmod(mode)
+        try:
+            with pytest.raises(PermissionError, match="sticky"):
+                FileNonceStore(parent / "nonces")
+            parent.chmod(mode | stat.S_ISVTX)
+            FileNonceStore(parent / "nonces")
+        finally:
+            parent.chmod(0o700)
+
+    def test_file_store_refuses_non_directory(self, tmp_path: Path) -> None:
+        (tmp_path / "plain-file").write_text("x")
+        link = tmp_path / "link"
+        link.symlink_to(tmp_path / "plain-file")
+        for target in (tmp_path / "plain-file", link):
+            with pytest.raises(FileExistsError):
+                FileNonceStore(target)

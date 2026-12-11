@@ -5,6 +5,7 @@ import {
   createBffProxy,
   createBffRouteHandlers,
   encodePathSegments,
+  isValidCorrelationId,
   type BffProxyOptions,
 } from "../src/index.js";
 import {
@@ -71,6 +72,11 @@ describe("createBffProxy configuration", () => {
     expect(() => createBffProxy({ ...base, maxBodyBytes: 1.5 })).toThrow(RangeError);
     expect(() => createBffProxy({ ...base, timeoutMs: 0 })).toThrow(RangeError);
     expect(() => createBffProxy({ ...base, timeoutMs: Number.NaN })).toThrow(RangeError);
+    expect(() => createBffProxy({ ...base, timeoutMs: 0.5 })).toThrow(RangeError);
+    expect(() => createBffProxy({ ...base, timeoutMs: 2_147_483_648 })).toThrow(RangeError);
+    expect(() => createBffProxy({ ...base, timeoutMs: Number.POSITIVE_INFINITY })).toThrow(RangeError);
+    expect(() => createBffProxy({ ...base, timeoutMs: 2_147_483_647 })).not.toThrow();
+    expect(() => createBffProxy({ ...base, timeoutMs: 1 })).not.toThrow();
     expect(() => createBffProxy({ ...base, allowedContentTypes: ["json"] })).toThrow(TypeError);
     expect(() => createBffProxy({ ...base, trustedOrigins: ["javascript:alert(1)"] })).toThrow(TypeError);
   });
@@ -116,6 +122,9 @@ describe("path handling", () => {
     ["double-encoded dot-dot", ["%252e%252e"]],
     ["double-encoded slash", ["a%252fb"]],
     ["triple-encoded slash", ["a%25252Fb"]],
+    ["5x-encoded slash", ["a%252525252Fb"]],
+    ["5x-encoded dot-dot", ["%252525252e%252525252e"]],
+    ["still encoded after the decode budget", ["x%2525252541"]],
     ["NUL", ["a\u0000b"]],
     ["newline", ["a\nb"]],
     ["carriage return", ["a\rb"]],
@@ -204,6 +213,11 @@ describe("encodePathSegments / buildUpstreamUrl", () => {
     expect(encodePathSegments(["..", "x"])).toBeNull();
   });
 
+  it("accepts up to four further encoding layers and fails closed beyond them", () => {
+    expect(encodePathSegments(["x%25252541"])).toEqual(["x%2525252541"]);
+    expect(encodePathSegments(["x%2525252541"])).toBeNull();
+  });
+
   it("builds a URL confined to the prefix", () => {
     const url = buildUpstreamUrl(UPSTREAM_ORIGIN, "/api/v1", ["items"], "?a=1&a=2");
     expect(url?.href).toBe(`${UPSTREAM_ORIGIN}/api/v1/items?a=1&a=2`);
@@ -279,10 +293,28 @@ describe("session and request headers", () => {
 
   it("reuses a well-formed incoming correlation id and replaces a malformed one", async () => {
     const { call, calls } = setup();
-    await call(["items"], { headers: { "x-correlation-id": "req-123:abc" } });
-    expect(calls[0]?.headers.get("x-correlation-id")).toBe("req-123:abc");
+    await call(["items"], { headers: { "x-correlation-id": "req-123.abc_x" } });
+    expect(calls[0]?.headers.get("x-correlation-id")).toBe("req-123.abc_x");
     await call(["items"], { headers: { "x-correlation-id": "bad id with spaces" } });
     expect(calls[1]?.headers.get("x-correlation-id")).not.toBe("bad id with spaces");
+  });
+
+  it.each(["short", "req-123:abc", "x".repeat(129), ""])(
+    "applies the backend correlation id pattern and replaces %j",
+    async (incoming) => {
+      const { call, calls } = setup();
+      await call(["items"], { headers: { "x-correlation-id": incoming } });
+      const sent = calls[0]?.headers.get("x-correlation-id");
+      expect(sent).not.toBe(incoming);
+      expect(sent).toMatch(/^[A-Za-z0-9._-]{8,128}$/);
+    },
+  );
+
+  it("accepts correlation ids at the pattern bounds", () => {
+    expect(isValidCorrelationId("a".repeat(8))).toBe(true);
+    expect(isValidCorrelationId("a".repeat(128))).toBe(true);
+    expect(isValidCorrelationId("a".repeat(7))).toBe(false);
+    expect(isValidCorrelationId("abc:defgh")).toBe(false);
   });
 
   it.each(["OPTIONS", "TRACE", "CONNECT", "PROPFIND"])("answers 405 for %s", async (method) => {
@@ -572,10 +604,62 @@ describe("upstream responses", () => {
       "x-correlation-id": "upstream-corr-1",
       "cache-control": "private, max-age=60",
       location: "/elsewhere",
+      vary: "Cookie",
       "x-content-type-options": "nosniff",
       "content-security-policy": "default-src 'none'; frame-ancestors 'none'; sandbox",
     });
     expect(res.headers.getSetCookie()).toEqual([]);
+  });
+
+  it.each([
+    ["public, max-age=60", "private, max-age=60"],
+    ["public, s-maxage=600, max-age=60", "private, max-age=60"],
+    ["max-age=60, proxy-revalidate", "private, max-age=60"],
+    ['private="set-cookie", max-age=60', "private, max-age=60"],
+    ["no-cache", "private, no-cache"],
+    ["public, no-store", "no-store"],
+    ["private, max-age=0", "private, max-age=0"],
+    ['private="Set-Cookie, X-Foo", max-age=60', "private, max-age=60"],
+    ['no-cache="Set-Cookie, X-Foo", max-age=60', 'private, no-cache="Set-Cookie, X-Foo", max-age=60'],
+    ['no-cache="a\\", public", max-age=60', 'private, no-cache="a\\", public", max-age=60'],
+    ['max-age=60, no-cache="Set-Cookie, public', "no-store"],
+  ])("makes session-authenticated Cache-Control %j private", async (upstream, expected) => {
+    const { call } = setup(() => new Response("{}", { headers: { "cache-control": upstream } }));
+    const res = await call(["items"]);
+    expect(res.headers.get("cache-control")).toBe(expected);
+    expect(res.headers.get("vary")).toBe("Cookie");
+  });
+
+  it("keeps anonymous Cache-Control but still varies on Cookie", async () => {
+    const { call } = setup(() => new Response("{}", { headers: { "cache-control": "public, max-age=60" } }), {
+      requireSession: false,
+    });
+    const res = await call(["items"], { token: null });
+    expect(res.headers.get("cache-control")).toBe("public, max-age=60");
+    expect(res.headers.get("vary")).toBe("Cookie");
+  });
+
+  it.each<[string | null, string]>([
+    [null, "Cookie"],
+    ["Accept-Language", "Accept-Language, Cookie"],
+    ["accept, cookie", "accept, cookie"],
+    ["*", "*"],
+  ])("merges upstream Vary %j with Cookie", async (upstream, expected) => {
+    const headers: Record<string, string> = upstream === null ? {} : { vary: upstream };
+    for (const opts of [{}, { token: null }] satisfies RequestOptions[]) {
+      const { call } = setup(() => new Response("{}", { headers }), { requireSession: false });
+      const res = await call(["items"], opts);
+      expect(res.headers.get("vary")).toBe(expected);
+    }
+  });
+
+  it.each<[string, RequestOptions]>([
+    ["with a session", {}],
+    ["anonymously", { token: null }],
+  ])("treats a blank upstream Cache-Control as absent %s", async (_label, opts) => {
+    const { call } = setup(() => new Response("{}", { headers: { "cache-control": "  " } }), { requireSession: false });
+    const res = await call(["items"], opts);
+    expect(res.headers.get("cache-control")).toBe("no-store");
   });
 
   it("defaults Cache-Control to no-store and echoes our correlation id", async () => {
@@ -621,6 +705,16 @@ describe("upstream responses", () => {
     const res = await call(["items"], { method: "POST", body: "{}", headers: sameOriginHeaders() });
     expect(res.headers.get("location")).toBe("/api/proxy/items/7?x=1");
   });
+
+  it.each(["/api/v1/items/7", "/api/v1", "/api/v1/../v1/items"])(
+    "drops an upstream-prefixed Location %j when mountPath is not set",
+    async (location) => {
+      const { call } = setup(() => new Response(null, { status: 201, headers: { location } }));
+      const res = await call(["items"], { method: "POST", body: "{}", headers: sameOriginHeaders() });
+      expect(res.status).toBe(201);
+      expect(res.headers.has("location")).toBe(false);
+    },
+  );
 
   it("streams binary bodies intact", async () => {
     const payload = randomBytes(300_000);
@@ -744,7 +838,9 @@ describe("upstream failures", () => {
     const pending = proxy(request, { path: ["items"] });
     if (waitForFetch) await vi.waitFor(() => expect(fn).toHaveBeenCalled());
     client.abort();
-    expect((await pending).status).toBe(502);
+    const res = await pending;
+    expect(res.status).toBe(499);
+    expect((await envelope(res)).error.error_code).toBe("CLIENT_CLOSED");
   });
 });
 

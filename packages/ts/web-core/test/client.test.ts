@@ -155,6 +155,31 @@ describe("createApiClient: requests", () => {
     expect(mock.headers().has("Content-Type")).toBe(false);
   });
 
+  it("keeps a caller Content-Type for raw binary bodies", async () => {
+    const mock = mockFetch(json({}), json({}));
+    const api = createApiClient({ baseUrl: "/api", fetch: mock.fetch });
+    const bytes = new Uint8Array([0, 1, 2, 255]);
+    await api.put("/files/1", bytes, { idempotencyKey: KEY, headers: { "Content-Type": "application/octet-stream" } });
+    expect(mock.calls[0]!.init.body).toBe(bytes);
+    expect(mock.headers(0).get("Content-Type")).toBe("application/octet-stream");
+    await api.post("/files", new Blob(["x"], { type: "text/plain" }), {
+      idempotencyKey: KEY,
+      headers: { "Content-Type": "text/csv" },
+    });
+    expect(mock.headers(1).get("Content-Type")).toBe("text/csv");
+  });
+
+  it("drops a caller Content-Type on FormData and bodyless requests", async () => {
+    const mock = mockFetch(json({}), json({}), new Response(null, { status: 204 }));
+    const api = createApiClient({ baseUrl: "/api", fetch: mock.fetch, headers: { "Content-Type": "text/plain" } });
+    const form = new FormData();
+    form.set("a", "1");
+    await api.post("/upload", form, { idempotencyKey: KEY, headers: { "Content-Type": "multipart/form-data" } });
+    await api.get("/items");
+    await api.delete("/items/1", { idempotencyKey: KEY });
+    for (const index of [0, 1, 2]) expect(mock.headers(index).has("Content-Type")).toBe(false);
+  });
+
   it.each([undefined, "", "short", "has space in it", "x".repeat(129), "bad\r\nheader"])(
     "requires a valid idempotency key for unsafe methods (%j)",
     async (key) => {
@@ -305,6 +330,26 @@ describe("createApiClient: errors", () => {
     await vi.advanceTimersByTimeAsync(20);
     expect(((await pending) as ApiError).errorCode).toBe("TIMEOUT");
     await expect(api.get("/fast")).resolves.toEqual({ ok: true });
+  });
+
+  it.each([Number.NaN, -1, 0.5, 2_147_483_648, Number.POSITIVE_INFINITY, "100"])(
+    "rejects client timeoutMs %j at creation",
+    (timeoutMs) => {
+      expect(() => createApiClient({ baseUrl: "/api", timeoutMs: timeoutMs as number })).toThrow(RangeError);
+    },
+  );
+
+  it("accepts timeoutMs at the bounds", () => {
+    for (const timeoutMs of [0, 1, 2_147_483_647]) {
+      expect(() => createApiClient({ baseUrl: "/api", timeoutMs })).not.toThrow();
+    }
+  });
+
+  it.each([Number.NaN, -5, 2_147_483_648])("rejects a per-request timeoutMs of %j before fetching", async (timeoutMs) => {
+    const mock = mockFetch(json({}));
+    const api = createApiClient({ baseUrl: "/api", fetch: mock.fetch });
+    await expect(api.get("/x", { timeoutMs })).rejects.toBeInstanceOf(RangeError);
+    expect(mock.calls).toHaveLength(0);
   });
 
   it("rethrows the caller's abort reason instead of wrapping it", async () => {

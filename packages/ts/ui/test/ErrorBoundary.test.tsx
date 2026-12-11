@@ -73,4 +73,27 @@ describe("ErrorBoundary", () => {
     rerender(tree("b"));
     expect(screen.getByText("Recovered")).toBeTruthy();
   });
+
+  it("keeps the fallback when the render that changes resetKeys throws", () => {
+    shouldThrow = false;
+    const onError = vi.fn();
+    const onReset = vi.fn();
+    const tree = (key: string) => (
+      <ErrorBoundary fallback={() => <p>fallback</p>} resetKeys={[key]} onError={onError} onReset={onReset}>
+        <Flaky />
+      </ErrorBoundary>
+    );
+    const { rerender } = render(tree("a"));
+    expect(screen.getByText("Recovered")).toBeTruthy();
+    shouldThrow = true;
+    rerender(tree("b"));
+    expect(screen.getByText("fallback")).toBeTruthy();
+    expect(onReset).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(1);
+
+    shouldThrow = false;
+    rerender(tree("c"));
+    expect(screen.getByText("Recovered")).toBeTruthy();
+    expect(onReset).toHaveBeenCalledTimes(1);
+  });
 });

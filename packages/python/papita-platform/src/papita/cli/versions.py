@@ -25,6 +25,7 @@ DEFAULT_EXCLUDES = (
     "*/fixtures/*",
     "*node_modules/*",
     "*.venv/*",
+    ".papita-framework/*",
 )
 _SEMVER = re.compile(
     r"^(?P<release>(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*))"
@@ -35,6 +36,10 @@ _TOML_TABLE = re.compile(r"^\s*\[([^\[\]]+)\]\s*(?:#.*)?$")
 _TOML_VERSION = re.compile(r'^(\s*version\s*=\s*)(["\'])([^"\']*)\2')
 _JSON_VERSION = re.compile(r'^([ \t]*)"version"(\s*:\s*)"([^"]*)"', re.MULTILINE)
 _CHART_FIELD = re.compile(r"^(version|appVersion):(\s*)([\"']?)([^\"'\s#]*)\3", re.MULTILINE)
+_JSON_DEPENDENCY = re.compile(
+    r'^([ \t]*"(?P<name>[^"]+)"\s*:\s*")(?P<op>[\^~]?)(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"',
+    re.MULTILINE,
+)
 
 
 class VersionError(ValueError):
@@ -202,16 +207,114 @@ def _set_chart(text: str, version: str) -> str:
 _WRITERS = {"python": _set_pyproject, "node": _set_package_json, "helm": _set_chart}
 
 
-def set_version(manifests: Sequence[Manifest], version: str) -> list[Path]:
-    """Rewrite every manifest to ``version``; returns the files that changed."""
+def _lockstep_names(manifests: Sequence[Manifest]) -> frozenset[str]:
+    names = set()
+    for manifest in manifests:
+        if manifest.kind != "node":
+            continue
+        name = json.loads(manifest.path.read_text(encoding="utf-8")).get("name")
+        if isinstance(name, str) and name:
+            names.add(name)
+    return frozenset(names)
+
+
+def _json_string_end(text: str, start: int) -> int:
+    index = start + 1
+    while text[index] != '"':
+        index += 2 if text[index] == "\\" else 1
+    return index + 1
+
+
+def _skip_space(text: str, index: int) -> int:
+    while index < len(text) and text[index] in " \t\r\n":
+        index += 1
+    return index
+
+
+def _top_level_object_span(text: str, key: str) -> tuple[int, int] | None:
+    """``(start, end)`` of the ``{...}`` value of top-level ``key`` in valid JSON ``text``."""
+    depth = 0
+    span_start: int | None = None
+    index = 0
+    while index < len(text):
+        char = text[index]
+        if char == '"':
+            end = _json_string_end(text, index)
+            colon = _skip_space(text, end)
+            if span_start is None and depth == 1 and text[colon : colon + 1] == ":":
+                value = _skip_space(text, colon + 1)
+                if json.loads(text[index:end]) == key:
+                    if text[value] != "{":
+                        return None
+                    span_start, depth, end = value, depth + 1, value + 1
+            index = end
+            continue
+        if char in "{[":
+            depth += 1
+        elif char in "}]":
+            depth -= 1
+            if span_start is not None and depth == 1:
+                return span_start, index + 1
+        index += 1
+    return None
+
+
+def _peer_ranges(text: str, names: frozenset[str]) -> list[re.Match[str]]:
+    """Line-level matches for sibling entries of the top-level ``peerDependencies`` object."""
+    data = json.loads(text)
+    peers = data.get("peerDependencies") if isinstance(data, dict) else None
+    span = _top_level_object_span(text, "peerDependencies") if isinstance(peers, dict) else None
+    if peers is None or span is None:
+        return []
+    return [m for m in _JSON_DEPENDENCY.finditer(text, *span) if m["name"] in names and m["name"] in peers]
+
+
+def _set_internal_ranges(text: str, version: str, names: frozenset[str]) -> str:
+    for match in reversed(_peer_ranges(text, names)):
+        text = f'{text[: match.start()]}{match[1]}{match["op"]}{version}"{text[match.end() :]}'
+    return text
+
+
+def stale_internal_ranges(
+    manifests: Sequence[Manifest], version: str, *, root: Path | None = None
+) -> list[str]:
+    """``peerDependencies`` ranges (``^x``, ``~x`` or exact) on siblings that miss ``version``.
+
+    Only packages discovered in the same lockstep set count; ``workspace:`` specs and complex
+    ranges are left to the package manager. Paths are shown relative to ``root`` when given.
+    """
+    names = _lockstep_names(manifests)
+    stale = []
+    for manifest in manifests:
+        if manifest.kind != "node":
+            continue
+        path = manifest.path.relative_to(root).as_posix() if root is not None else str(manifest.path)
+        for match in _peer_ranges(manifest.path.read_text(encoding="utf-8"), names):
+            if comparable(match["version"]) != comparable(version):
+                stale.append(f"{path}: {match['name']} {match['op']}{match['version']}")
+    return stale
+
+
+def set_version(manifests: Sequence[Manifest], version: str, *, root: Path | None = None) -> list[Path]:
+    """Rewrite every manifest to ``version``; returns the files that changed.
+
+    Sibling ranges in ``package.json`` ``peerDependencies`` are restamped too, keeping their
+    operator. Other dependency kinds are left alone: they are pinned by the lockfile, which a
+    release does not regenerate, so siblings there should use ``workspace:`` specs. Error
+    messages show paths relative to ``root`` when given.
+    """
     version = parse_semver(version)
+    names = _lockstep_names(manifests)
     pending = []
     for manifest in manifests:
         text = manifest.path.read_text(encoding="utf-8")
         try:
             updated = _WRITERS[manifest.kind](text, version)
         except VersionError as exc:
-            raise VersionError(f"{manifest.path}: {exc}") from exc
+            shown = manifest.path.relative_to(root).as_posix() if root is not None else str(manifest.path)
+            raise VersionError(f"{shown}: {exc}") from exc
+        if manifest.kind == "node":
+            updated = _set_internal_ranges(updated, version, names)
         if updated != text:
             pending.append((manifest.path, updated))
     for path, updated in pending:

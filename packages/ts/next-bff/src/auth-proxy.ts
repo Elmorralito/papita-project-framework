@@ -2,6 +2,7 @@ import { defaultSessionCookieName, readCookie } from "./cookies.js";
 import { NONCE_HEADER } from "./constants.js";
 import { buildCsp, generateNonce, type CspOptions } from "./csp.js";
 import { errorResponse, resolveCorrelationId } from "./envelope.js";
+import { normalizeOrigins } from "./origin.js";
 import { safeRedirectPath } from "./redirect.js";
 
 export type AuthDecision =
@@ -131,7 +132,14 @@ export function createAuthProxy(options: AuthProxyOptions): AuthProxy {
       options.loginPath.includes("?") || options.loginPath.includes("#")) {
     throw new TypeError("createAuthProxy: loginPath must be a plain relative path like /login");
   }
-  const publicOrigin = options.publicOrigin === undefined ? undefined : new URL(options.publicOrigin).origin;
+  let publicOrigin: string | undefined;
+  if (options.publicOrigin !== undefined) {
+    try {
+      [publicOrigin] = normalizeOrigins([options.publicOrigin]);
+    } catch {
+      throw new TypeError("createAuthProxy: publicOrigin must be a bare https origin like https://app.example.com");
+    }
+  }
   const cspOptions = options.csp ?? {};
 
   return function authProxy(request, next) {

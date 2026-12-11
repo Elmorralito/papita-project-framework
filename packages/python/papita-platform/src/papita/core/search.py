@@ -72,6 +72,24 @@ def _parse_created(raw: str) -> DateBound:
     }[op]
 
 
+def _intersect(current: DateBound | None, new: DateBound) -> DateBound:
+    """Combine two bounds so repeated ``created:`` filters only ever narrow.
+
+    Raises:
+        InvalidSearchQueryError: the filters contradict each other (empty range).
+    """
+    if current is None:
+        return new
+    lower = [b for b in (current.gte, new.gte) if b is not None]
+    upper = [b for b in (current.lt, new.lt) if b is not None]
+    bound = DateBound(gte=max(lower, default=None), lt=min(upper, default=None))
+    if bound.gte is not None and bound.lt is not None and bound.gte >= bound.lt:
+        raise InvalidSearchQueryError(
+            "The created filters contradict each other.", details={"field": "created"}
+        )
+    return bound
+
+
 def parse_search(query: str) -> SearchQuery:
     """Parse a raw header-search string."""
     if len(query) > MAX_QUERY_LENGTH:
@@ -96,7 +114,7 @@ def parse_search(query: str) -> SearchQuery:
             me = value.lower() == "me"
             author = None if me else value
         elif key == "created":
-            created = _parse_created(value)
+            created = _intersect(created, _parse_created(value))
         elif key == "deleted":
             if value.lower() not in {"true", "false"}:
                 raise InvalidSearchQueryError(details={"field": "deleted"})

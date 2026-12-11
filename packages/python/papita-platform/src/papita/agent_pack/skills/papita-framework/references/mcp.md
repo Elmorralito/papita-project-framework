@@ -96,12 +96,12 @@ print(json.dumps(grant.to_dict()))
 | `tool(tool_class, *, name=None, description=None, planner=None, audit=None, actor=None, redact_output=True, max_reason_length=500)` | Wraps sync or async tools; returns `{"ok", "data"\|"error", "warnings", "meta"}` and never raises |
 | `ToolClass.READ` / `WRITE` / `DESTRUCTIVE` | No gate / `confirm=True` / `confirm=True` + `reason`, or `plan_only=True` to plan without acting |
 | `ToolResult(data, warnings=())`, `ToolSpec`, `get_tool_spec(fn)`, `ok_envelope`, `error_envelope` | Envelope pieces; gate parameters are added to the public signature as keyword-only |
-| `PlanStore(directory=None, *, default_ttl=timedelta(minutes=15), max_ttl=timedelta(hours=24), clock)`, `.create(tool, args, *, diff, precondition=None, ttl=None)`, `.get(plan_id, *, allow_expired=False)` | Immutable `Plan` (`id`, `tool`, `args`, `precondition`, `diff`, `created_at`, `expires_at`, `digest`); files `0o600` |
-| `approve_cli(plan, *, secret, approver=None, input, output, isatty, ttl=timedelta(minutes=5), prefix_length=8, clock)`, `render_plan(plan)` | Interactive approval on a TTY; issues an HMAC `ApprovalGrant` with a nonce, expiry at most 1 h |
+| `PlanStore(directory=None, *, default_ttl=timedelta(minutes=15), max_ttl=timedelta(hours=24), clock)`, `.create(tool, args, *, diff, precondition=None, ttl=None)`, `.get(plan_id, *, allow_expired=False)` | Immutable `Plan` (`id`, `tool`, `args`, `precondition`, `diff`, `created_at`, `expires_at`, `digest`); files `0o600`; diff entries containing line breaks are split into separate lines |
+| `approve_cli(plan, *, secret, approver=None, input, output, isatty, ttl=timedelta(minutes=5), prefix_length=8, clock)`, `render_plan(plan)` | Interactive approval on a TTY; issues an HMAC `ApprovalGrant` with a nonce, expiry at most 1 h. The prompt escapes every field and diff entry (controls incl. newline/tab, bidi overrides, zero-width) and dumps arguments as ASCII-only JSON, so a plan cannot forge prompt lines |
 | `verify_grant(plan, grant, *, secret, nonce_store, precondition=None, clock)` | Checks MAC, binding, expiry, live precondition, then burns the nonce (exactly once). Omitting `precondition` raises `PreconditionFailedError` when the plan recorded one |
-| `ApprovalGrant.to_dict()` / `.from_dict()`, `NonceStore`, `InMemoryNonceStore`, `FileNonceStore(directory)` | Grant transport and replay protection; `FileNonceStore.prune()` removes expired nonces |
+| `ApprovalGrant.to_dict()` / `.from_dict()`, `NonceStore`, `InMemoryNonceStore`, `FileNonceStore(directory)` | Grant transport and replay protection; burns are fsynced (file and directory); `FileNonceStore.prune()` removes a nonce only after both its recorded expiry and `mtime + MAX_GRANT_TTL` (+ skew) have passed, so crash leftovers cannot re-enable a grant |
 | `AuditLog(path, *, clock, fsync=True).append(*, actor, tool, tool_class, args, outcome, detail=None)`, `verify_chain(path, *, expected_last_hash=None, raise_on_error=False)`, `GENESIS_HASH` | Append-only JSONL, each entry hashes the previous; writes fail closed. Appending needs POSIX file locking, so it raises on Windows |
-| `redact(obj, *, extra_keys=(), allow_keys=())`, `SECRET_KEY_FRAGMENTS` | Recursive masking of secret-named keys and token-like strings |
+| `redact(obj, *, extra_keys=(), allow_keys=())`, `SECRET_KEY_FRAGMENTS`, `SECRET_KEY_SEGMENTS` | Recursive masking of secret-named keys (`pwd`, `pass`, `auth`, `jwt`, `otp`, `card`, `pan`, `cvv`, `cvc` only as whole key segments, so `path`/`author`/`pandas` stay visible), bearer/JWT/PEM/DSN-password/provider-token strings, and card numbers: an integer, or a span of whole digit groups in a string, is masked only when it is a 13-19 digit Luhn-valid number starting with 2-6 (a string span also takes a following expiry/CVV tail of up to 7 digits), so a card after a date or phone number is masked while long numeric ids, epoch milliseconds and hex digests stay visible; only the matched characters are replaced and the rest of the string keeps its original characters |
 | `run_smoke(checks, *, name="smoke_tests")`, `run_smoke_async(...)` | Runs zero-argument READ tools only; anything else returns `TOOL_REFUSED` |
 | `papita.mcp.server.register_tools(server, tools)`, `tool_annotations(tool_class)` | Adds tools with MCP annotation hints (hints only; the gates enforce) |
 | `ToolError` | Raise for a client-safe `code` + message; base of the gate errors (`ConfirmationRequiredError`, `ReasonRequiredError`, `InvalidArgumentsError`, `ToolRefusedError`) |
@@ -123,6 +123,14 @@ print(json.dumps(grant.to_dict()))
   `redact_output=True`. Raise `ToolError` subclasses for client-visible failures.
 - Smoke tests run READ tools only. Use `FileNonceStore` (or a shared store) when several
   processes verify grants.
+- Plan and nonce directories must be owned by the service user with no group/other access;
+  the audit log directory must not be group/other writable. Every ancestor of the resolved
+  directory up to `/` must be owned by root or the service user and not group/other
+  writable unless sticky (like `/tmp`). Otherwise `PlanStore`, `FileNonceStore` and
+  `AuditLog.append` raise `PermissionError` (POSIX; fail closed). Missing directories are
+  created `0o700` regardless of the umask; existing ones are never loosened.
+- A planner receives a tool's `**kwargs` flattened into keyword arguments, and plans/audit
+  entries record them as top-level arguments.
 
 ## Extension points
 

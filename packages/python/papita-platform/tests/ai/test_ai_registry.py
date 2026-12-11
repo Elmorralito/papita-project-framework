@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import secrets
 import socket
+import threading
 from typing import Any
 
 import httpx
@@ -72,6 +73,18 @@ class FakeAdapter:
 
     async def aclose(self) -> None:
         self.closed = True
+
+
+class CountingAdapter(FakeAdapter):
+    def __init__(self, name: str, *, fail: bool = False) -> None:
+        super().__init__(name)
+        self.closes = 0
+        self._fail = fail
+
+    async def aclose(self) -> None:
+        self.closes += 1
+        if self._fail:
+            raise RuntimeError(self.name)
 
 
 class TestSettings:
@@ -164,6 +177,48 @@ class TestRegistryManual:
         assert registry.get("fake") is replacement
         await registry.aclose()
         assert replacement.closed
+        assert adapter.closed
+
+    async def test_replacing_a_factory_closes_the_built_instance(self) -> None:
+        registry = AdapterRegistry()
+        registry.register_factory("fake", FakeAdapter)
+        built = registry.get("fake")
+        registry.register_factory("fake", FakeAdapter, replace=True)
+        rebuilt = registry.get("fake")
+        assert rebuilt is not built
+        await registry.aclose()
+        assert isinstance(built, FakeAdapter) and built.closed
+        assert isinstance(rebuilt, FakeAdapter) and rebuilt.closed
+
+    async def test_aclose_closes_each_adapter_once(self) -> None:
+        registry = AdapterRegistry()
+        first, second = CountingAdapter("fake"), CountingAdapter("fake")
+        registry.register(first)
+        registry.register(second, replace=True)
+        registry.register(first, replace=True)
+        registry.register_factory("alias", lambda: first)
+        assert registry.get("alias") is first
+        await registry.aclose()
+        assert (first.closes, second.closes) == (1, 1)
+
+    async def test_aclose_closes_all_adapters_when_one_fails(self) -> None:
+        registry = AdapterRegistry()
+        broken, healthy = CountingAdapter("broken", fail=True), CountingAdapter("healthy")
+        registry.register(broken)
+        registry.register(healthy)
+        with pytest.raises(RuntimeError, match="broken"):
+            await registry.aclose()
+        assert (broken.closes, healthy.closes) == (1, 1)
+
+    async def test_aclose_groups_several_failures(self) -> None:
+        registry = AdapterRegistry()
+        adapters = [CountingAdapter(name, fail=True) for name in ("a", "b", "c")]
+        for adapter in adapters:
+            registry.register(adapter)
+        with pytest.raises(ExceptionGroup) as caught:
+            await registry.aclose()
+        assert sorted(str(error) for error in caught.value.exceptions) == ["a", "b", "c"]
+        assert all(adapter.closes == 1 for adapter in adapters)
 
     def test_register_validation(self) -> None:
         registry = AdapterRegistry()
@@ -179,6 +234,71 @@ class TestRegistryManual:
             registry.register_factory("fake", FakeAdapter)
         registry.register_factory("fake", lambda: FakeAdapter("fake"), replace=True)
         assert registry.get("fake").model == "fake-model"
+
+
+class TestRegistryConcurrency:
+    def test_slow_build_does_not_block_other_adapters(self) -> None:
+        registry = AdapterRegistry()
+        started, release = threading.Event(), threading.Event()
+        builds = 0
+
+        def slow() -> FakeAdapter:
+            nonlocal builds
+            builds += 1
+            started.set()
+            assert release.wait(5)
+            return FakeAdapter("slow")
+
+        registry.register_factory("slow", slow)
+        registry.register_factory("fast", lambda: FakeAdapter("fast"))
+        results: list[Any] = []
+        workers = [threading.Thread(target=lambda: results.append(registry.get("slow"))) for _ in range(3)]
+        workers[0].start()
+        assert started.wait(5)
+        for worker in workers[1:]:
+            worker.start()
+        fast: list[Any] = []
+        other = threading.Thread(target=lambda: fast.append((registry.get("fast"), registry.names())))
+        other.start()
+        other.join(2)
+        try:
+            assert not other.is_alive()
+            assert fast[0][0].name == "fast"
+            assert fast[0][1] == ["fast", "slow"]
+        finally:
+            release.set()
+            for worker in workers:
+                worker.join(5)
+        assert builds == 1
+        assert len(results) == 3
+        assert all(result is results[0] for result in results)
+
+    async def test_failed_build_is_not_cached_and_replacement_during_build_wins(self) -> None:
+        registry = AdapterRegistry()
+        attempts = 0
+        stale: list[FakeAdapter] = []
+
+        def flaky() -> FakeAdapter:
+            nonlocal attempts
+            attempts += 1
+            if attempts == 1:
+                raise UnsafeURLError("could not be resolved")
+            registry.register_factory("x", lambda: FakeAdapter("x"), replace=True)
+            stale.append(FakeAdapter("stale"))
+            return stale[-1]
+
+        registry.register_factory("x", flaky)
+        with pytest.raises(UnsafeURLError):
+            registry.get("x")
+        current = registry.get("x")
+        assert current.name == "x"
+        assert registry.get("x") is current
+        assert len(stale) == 1
+        assert not stale[0].closed
+        await registry.aclose()
+        assert stale[0].closed
+        assert isinstance(current, FakeAdapter)
+        assert current.closed
 
 
 class TestPackage:

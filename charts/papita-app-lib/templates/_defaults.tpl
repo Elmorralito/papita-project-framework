@@ -125,6 +125,9 @@ access:
     operators: []
     viewers: []
     allowSecrets: false
+    allowExec: false
+    allowJobCreate: false
+    allowDeploymentPatch: false
 {{- end -}}
 
 {{/* Per-component defaults (components.<name>). */}}

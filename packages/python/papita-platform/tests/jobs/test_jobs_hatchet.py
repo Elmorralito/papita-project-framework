@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
 from papita.core._optional import MissingExtraError
 from papita.jobs import (
@@ -107,7 +107,20 @@ class TestSettings:
         assert settings.namespace == "acme"
         assert token not in repr(settings)
         assert token not in str(settings.model_dump())
-        assert settings.client_config_kwargs() == {"token": token, "namespace": "acme"}
+        assert settings.client_config_kwargs() == {
+            "token": token,
+            "namespace": "acme",
+            "tenant_id": "",
+            "host_port": "hatchet.example.com:443",
+            "server_url": "https://hatchet.example.com",
+            "tls_config": {
+                "strategy": "tls",
+                "root_ca_file": None,
+                "cert_file": None,
+                "key_file": None,
+                "server_name": "hatchet.example.com",
+            },
+        }
 
     def test_token_required_and_validated(self) -> None:
         with pytest.raises(ValidationError):
@@ -122,8 +135,31 @@ class TestSettings:
         assert settings.host_port is None
         assert settings.server_url is None
         kwargs = settings.client_config_kwargs()
-        assert "host_port" not in kwargs
-        assert "server_url" not in kwargs
+        assert kwargs["host_port"] == "hatchet.example.com:443"
+        assert kwargs["server_url"] == "https://hatchet.example.com"
+
+    @pytest.mark.parametrize(
+        "token",
+        [
+            _token(server_url="", grpc_broadcast_address=""),
+            _token(server_url="http://hatchet.example.com"),
+            _token(grpc_broadcast_address="no-port"),
+            f"{_b64({'alg': 'none'})}.{_b64({'sub': 'x'})}x.{secrets.token_urlsafe(32)}",
+        ],
+    )
+    def test_token_addresses_are_required_and_validated(self, token: str) -> None:
+        with pytest.raises(ValidationError):
+            HatchetSettings(token=token)  # type: ignore[arg-type]
+
+    def test_explicit_addresses_do_not_need_token_claims(self) -> None:
+        settings = HatchetSettings(
+            token=_token(server_url="", grpc_broadcast_address=""),  # type: ignore[arg-type]
+            host_port="[::1]:7077",
+            server_url="https://hatchet.example.com",
+        )
+        kwargs = settings.client_config_kwargs()
+        assert kwargs["host_port"] == "[::1]:7077"
+        assert kwargs["tls_config"]["server_name"] == "::1"
 
     def test_explicit_addresses(self) -> None:
         settings = HatchetSettings(
@@ -131,11 +167,21 @@ class TestSettings:
             host_port="hatchet.example.internal:7077",
             server_url="https://hatchet.example.internal/",
             tls_strategy="mtls",
+            tls_root_ca_file="/etc/hatchet/ca.pem",
+            tls_cert_file="/etc/hatchet/client.pem",
+            tls_key_file="/etc/hatchet/client.key",
+            tls_server_name="hatchet.example.com",
         )
         kwargs = settings.client_config_kwargs()
         assert kwargs["host_port"] == "hatchet.example.internal:7077"
         assert kwargs["server_url"] == "https://hatchet.example.internal"
-        assert kwargs["tls_config"] == {"strategy": "mtls"}
+        assert kwargs["tls_config"] == {
+            "strategy": "mtls",
+            "root_ca_file": "/etc/hatchet/ca.pem",
+            "cert_file": "/etc/hatchet/client.pem",
+            "key_file": "/etc/hatchet/client.key",
+            "server_name": "hatchet.example.com",
+        }
 
     @pytest.mark.parametrize(
         "overrides",
@@ -148,6 +194,8 @@ class TestSettings:
             {"namespace": "Bad Space"},
             {"tls_strategy": "none"},
             {"tls_strategy": "none", "host_port": "hatchet.example.com:7077"},
+            {"tls_strategy": "mtls", "tls_cert_file": "c.pem", "tls_key_file": "k.pem"},
+            {"tls_server_name": ""},
             {"worker_slots": 0},
         ],
     )
@@ -163,7 +211,7 @@ class TestSettings:
             server_url="http://localhost:8888",
             tls_strategy="none",
         )
-        assert settings.client_config_kwargs()["tls_config"] == {"strategy": "none"}
+        assert settings.client_config_kwargs()["tls_config"]["strategy"] == "none"
 
     def test_kwargs_fit_real_client_config(self, monkeypatch: pytest.MonkeyPatch) -> None:
         sdk = pytest.importorskip("hatchet_sdk")
@@ -177,6 +225,34 @@ class TestSettings:
         assert config.server_url == "https://hatchet.example.com"
         assert config.tenant_id == "tenant-a"
         assert config.namespace == "acme_"
+
+    def test_sdk_environment_cannot_override_settings(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any
+    ) -> None:
+        sdk = pytest.importorskip("hatchet_sdk")
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / ".env").write_text("HATCHET_CLIENT_SERVER_URL=http://dotenv.example.com\n")
+        overrides = {
+            "HATCHET_CLIENT_TLS_STRATEGY": "none",
+            "HATCHET_CLIENT_TLS_ROOT_CA_FILE": str(tmp_path / "rogue-ca.pem"),
+            "HATCHET_CLIENT_TLS_CERT_FILE": str(tmp_path / "rogue.pem"),
+            "HATCHET_CLIENT_TLS_KEY_FILE": str(tmp_path / "rogue.key"),
+            "HATCHET_CLIENT_TLS_SERVER_NAME": "rogue.example.com",
+            "HATCHET_CLIENT_HOST_PORT": "rogue.example.com:7077",
+            "HATCHET_CLIENT_TENANT_ID": "other-tenant",
+        }
+        for key, value in overrides.items():
+            monkeypatch.setenv(key, value)
+        adapter = HatchetAdapter(HatchetSettings(token=_token()), sdk=_fake_sdk())  # type: ignore[arg-type]
+        config = sdk.ClientConfig(**adapter._settings.client_config_kwargs())  # type: ignore[union-attr]
+        assert config.host_port == "hatchet.example.com:443"
+        assert config.server_url == "https://hatchet.example.com"
+        assert config.tenant_id == "tenant-a"
+        assert config.tls_config.strategy == "tls"
+        assert config.tls_config.server_name == "hatchet.example.com"
+        assert config.tls_config.root_ca_file is None
+        assert config.tls_config.cert_file is None
+        assert config.tls_config.key_file is None
 
 
 class TestNonRetryableWrapper:
@@ -291,15 +367,28 @@ class TestAdapter:
         )
         options, fn = client.registered[0]
         assert options["name"] == "process-items"
-        assert options["input_validator"] is Payload
+        validator = TypeAdapter(options["input_validator"])
+        assert validator.validate_python({"tenant_id": "tenant-a", "count": 1}) == Payload(
+            tenant_id="tenant-a", count=1
+        )
+        assert validator.validate_python({"count": "x"}) == {"count": "x"}
+        assert validator.dump_python(Payload(tenant_id="tenant-a", count=4)) == {
+            "tenant_id": "tenant-a",
+            "count": 4,
+        }
         assert options["retries"] == 3
         assert options["execution_timeout"] == timedelta(minutes=1)
         assert options["schedule_timeout"] == timedelta(minutes=5)
         assert options["on_crons"] == ["0 * * * *"]
         assert registered.fn is fn
         assert fn(Payload(tenant_id="tenant-a", count=2), None) == {"count": 2}
+        assert fn({"tenant_id": "tenant-a", "count": 5}, None) == {"count": 5}
         with pytest.raises(FakeNonRetryable):
             fn(Payload(tenant_id="tenant-a", count=-1), None)
+        marker = secrets.token_hex(8)
+        with pytest.raises(FakeNonRetryable) as info:
+            fn({"tenant_id": "tenant-a", "count": marker}, None)
+        assert marker not in str(info.value)
 
     @pytest.mark.parametrize(
         "kwargs",
@@ -341,3 +430,48 @@ class TestAdapter:
         assert expr.limit_strategy is sdk.ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN
         exc = adapter.non_retryable("invalid job input")
         assert isinstance(exc, sdk.NonRetryableException)
+
+
+class TestRealSdkCallPath:
+    """Drive tasks through the SDK's own input validation and call path (no network)."""
+
+    @pytest.fixture
+    def adapter(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Any) -> HatchetAdapter:
+        pytest.importorskip("hatchet_sdk")
+        monkeypatch.chdir(tmp_path)
+        for key in [k for k in os.environ if k.startswith("HATCHET_CLIENT_")]:
+            monkeypatch.delenv(key)
+        return HatchetAdapter(HatchetSettings(token=_token()))  # type: ignore[arg-type]
+
+    def test_invalid_input_is_non_retryable_and_hides_values(self, adapter: HatchetAdapter) -> None:
+        def process(payload: Payload, ctx: Any) -> dict[str, int]:
+            return {"count": payload.count}
+
+        task = adapter.task(process, name="process-items", input_model=Payload, retries=3)
+        assert task._task.call(SimpleNamespace(_workflow_input={"tenant_id": "tenant-a", "count": 2})) == {
+            "count": 2
+        }
+        marker = secrets.token_hex(8)
+        with pytest.raises(adapter.sdk.NonRetryableException) as info:
+            task._task.call(SimpleNamespace(_workflow_input={"tenant_id": "tenant-a", "count": marker}))
+        assert str(info.value) == "invalid job input: 1 validation error(s)"
+        assert marker not in str(info.value)
+        assert info.value.__cause__ is None
+
+    async def test_async_task_invalid_input(self, adapter: HatchetAdapter) -> None:
+        async def process(payload: Payload, ctx: Any) -> int:
+            return payload.count
+
+        task = adapter.task(process, name="process-async", input_model=Payload)
+        assert (
+            await task._task.aio_call(SimpleNamespace(_workflow_input={"tenant_id": "t1", "count": 1})) == 1
+        )
+        with pytest.raises(adapter.sdk.NonRetryableException):
+            await task._task.aio_call(
+                SimpleNamespace(_workflow_input={"tenant_id": "bad tenant", "count": 1})
+            )
+
+    def test_run_input_still_serialises_the_model(self, adapter: HatchetAdapter) -> None:
+        task = adapter.task(lambda payload, ctx: None, name="serialise", input_model=Payload)
+        dumped = task._workflow._serialize_input(Payload(tenant_id="tenant-a", count=9), target="dict")
+        assert dumped == {"tenant_id": "tenant-a", "count": 9}

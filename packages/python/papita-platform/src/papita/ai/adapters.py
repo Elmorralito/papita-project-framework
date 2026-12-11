@@ -10,7 +10,12 @@ Egress model (both adapters):
   :class:`~papita.ai.pinning.PinnedAsyncTransport` (TLS SNI and certificate checks use
   the real hostname). After ``pin_ttl`` seconds the host is re-resolved and every new
   address re-validated before use; an address that fails validation aborts the request.
+  :class:`OpenAICompatibleAdapter` also re-checks on every refresh that an API key is
+  only ever sent over https or to an all-loopback target.
 * Redirects are not followed and environment proxies are ignored.
+* Responses are requested with ``Accept-Encoding: identity`` and content-encoded
+  (compressed) bodies are refused, so ``max_response_bytes`` bounds the bytes held in
+  memory (no decompression bombs).
 
 Privacy: prompts, completions and API keys are never logged and never placed in error
 messages; provider error bodies are discarded (they can echo the prompt).
@@ -42,6 +47,7 @@ from papita.ai.errors import (  # noqa: E402
     AIRequestError,
     AIResponseFormatError,
     AITimeoutError,
+    UnsafeURLError,
 )
 from papita.ai.guard import OutboundPolicy, ResolvedTarget, Resolver, build_policy  # noqa: E402
 from papita.ai.models import AIRequest, AIResponse, AIUsage  # noqa: E402
@@ -165,6 +171,7 @@ class _HTTPChatAdapter:
             policy=self._policy,
             transport=transport,
             ttl=pin_ttl,
+            validate_target=self._check_pinned_target,
         )
 
     @property
@@ -192,6 +199,9 @@ class _HTTPChatAdapter:
     def _auth_headers(self) -> dict[str, str]:
         return {}
 
+    def _check_pinned_target(self, target: ResolvedTarget) -> None:
+        """Hook run on every re-resolved target before the transport adopts it."""
+
     def _payload(self, request: AIRequest, model: str) -> dict[str, Any]:
         raise NotImplementedError
 
@@ -208,7 +218,7 @@ class _HTTPChatAdapter:
             method,
             self._url(path),
             json=payload,
-            headers={"Accept": "application/json", **self._auth_headers()},
+            headers={"Accept": "application/json", "Accept-Encoding": "identity", **self._auth_headers()},
         )
         try:
             async with asyncio.timeout(self._timeout):
@@ -225,6 +235,10 @@ class _HTTPChatAdapter:
             raise AIProviderError(
                 f"AI provider connection failed ({type(exc).__name__})", retryable=True
             ) from None
+        except httpx.DecodingError:
+            raise AIResponseFormatError() from None
+        except httpx.HTTPError as exc:
+            raise AIProviderError(f"AI provider request failed ({type(exc).__name__})") from None
 
     def _status_error(self, response: httpx.Response) -> AIProviderError:
         status = response.status_code
@@ -240,6 +254,10 @@ class _HTTPChatAdapter:
         )
 
     async def _read_bounded(self, response: httpx.Response) -> bytes:
+        encoding = response.headers.get("Content-Encoding", "").strip().lower()
+        if encoding not in ("", "identity"):
+            # Decompressing first would let a small body expand past the size limit.
+            raise AIResponseFormatError("AI provider response used an unsupported content encoding")
         declared = response.headers.get("Content-Length")
         if declared is not None and declared.isdigit() and int(declared) > self._max_response_bytes:
             raise AIResponseFormatError("AI provider response is too large")
@@ -366,6 +384,7 @@ class OpenAICompatibleAdapter(_HTTPChatAdapter):
                 raise AIConfigurationError(
                     "api_key must be non-empty without whitespace or control characters"
                 )
+        self._api_key = api_key
         super().__init__(
             base_url,
             model,
@@ -383,13 +402,20 @@ class OpenAICompatibleAdapter(_HTTPChatAdapter):
             max_prompt_chars=max_prompt_chars,
             pin_ttl=pin_ttl,
         )
-        if (
-            api_key is not None
-            and self._target.scheme != "https"
-            and not all(address.is_loopback for address in self._target.addresses)
-        ):
+        if not self._key_transport_ok(self._target):
             raise AIConfigurationError("api_key requires https unless the target is loopback")
-        self._api_key = api_key
+
+    def _key_transport_ok(self, target: ResolvedTarget) -> bool:
+        return (
+            self._api_key is None
+            or target.scheme == "https"
+            or all(address.is_loopback for address in target.addresses)
+        )
+
+    def _check_pinned_target(self, target: ResolvedTarget) -> None:
+        """Refuse a re-resolved plain-http target that is not entirely loopback while a key is set."""
+        if not self._key_transport_ok(target):
+            raise UnsafeURLError("api_key requires https unless every pinned address is loopback")
 
     def _auth_headers(self) -> dict[str, str]:
         if self._api_key is None:

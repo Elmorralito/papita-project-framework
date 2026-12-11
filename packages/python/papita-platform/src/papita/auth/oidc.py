@@ -17,10 +17,10 @@ reviewed out of band, or with :meth:`OidcProviderConfig.from_discovery`::
         redirect_uri="https://app.example.com/auth/callback",
     )
 
-For an AWS Cognito user pool the issuer is the pool's issuer URL, the JWKS lives at
-``<issuer>/.well-known/jwks.json`` and ID tokens carry ``token_use="id"``; pass
-``expected_claims={"token_use": "id"}`` to the verifier. For Google, take the issuer and
-endpoints from its discovery document; its ID tokens use ``RS256``.
+Take the issuer, endpoints and signing algorithms from the provider's discovery
+document. Some providers mark ID tokens with a provider-specific claim (for example
+``token_use="id"``) so they cannot be confused with access tokens signed by the same
+keys; pass such claims as ``expected_claims`` to the verifier.
 """
 
 from __future__ import annotations
@@ -80,8 +80,10 @@ class OidcIdTokenVerifier:
 
     Checks the signature (asymmetric algorithms only, never ``HS*`` or ``none``), the
     issuer (compared exactly, trailing slash included, as OIDC requires), audience,
-    ``azp`` for multi-audience tokens, ``exp``/``iat``/``nbf``, an optional ``nonce``,
-    ``email_verified`` when required and any ``expected_claims``. Signing keys are cached;
+    ``azp`` for multi-audience tokens, ``exp``/``iat``/``nbf``, an optional ``nonce``, a
+    ``sub`` of at most 255 characters without surrounding whitespace (it is returned
+    verbatim, never trimmed), ``email_verified`` when required and any
+    ``expected_claims``. Signing keys are cached;
     unknown key ids trigger at most one refetch per ``cooldown`` seconds. Constructing the
     verifier performs no network I/O.
     """
@@ -152,8 +154,10 @@ class OidcIdTokenVerifier:
         self._check_azp(claims)
         if nonce is not None:
             token_nonce = claims.get("nonce")
-            if not isinstance(token_nonce, str) or not hmac.compare_digest(
-                token_nonce.encode("utf-8"), nonce.encode("utf-8")
+            if (
+                not nonce
+                or not isinstance(token_nonce, str)
+                or not hmac.compare_digest(token_nonce.encode("utf-8"), nonce.encode("utf-8"))
             ):
                 raise IdentityRejectedError("nonce")
         for name, expected in self._expected_claims.items():
@@ -161,7 +165,7 @@ class OidcIdTokenVerifier:
                 raise IdentityRejectedError("claim_mismatch")
 
         subject = claims.get("sub")
-        if not isinstance(subject, str) or not subject.strip() or len(subject) > 255:
+        if not isinstance(subject, str) or not subject or subject != subject.strip() or len(subject) > 255:
             raise IdentityRejectedError("subject")
         email = _normalize_email(claims.get("email"))
         verified = _truthy(claims.get("email_verified"))
@@ -169,7 +173,7 @@ class OidcIdTokenVerifier:
             raise IdentityRejectedError("unverified_email")
         return OidcIdentity(
             issuer=self._issuer,
-            subject=subject.strip(),
+            subject=subject,
             email=email,
             email_verified=verified,
             name=_display_name(claims),
@@ -216,7 +220,12 @@ class OidcProviderConfig:
     """Endpoints and client settings for one OIDC provider (authorization-code + PKCE).
 
     Every endpoint must be ``https`` (``http`` only on loopback, for local development),
-    ``redirect_uri`` must be an exact URI, and ``scopes`` must include ``openid``.
+    ``issuer`` may not carry a query or fragment, ``redirect_uri`` must be an exact URI,
+    ``scopes`` must include ``openid`` and ``algorithms`` must be a non-empty subset of
+    :data:`ASYMMETRIC_ALGORITHMS`.
+
+    Raises:
+        ValueError: Any of the above does not hold.
     """
 
     issuer: str
@@ -231,14 +240,19 @@ class OidcProviderConfig:
     def __post_init__(self) -> None:
         for name in ("issuer", "authorization_endpoint", "token_endpoint", "jwks_uri"):
             _https_url(getattr(self, name), name=name)
+        if "?" in self.issuer or "#" in self.issuer:
+            raise ValueError("issuer must not contain a query or fragment")
         https_redirect_uri(self.redirect_uri)
         if not self.client_id.strip():
             raise ValueError("client_id is required")
         scopes = tuple(self.scopes)
         if "openid" not in scopes or any(not s or " " in s for s in scopes):
             raise ValueError("scopes must include 'openid' and contain no blanks")
+        algorithms = tuple(self.algorithms)
+        if not algorithms or not set(algorithms) <= ASYMMETRIC_ALGORITHMS:
+            raise ValueError(f"algorithms must be a non-empty subset of {sorted(ASYMMETRIC_ALGORITHMS)}")
         object.__setattr__(self, "scopes", scopes)
-        object.__setattr__(self, "algorithms", tuple(self.algorithms))
+        object.__setattr__(self, "algorithms", algorithms)
 
     @classmethod
     def from_discovery(
@@ -247,14 +261,31 @@ class OidcProviderConfig:
         *,
         client_id: str,
         redirect_uri: str,
+        expected_issuer: str,
         scopes: Sequence[str] = ("openid", "email"),
-        expected_issuer: str | None = None,
     ) -> OidcProviderConfig:
         """Build a config from an already-fetched discovery document (no network I/O).
 
-        When ``expected_issuer`` is given, the document's ``issuer`` must match it exactly,
-        which guards against a document served for the wrong provider.
+        The document's ``issuer`` must equal ``expected_issuer`` exactly (OpenID Connect
+        Discovery 1.0, section 4.3), which guards against a document served for the wrong
+        provider.
+
+        Args:
+            document: The parsed discovery document.
+            client_id: The client id registered with the provider.
+            redirect_uri: The exact registered redirect URI.
+            expected_issuer: The issuer the document was fetched for; required.
+            scopes: Requested scopes; must include ``openid``.
+
+        Returns:
+            The provider configuration.
+
+        Raises:
+            ValueError: The document is incomplete, its issuer does not match, it advertises
+                no asymmetric signing algorithm, or a value fails validation.
         """
+        if not isinstance(expected_issuer, str) or not expected_issuer:
+            raise ValueError("expected_issuer is required")
         try:
             issuer = str(document["issuer"])
             authorization_endpoint = str(document["authorization_endpoint"])
@@ -262,7 +293,7 @@ class OidcProviderConfig:
             jwks_uri = str(document["jwks_uri"])
         except KeyError as exc:
             raise ValueError(f"discovery document is missing {exc.args[0]!r}") from None
-        if expected_issuer is not None and issuer != expected_issuer:
+        if issuer != expected_issuer:
             raise ValueError("discovery document issuer does not match expected_issuer")
         advertised = document.get("id_token_signing_alg_values_supported") or ["RS256"]
         algorithms = tuple(alg for alg in advertised if alg in ASYMMETRIC_ALGORITHMS)

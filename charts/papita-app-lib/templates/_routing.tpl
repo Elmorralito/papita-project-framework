@@ -31,13 +31,18 @@ Call with: (dict "root" $ "v" $values "paths" $paths "component" $default "kind"
 
 {{/*
 Private ingress (ingress-nginx by default). ingress.paths routes to components' "http" port;
-allowedSourceRanges becomes the ingress-nginx source allowlist annotation. Call with the root context.
+allowedSourceRanges becomes the ingress-nginx source allowlist annotation, so it requires
+className nginx (other controllers would silently ignore it). An empty list is an opt-out
+("papita.optOuts"). Call with the root context.
 */}}
 {{- define "papita.ingress" -}}
 {{- $root := . -}}
 {{- $v := include "papita.values" $root | fromJson -}}
 {{- $ing := $v.ingress -}}
-{{- if $ing.enabled }}
+{{- if eq (toString $ing.enabled) "true" }}
+{{- if and $ing.allowedSourceRanges (ne (toString $ing.className) "nginx") -}}
+{{- fail (printf "papita: ingress.allowedSourceRanges is enforced through an ingress-nginx annotation and would be ignored by ingress.className %q; use className nginx, or clear the ranges and restrict access at your controller (an empty list is a security opt-out)" (toString $ing.className)) -}}
+{{- end -}}
 {{- $annotations := deepCopy ($ing.annotations | default dict) -}}
 {{- if $ing.allowedSourceRanges -}}
 {{- $_ := set $annotations "nginx.ingress.kubernetes.io/whitelist-source-range" (join "," $ing.allowedSourceRanges) -}}
@@ -54,7 +59,7 @@ allowedSourceRanges becomes the ingress-nginx source allowlist annotation. Call 
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ include "papita.fullname" $root }}
+  name: {{ include "papita.fullname" $root | quote }}
   labels:
     {{- include "papita.labels" (dict "root" $root) | nindent 4 }}
   {{- with $annotations }}
@@ -63,7 +68,7 @@ metadata:
   {{- end }}
 spec:
   {{- with $ing.className }}
-  ingressClassName: {{ . }}
+  ingressClassName: {{ . | quote }}
   {{- end }}
   {{- with $ing.tls }}
   tls:
@@ -102,8 +107,9 @@ Call with the root context.
 {{/*
 Public Gateway API HTTPRoute attached to publicRoute.gateway (default Gateway "public" in
 "envoy-gateway-system"). Every rule matches the origin-verify header when it is configured.
-publicRoute.originVerify.required (default true) fails the render when nothing is configured; when a
-Secret is configured but cannot be resolved the route is not rendered at all (fail closed).
+publicRoute.originVerify.required (default true) fails the render when nothing is configured;
+required=false publishes the route without the header match, which is an opt-out ("papita.optOuts").
+When a Secret is configured but cannot be resolved the route is not rendered at all (fail closed).
 The target namespace must carry the label the Gateway admits (for example papita.io/public-routes: "true").
 Call with the root context.
 */}}
@@ -111,7 +117,7 @@ Call with the root context.
 {{- $root := . -}}
 {{- $v := include "papita.values" $root | fromJson -}}
 {{- $pr := $v.publicRoute -}}
-{{- if $pr.enabled -}}
+{{- if eq (toString $pr.enabled) "true" -}}
 {{- if not $pr.hostnames -}}
 {{- fail "papita: publicRoute.enabled requires publicRoute.hostnames" -}}
 {{- end -}}
@@ -136,7 +142,7 @@ Call with the root context.
 apiVersion: gateway.networking.k8s.io/v1
 kind: HTTPRoute
 metadata:
-  name: {{ printf "%s-public" (include "papita.fullname" $root | trunc 56 | trimSuffix "-") }}
+  name: {{ printf "%s-public" (include "papita.fullname" $root | trunc 56 | trimSuffix "-") | quote }}
   labels:
     {{- include "papita.labels" (dict "root" $root) | nindent 4 }}
   {{- with $pr.annotations }}

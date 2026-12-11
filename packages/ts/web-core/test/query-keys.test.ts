@@ -40,6 +40,42 @@ describe("createQueryKeys", () => {
     expect(Object.keys(a[4])).toEqual(["page", "status", "tag"]);
   });
 
+  it("rejects a __proto__ param key instead of letting key hashers drop it", () => {
+    const items = createQueryKeys(scope).resource("items");
+    const params = JSON.parse('{"__proto__": "x", "page": 1}') as Record<string, string | number>;
+    expect(() => items.list(params)).toThrow(TypeError);
+    expect(() => items.list(params)).toThrow(/__proto__/);
+    const polluting = JSON.parse('{"__proto__": {"admin": true}}') as Record<string, never>;
+    expect(() => items.list(polluting)).toThrow(TypeError);
+    expect(() => items.list(JSON.parse('{"__proto__": null}') as Record<string, null>)).toThrow(TypeError);
+  });
+
+  it("gives distinct params distinct hashes under a TanStack-style key hasher", () => {
+    // Mirrors TanStack Query's hashKey: plain objects are rebuilt with sorted keys.
+    const hashKey = (key: readonly unknown[]): string =>
+      JSON.stringify(key, (_name, value: unknown) =>
+        value !== null && typeof value === "object" && !Array.isArray(value)
+          ? Object.keys(value)
+              .sort()
+              .reduce<Record<string, unknown>>((result, k) => {
+                result[k] = (value as Record<string, unknown>)[k];
+                return result;
+              }, {})
+          : value,
+      );
+    const items = createQueryKeys(scope).resource("items");
+    const variants = [
+      items.list(),
+      items.list({ q: "x" }),
+      items.list({ q: "y" }),
+      items.list({ q: "x", constructor: "evil" }),
+      items.list({ q: "x", prototype: "evil" }),
+      items.list({ q: "x", page: 2 }),
+    ];
+    expect(new Set(variants.map(hashKey)).size).toBe(variants.length);
+    expect(hashKey(items.list({ page: 1, q: "x" }))).toBe(hashKey(items.list({ q: "x", page: 1 })));
+  });
+
   it("copies and freezes array params", () => {
     const ids = ["x", "y"];
     const key = createQueryKeys(scope).resource("items").list({ ids });

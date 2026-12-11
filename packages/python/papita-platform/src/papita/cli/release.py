@@ -183,6 +183,18 @@ def update_changelog(path: Path, plan: ReleasePlan, today: dt.date) -> None:
     )
 
 
+def _changelog_path(root: Path, changelog: str) -> Path:
+    """Resolve ``changelog`` under ``root`` and check it can take a new section."""
+    path = root / changelog
+    if not path.resolve().is_relative_to(root.resolve()):
+        raise VersionError(f"changelog {changelog!r} must be inside the repository root")
+    if path.is_dir():
+        raise VersionError(f"changelog {changelog!r} is a directory")
+    if path.exists() and CHANGELOG_FLAG not in path.read_text(encoding="utf-8"):
+        raise VersionError(f"{path.name} has no {CHANGELOG_FLAG} marker")
+    return path
+
+
 def prepare_release(
     root: Path,
     *,
@@ -191,15 +203,23 @@ def prepare_release(
     changelog: str = "CHANGELOG.md",
     excludes: Sequence[str] = DEFAULT_EXCLUDES,
     today: dt.date | None = None,
+    notes_file: Path | None = None,
 ) -> ReleasePlan:
-    """Stamp every manifest, update the changelog, then create the release commit and tag."""
+    """Stamp every manifest, update the changelog, then create the release commit and tag.
+
+    The changelog is validated and ``notes_file`` (when given) is written before any
+    manifest is touched, so a bad path leaves the working tree untouched and cannot fail
+    after the release commit and tag exist.
+    """
     if _git(root, "status", "--porcelain", "--untracked-files=no").strip():
         raise VersionError("working tree has uncommitted changes")
     plan = plan_release(root, prerelease=prerelease, channel=channel)
     if not plan.version:
         return plan
-    changed = set_version(discover(root, excludes), plan.version)
-    changelog_path = root / changelog
+    changelog_path = _changelog_path(root, changelog)
+    if notes_file is not None:
+        notes_file.write_text(render_notes(plan), encoding="utf-8")
+    changed = set_version(discover(root, excludes), plan.version, root=root)
     update_changelog(changelog_path, plan, today or dt.datetime.now(dt.UTC).date())
     stage(root, [*changed, changelog_path])
     _git(root, "commit", "--quiet", "-m", f"{RELEASE_SUBJECT}{plan.tag}")

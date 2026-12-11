@@ -36,8 +36,15 @@ externalSecrets:
 ingress:
   host: example.example.internal
 
-# Public edge through the shared Gateway. The origin-verify value lives in a Secret created out of
-# band; offline renders cannot read it, so the HTTPRoute only renders against a live cluster.
+# Public edge through the shared Gateway. The origin-verify value comes from a pre-created Secret
+# (placeholder name below; the value is never committed). The Secret is read with `lookup` during
+# helm install/upgrade; renders that cannot read it (helm template, Argo CD) withhold the HTTPRoute
+# (fail closed) and NOTES says so. Under Argo CD, pick one of:
+#   - have a config management plugin inject publicRoute.originVerify.value from your secret store at
+#     render time (never in values files or Application parameters, which live in git); or
+#   - enforce the header at the Gateway and set originVerify.required: false. That publishes the route
+#     without its own header match, which is a production opt-out: it also needs
+#     security.allowInsecure: true, and NOTES lists it.
 publicRoute:
   enabled: true
   hostnames: [example.example.com]
@@ -47,5 +54,5 @@ publicRoute:
     - path: /
       component: web
   originVerify:
+    required: true
     existingSecret: example-origin-verify
-    key: origin-verify

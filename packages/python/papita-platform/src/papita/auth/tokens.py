@@ -31,6 +31,7 @@ Example::
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 import uuid
 from collections.abc import Callable, Mapping
@@ -64,6 +65,7 @@ MAX_LEEWAY = timedelta(minutes=5)
 
 _PURPOSE_PATTERN = re.compile(r"^[a-z][a-z0-9_.-]{0,31}$")
 _MAX_ID_LENGTH = 255
+_MAX_NUMERIC_DATE = 253_402_300_799  # 9999-12-31T23:59:59Z, the last instant datetime can represent
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,7 +186,9 @@ class TokenService:
     """Issue and verify JWTs for a fixed set of purposes.
 
     ``leeway`` tolerates clock skew between services (at most five minutes). ``clock``
-    is injectable for tests and must return the current UTC time.
+    is injectable for tests and must return the current UTC time; both ``issue`` and
+    ``verify`` read it, so ``exp``, ``nbf`` and ``iat`` are checked against the same clock
+    that stamps new tokens.
     """
 
     def __init__(
@@ -289,7 +293,9 @@ class TokenService:
 
         Signature, ``exp``, ``nbf``, ``iat``, issuer, exact audience and ``pur`` are all
         checked, and ``exp``, ``iat``, ``iss``, ``aud``, ``sub`` and ``jti`` must be
-        present. :class:`TokenExpiredError` is raised only for authentic tokens.
+        present. Time claims must be finite JSON numbers and are compared with the
+        service's ``clock`` and ``leeway``. :class:`TokenExpiredError` is raised only for
+        authentic tokens.
         """
         material = self._material(purpose)
         spec = material.spec
@@ -336,13 +342,16 @@ class TokenService:
                     algorithms=[spec.algorithm],
                     audience=spec.audience,
                     issuer=spec.issuer,
-                    leeway=self._leeway,
-                    options={"require": list(REQUIRED_CLAIMS), "strict_aud": True},
+                    options={
+                        "require": list(REQUIRED_CLAIMS),
+                        "strict_aud": True,
+                        "verify_exp": False,
+                        "verify_nbf": False,
+                        "verify_iat": False,
+                    },
                 )
             except jwt.InvalidSignatureError:
                 continue
-            except jwt.ExpiredSignatureError:
-                raise TokenExpiredError() from None
             except jwt.InvalidAudienceError:
                 raise InvalidTokenError("audience") from None
             except jwt.InvalidIssuerError:
@@ -351,8 +360,20 @@ class TokenService:
                 raise InvalidTokenError("missing_claim") from None
             except jwt.PyJWTError:
                 raise InvalidTokenError("invalid") from None
+            self._check_times(payload)
             return payload
         raise InvalidTokenError("signature")
+
+    def _check_times(self, payload: Mapping[str, Any]) -> None:
+        now = _as_utc(self._clock()).timestamp()
+        leeway = self._leeway.total_seconds()
+        exp, iat, nbf = payload["exp"], payload["iat"], payload.get("nbf", payload["iat"])
+        if not all(_is_numeric_date(value) for value in (exp, iat, nbf)):
+            raise InvalidTokenError("invalid")
+        if iat > now + leeway or nbf > now + leeway:
+            raise InvalidTokenError("invalid")
+        if exp <= now - leeway:
+            raise TokenExpiredError()
 
 
 def _utcnow() -> datetime:
@@ -361,6 +382,12 @@ def _utcnow() -> datetime:
 
 def _as_utc(value: datetime) -> datetime:
     return value.replace(tzinfo=UTC) if value.tzinfo is None else value.astimezone(UTC)
+
+
+def _is_numeric_date(value: object) -> bool:
+    if not isinstance(value, int | float) or isinstance(value, bool) or not math.isfinite(value):
+        return False
+    return 0 <= value <= _MAX_NUMERIC_DATE
 
 
 def _hmac_secret(value: SecretStr | str | None, *, name: str) -> SecretStr:

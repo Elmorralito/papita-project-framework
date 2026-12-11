@@ -114,7 +114,11 @@ class TestResolution:
             ok("https://api.example.com/", resolve)
 
     def test_metadata_blocked_even_when_private_allowed(self, make_resolver: Any) -> None:
-        for address in ("169.254.169.254", "fd00:ec2::254", "::ffff:169.254.169.254"):
+        for address in (
+            "169.254.169.254",
+            "fd00:ec2::254",  # papita: allow-secret (SSRF vector)
+            "::ffff:169.254.169.254",
+        ):
             resolve = make_resolver({"api.example.com": [address]})
             with pytest.raises(UnsafeURLError, match=r"metadata|link-local"):
                 ok("https://api.example.com/", resolve, allow_loopback=True)
@@ -177,10 +181,10 @@ class TestBlockedReason:
             ("172.16.0.1", "private"),  # papita: allow-secret (SSRF vector)
             ("192.168.0.1", "private"),  # papita: allow-secret (SSRF vector)
             ("100.64.0.1", "private"),  # papita: allow-secret (SSRF vector)
-            ("fc00::1", "private"),
+            ("fc00::1", "private"),  # papita: allow-secret (SSRF vector)
             ("fec0::1", "private"),
             ("169.254.169.254", "metadata endpoint"),
-            ("fd00:ec2::254", "metadata endpoint"),
+            ("fd00:ec2::254", "metadata endpoint"),  # papita: allow-secret (SSRF vector)
             ("::ffff:127.0.0.1", "loopback"),
             ("::ffff:10.0.0.1", "private"),  # papita: allow-secret (SSRF vector)
             ("2002:7f00:1::", "loopback (embedded in IPv6)"),

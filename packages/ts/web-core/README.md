@@ -13,6 +13,18 @@ import { createApiClient, withIdempotency, isApiError } from "@papita/web-core";
 import "@papita/web-core/tokens.css";
 ```
 
+## Install
+
+```sh
+pnpm add "@papita/web-core@github:Elmorralito/papita-project-framework#vX.Y.Z&path:/packages/ts/web-core"
+```
+
+Pin the framework tag; every `@papita/*` package shares one version. `dist` is not
+committed: a git install builds it with the package's `prepare` script (`tsc`), and the
+tarball ships `src` so source and declaration maps resolve. pnpm may skip dependency build
+scripts unless the package is allowed, e.g. `onlyBuiltDependencies: ["@papita/web-core"]` in
+`pnpm-workspace.yaml` (or `"pnpm": { "onlyBuiltDependencies": [...] }` in `package.json`).
+
 ## API client
 
 ```ts
@@ -20,7 +32,7 @@ const api = createApiClient({
   baseUrl: "/api",                       // or "https://api.example.com/v1"
   onUnauthorized: () => router.push("/sign-in"),
   headers: () => ({ "Accept-Language": i18n.locale }),
-  timeoutMs: 15_000,                     // default 30 000; 0 disables
+  timeoutMs: 15_000,                     // default 30 000; 0 disables; else 1..2_147_483_647
   // fetch: customFetch,                 // default globalThis.fetch
 });
 
@@ -33,8 +45,8 @@ const item = await api.get<Item>(apiPath`/items/${id}`, { query: { expand: "owne
 | CSRF signal | Always sends `X-Requested-With: XMLHttpRequest`; callers cannot override it. |
 | Unsafe methods | `post`/`put`/`patch`/`delete` (and `download` with `method: "POST"`) **require** `idempotencyKey`. It is never generated implicitly, because a key minted per attempt defeats replay protection. |
 | Paths | Must be relative to `baseUrl`; absolute URLs, `//host`, backslashes and `.`/`..` segments throw. Use the `apiPath` tag to encode interpolated segments. |
-| Bodies | Plain values are sent as JSON; `FormData`, `Blob`, `URLSearchParams` and binary buffers are sent as-is. |
-| Timeouts / aborts | Timeouts throw `ApiError` `TIMEOUT` (status 0); network failures throw `NETWORK_ERROR`; a caller's `AbortSignal` rethrows its own abort reason. |
+| Bodies | Plain values are sent as JSON with `Content-Type: application/json` (a caller value is replaced). `FormData`, `Blob`, `URLSearchParams` and binary buffers are sent as-is and keep a caller `Content-Type` (e.g. `application/octet-stream`), except `FormData`, whose multipart boundary fetch generates. Bodyless requests never send `Content-Type`. |
+| Timeouts / aborts | `timeoutMs` (client or per request) must be `0` (disabled) or 1..2 147 483 647 ms; anything else throws `RangeError` (at creation for the client option). Timeouts throw `ApiError` `TIMEOUT` (status 0); network failures throw `NETWORK_ERROR`; a caller's `AbortSignal` rethrows its own abort reason. |
 | 401 | `onUnauthorized(error)` runs once, then the `ApiError` is thrown (a throwing handler cannot mask it). |
 
 ### Idempotent submits
@@ -97,7 +109,11 @@ queryClient.invalidateQueries({ queryKey: keys.all }); // everything for this us
 ```
 
 Every key starts with `[tenantId, principalId]`, so a shared cache can never serve one user's
-data to another after a sign-out or tenant switch. List params are key-sorted and frozen.
+data to another after a sign-out or tenant switch. List params are key-sorted and frozen;
+a `__proto__` param key throws a `TypeError`, since key hashers such as TanStack Query's
+would silently drop it and merge distinct cache entries. Params built from a URL
+(`Object.fromEntries(searchParams)`) must be filtered to the keys the page expects first, or a
+crafted link throws during render.
 
 ## i18n
 
@@ -126,8 +142,10 @@ derived for RTL languages.
 ## ACL (display only)
 
 `createAcl(grants, { implies })` answers `can("orders.read")` for hiding or disabling UI.
-`write` implies `read` by default; `*` and `<resource>.*` are wildcards. **The server is
-authoritative**: this never protects data, and the UI must still handle 403 responses.
+`write` implies `read` by default; `*` and `<resource>.*` are wildcards. `acl.grants`
+returns a fresh copy of the expanded set on every read, so mutating it never changes `can()`.
+**The server is authoritative**: this never protects data, and the UI must still handle 403
+responses.
 
 ## Design tokens
 
@@ -140,7 +158,7 @@ loaded afterwards; no brand values ship here.
 ## Development
 
 ```sh
-pnpm --filter @papita/web-core build      # tsc -> dist (consumers import dist)
+pnpm --filter @papita/web-core build      # tsc -> dist (consumers import dist; `pnpm install` runs it via prepare)
 pnpm --filter @papita/web-core typecheck
 pnpm --filter @papita/web-core test
 ```

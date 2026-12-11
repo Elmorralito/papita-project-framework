@@ -5,7 +5,9 @@ reviews it with :func:`papita.mcp.approval.approve_cli`; the apply tool then loa
 verifies the grant and re-checks the precondition before acting.
 
 Plan arguments are persisted verbatim (they are needed to apply), so never pass secrets as
-tool arguments. Files are written with mode ``0o600`` in a ``0o700`` directory.
+tool arguments. Files are written with mode ``0o600`` in a ``0o700`` directory; a
+pre-existing directory must be owned by the current user with no group/other access
+(POSIX), otherwise :class:`PlanStore` raises :class:`PermissionError`.
 """
 
 from __future__ import annotations
@@ -24,6 +26,7 @@ from types import MappingProxyType
 from typing import Any
 
 from papita.mcp._canonical import canonical_json, sha256_hex
+from papita.mcp._fs import ensure_private_dir
 from papita.mcp.errors import (
     InvalidArgumentsError,
     PlanExpiredError,
@@ -146,7 +149,7 @@ class PlanStore:
         self._max_ttl = max_ttl
         self._clock = clock
         if self._dir is not None:
-            self._dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            ensure_private_dir(self._dir)
 
     def create(
         self,
@@ -172,7 +175,10 @@ class PlanStore:
         lifetime = ttl or self._default_ttl
         if not timedelta(0) < lifetime <= self._max_ttl:
             raise InvalidArgumentsError("ttl must be positive and not exceed the store maximum")
-        lines = diff.splitlines() if isinstance(diff, str) else [str(line) for line in diff]
+        if isinstance(diff, str):
+            lines = diff.splitlines()
+        else:
+            lines = [part for entry in map(str, diff) for part in (entry.splitlines() or [entry])]
         try:
             plain_args = json.loads(canonical_json(dict(args)))
         except (TypeError, ValueError) as exc:

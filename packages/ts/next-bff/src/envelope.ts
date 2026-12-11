@@ -9,9 +9,10 @@ export interface ErrorEnvelope {
   };
 }
 
-const CORRELATION_RE = /^[A-Za-z0-9._:-]{1,128}$/;
+/** Same pattern as `CORRELATION_ID_PATTERN` in `@papita/web-core` and the backend. */
+const CORRELATION_RE = /^[A-Za-z0-9._-]{8,128}$/;
 
-/** True for 1-128 chars of `[A-Za-z0-9._:-]`. */
+/** True for 8-128 chars of `[A-Za-z0-9._-]`. */
 export function isValidCorrelationId(value: string | null | undefined): value is string {
   return typeof value === "string" && CORRELATION_RE.test(value);
 }

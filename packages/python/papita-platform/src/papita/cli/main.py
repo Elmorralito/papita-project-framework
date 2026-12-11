@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import subprocess
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -13,7 +14,7 @@ from papita.cli import agents as agents_cmd
 from papita.cli.hub import DEFAULT_CLIENT_LABEL, DEFAULT_PARAM_PREFIX, hub_snippets
 from papita.cli.project import run_project_checks
 from papita.cli.release import plan_release, prepare_release, render_notes
-from papita.cli.secrets_scan import scan_paths, staged_files
+from papita.cli.secrets_scan import scan_paths
 from papita.cli.versions import (
     DEFAULT_EXCLUDES,
     Manifest,
@@ -23,13 +24,24 @@ from papita.cli.versions import (
     discover,
     set_version,
     stage,
+    stale_internal_ranges,
 )
+
+_TOOL_ERRORS = (ValueError, subprocess.CalledProcessError, OSError)
+
+
+def _tool_error(command: str, exc: Exception) -> int:
+    """Report ``exc`` as one line on stderr instead of a traceback."""
+    print(f"papita {command}: {exc}", file=sys.stderr)
+    return 1
 
 
 def _doctor_secrets(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
-    paths = staged_files(root) if args.staged else None
-    findings = scan_paths(root, paths)
+    try:
+        findings = scan_paths(root, staged=args.staged)
+    except _TOOL_ERRORS as exc:
+        return _tool_error("doctor", exc)
     for finding in findings:
         print(finding)
     if findings:
@@ -44,7 +56,10 @@ def _doctor_secrets(args: argparse.Namespace) -> int:
 
 
 def _doctor_project(args: argparse.Namespace) -> int:
-    checks = run_project_checks(Path(args.root).resolve())
+    try:
+        checks = run_project_checks(Path(args.root).resolve())
+    except _TOOL_ERRORS as exc:
+        return _tool_error("doctor", exc)
     for check in checks:
         print(check)
     errors = [c for c in checks if c.level == "error"]
@@ -76,11 +91,14 @@ def _versions_check(root: Path, manifests: Sequence[Manifest], args: argparse.Na
     version = common_version(manifests)
     if args.expect and comparable(args.expect) != comparable(version):
         raise VersionError(f"manifests are at {version}, expected {args.expect}")
+    stale = stale_internal_ranges(manifests, version, root=root)
+    if stale:
+        raise VersionError(f"sibling dependency ranges are not at {version}: {'; '.join(stale)}")
     print(version)
 
 
 def _versions_set(root: Path, manifests: Sequence[Manifest], args: argparse.Namespace) -> None:
-    changed = set_version(manifests, args.version)
+    changed = set_version(manifests, args.version, root=root)
     if args.stage:
         stage(root, changed)
     for path in changed:
@@ -92,20 +110,22 @@ _VERSIONS_COMMANDS = {"list": _versions_list, "check": _versions_check, "set": _
 
 def _versions(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
-    manifests = discover(root, (*DEFAULT_EXCLUDES, *args.exclude))
     try:
+        manifests = discover(root, (*DEFAULT_EXCLUDES, *args.exclude))
         _VERSIONS_COMMANDS[args.versions_command](root, manifests, args)
-    except VersionError as exc:
-        print(f"papita versions: {exc}", file=sys.stderr)
-        return 1
+    except _TOOL_ERRORS as exc:
+        return _tool_error("versions", exc)
     return 0
 
 
 def _release(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
+    notes_file = root / args.notes_file if args.notes_file else None
     try:
         if args.release_command == "plan":
             plan = plan_release(root, prerelease=args.prerelease, channel=args.channel)
+            if notes_file is not None and plan.version:
+                notes_file.write_text(render_notes(plan), encoding="utf-8")
         else:
             plan = prepare_release(
                 root,
@@ -113,12 +133,10 @@ def _release(args: argparse.Namespace) -> int:
                 channel=args.channel,
                 changelog=args.changelog,
                 excludes=(*DEFAULT_EXCLUDES, *args.exclude),
+                notes_file=notes_file,
             )
-    except VersionError as exc:
-        print(f"papita release: {exc}", file=sys.stderr)
-        return 1
-    if args.notes_file and plan.version:
-        Path(args.notes_file).write_text(render_notes(plan), encoding="utf-8")
+    except _TOOL_ERRORS as exc:
+        return _tool_error("release", exc)
     print(plan.outputs(), end="")
     return 0
 
@@ -139,12 +157,14 @@ def _agents(args: argparse.Namespace) -> int:
                 print("agent pack OK")
             return 1 if problems else 0
         if args.agents_command == "init":
-            result = agents_cmd.init(root)
+            result = agents_cmd.init(root, adopt=args.adopt)
         else:
-            result = agents_cmd.sync(root, dry_run=args.dry_run)
+            result = agents_cmd.sync(root, dry_run=args.dry_run, adopt=args.adopt)
     except agents_cmd.AgentsError as exc:
         print(f"papita agents: {exc}", file=sys.stderr)
         return 1
+    except _TOOL_ERRORS as exc:
+        return _tool_error("agents", exc)
     verb = "would write" if getattr(args, "dry_run", False) else "wrote"
     for rel in result.written:
         print(f"{verb} {rel}")
@@ -186,7 +206,9 @@ def _add_release(sub: Any) -> None:
         cmd.add_argument("--root", default=".")
         cmd.add_argument("--prerelease", action="store_true", help="cut X.Y.Z-<channel>.N instead of X.Y.Z")
         cmd.add_argument("--channel", default="rc", help="pre-release channel: alpha, beta or rc")
-        cmd.add_argument("--notes-file", help="write the release notes (Markdown) to this path")
+        cmd.add_argument(
+            "--notes-file", help="write the release notes (Markdown) to this path (relative to --root)"
+        )
         if name == "prepare":
             cmd.add_argument("--changelog", default="CHANGELOG.md")
             cmd.add_argument("--exclude", action="append", default=[], metavar="GLOB")
@@ -206,6 +228,12 @@ def _add_agents(sub: Any) -> None:
         cmd.add_argument("--root", default=".")
         if name == "sync":
             cmd.add_argument("--dry-run", action="store_true", help="print what would change")
+        if name in {"init", "sync"}:
+            cmd.add_argument(
+                "--adopt",
+                action="store_true",
+                help="take over pre-existing files at managed paths (they are overwritten)",
+            )
         if name == "verify":
             cmd.add_argument("--quiet", action="store_true", help="print problems only")
     agents.set_defaults(func=_agents)

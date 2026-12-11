@@ -19,4 +19,6 @@ Guide: `.cursor/skills/papita-framework/references/ai.md`.
 - API keys are `SecretStr` from a secret store; never log prompts, completions or keys.
   Parse and validate `AIResponse.text` as untrusted input.
 - Retries only via `RetryPolicy` (honours `Retry-After`); no extra retry loops.
+- Keep the adapters' identity encoding and response limits; never decompress provider
+  bodies yourself before checking size.
 - Sidecars authenticate with `SidecarAuth`; there is no auth-disabled mode.

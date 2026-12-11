@@ -1,7 +1,10 @@
 # `@papita/next-bff`
 
 `pnpm add "@papita/next-bff@github:Elmorralito/papita-project-framework#vX.Y.Z&path:/packages/ts/next-bff"`
-(pin the framework tag). Optional peer dependency: `next >=16`.
+(pin the framework tag). Optional peer dependency: `next >=16`. Node.js 22+. `dist` is not
+committed: a git install builds it with the package's `prepare` script (`tsc`), so pnpm may
+need it allowed to run build scripts (`onlyBuiltDependencies: ["@papita/next-bff"]` in
+`pnpm-workspace.yaml`, or `pnpm.onlyBuiltDependencies` in `package.json`).
 
 Hardened backend-for-frontend building blocks for Next.js 16 apps in front of a
 token-authenticated API: a catch-all proxy that turns the session cookie into
@@ -67,14 +70,15 @@ Browser code uses `@papita/web-core` with `createApiClient({ baseUrl: "/api/prox
 | Name | Purpose |
 |---|---|
 | `createBffRouteHandlers(options)` / `createBffProxy(options)` | Next 16 route handlers `{ GET, HEAD, POST, PUT, PATCH, DELETE }` / bare `(request, params) => Promise<Response>` |
-| `BffProxyOptions` | `upstreamOrigin` (required, bare origin), `upstreamPrefix="/api/v1"`, `allowPrefixes`, `mountPath`, `maxBodyBytes=1_048_576`, `timeoutMs=30000`, `sessionCookie`, `requireSession=true`, `requireIdempotencyKey=true`, `allowedContentTypes=["application/json"]`, `trustedOrigins`, `clearSessionOnUpstream401=false`, `responseCsp`, `fetch` |
-| `createAuthProxy({ publicPaths, loginPath, sessionCookieName?, csp?, apiPrefix="/api", publicOrigin? })` | `proxy.ts` gate; `next` callback receives `{ requestHeaders, nonce, csp }` with `x-nonce` set |
+| `BffProxyOptions` | `upstreamOrigin` (required, bare origin), `upstreamPrefix="/api/v1"`, `allowPrefixes`, `mountPath` (rewrites upstream-prefixed `Location`; without it such a `Location` is dropped), `maxBodyBytes=1_048_576`, `timeoutMs=30000` (1..2147483647), `sessionCookie`, `requireSession=true`, `requireIdempotencyKey=true`, `allowedContentTypes=["application/json"]`, `trustedOrigins`, `clearSessionOnUpstream401=false`, `responseCsp`, `fetch`. All validated at creation |
+| Proxy responses | Session-authenticated responses get a private `Cache-Control` (`public`/`s-maxage`/`proxy-revalidate` removed, `private` added unless `no-store`; quoted directive values are kept intact). Every response varies on `Cookie` (merged into any upstream `Vary`); a missing or blank upstream `Cache-Control` becomes `no-store`. Errors: `504 UPSTREAM_TIMEOUT`, `502 UPSTREAM_UNAVAILABLE`, `499 CLIENT_CLOSED` when the browser disconnects. Correlation ids follow the backend pattern (8-128 of `A-Za-z0-9._-`) |
+| `createAuthProxy({ publicPaths, loginPath, sessionCookieName?, csp?, apiPrefix="/api", publicOrigin? })` | `proxy.ts` gate; `next` callback receives `{ requestHeaders, nonce, csp }` with `x-nonce` set; `publicOrigin` must be a bare `https://` origin, or `http://` only for localhost, 127.0.0.1 and [::1]; no path, query, fragment or credentials (checked at creation) |
 | `decideAuth`, `isPublicPath`, `isApiPath`, `prepareCspRequest` | Pieces of the gate for custom proxies |
 | `buildCsp(nonce, opts)`, `generateNonce`, `assertCspSources` | Nonce + `'strict-dynamic'` CSP; `CspOptions`: `extraConnectSrc`, `extraImgSrc`, `extraFontSrc`, `extraStyleSrc`, `allowInlineStyleAttributes`, `upgradeInsecureRequests`, `reportTo`, `developmentEval` |
 | `securityHeaders({ hsts=true, hstsPreload=false, extraConnectSrc, baselineCsp=true })` | `HeaderEntry[]` for `next.config.ts` `headers()` |
-| `setSessionCookie(headers, token, { name?, maxAgeSeconds?, secure? })`, `clearSessionCookie`, `readSessionToken` | `__Host-session`, `HttpOnly`, `Secure`, `SameSite=Strict`, max-age clamped to `SESSION_MAX_AGE_BOUNDS` (60 s to 7 days) |
+| `setSessionCookie(headers, token, { name?, maxAgeSeconds?, secure? })`, `clearSessionCookie`, `readSessionToken` | `__Host-session`, `HttpOnly`, `Secure`, `SameSite=Strict`, max-age clamped to `SESSION_MAX_AGE_BOUNDS` (60 s to 7 days); the default name always comes from `defaultSessionCookieName()`, the same one the readers use |
 | `readCookie`, `parseCookieHeader`, `serializeCookie`, `clampMaxAge` | Low-level cookie helpers |
-| `isTrustedSameOrigin(request, { trustedOrigins? })`, `checkTrustedSameOrigin`, `normalizeOrigins` | CSRF check: `Sec-Fetch-Site`, then `Origin`, then `Referer` |
+| `isTrustedSameOrigin(request, { trustedOrigins? })`, `checkTrustedSameOrigin`, `normalizeOrigins` | CSRF check: `Sec-Fetch-Site`, then `Origin`, then `Referer`; configured origins follow the same bare-origin rule as `publicOrigin` |
 | `safeRedirectPath(next, { fallback="/", disallowPrefixes=["/api"] })` | Same-site relative destinations only |
 | `sealedCookie<T>(name, { secret, previousSecrets?, maxAgeSeconds, guard, encrypt? })` | `seal`, `unseal`, `read(request)`, `setCookie(headers, value, attrs?)`, `clearCookie`; HMAC-SHA256 or AES-256-GCM, bound to the cookie name |
 | `pkce()`, `pkceChallenge`, `randomToken(bytes=32)`, `timingSafeEqual` | OIDC helpers; `pkce()` → `{ verifier, challenge, method: "S256" }` |
@@ -112,7 +116,8 @@ pnpm --filter @papita/next-bff build
 pnpm --filter @papita/next-bff typecheck
 pnpm --filter @papita/next-bff test
 # in the app: call the route handlers with a Request and an injected `fetch`; expect 403 without
-# a same-origin signal, 400 without Idempotency-Key, 404 for `..` or `%2f` segments
+# a same-origin signal, 400 without Idempotency-Key, 404 for `..` or `%2f` segments (at any
+# encoding depth), a private Cache-Control on authenticated responses, and `Vary: Cookie` on every response
 ```
 
 ## Common mistakes
@@ -122,5 +127,7 @@ pnpm --filter @papita/next-bff test
 - Statically prerendering pages that need the nonce; nonce CSP requires dynamic rendering.
 - Leaving login or callback routes out of `publicPaths`, causing a 401/redirect loop.
 - Redirecting to a raw `?next=` value.
+- Omitting `mountPath` when the upstream answers `201`/`3xx` with `Location: /api/v1/...`;
+  the proxy drops that header instead of exposing the internal prefix.
 - Setting `PAPITA_INSECURE_COOKIES=1` anywhere except plain-HTTP local development.
 - Reading the session token in client components; it is `HttpOnly` by design.

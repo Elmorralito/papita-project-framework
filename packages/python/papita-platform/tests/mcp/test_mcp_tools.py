@@ -261,6 +261,43 @@ class TestDestructiveGate:
 
         assert wipe(target="a", plan_only=True)["data"] == {"would_delete": ["a"]}
 
+    def test_var_keyword_arguments_are_flattened_for_planner_and_plan(self) -> None:
+        seen: list[dict[str, Any]] = []
+
+        def planner(target: str, **options: Any) -> dict[str, Any]:
+            seen.append({"target": target, **options})
+            return {"would_delete": [target]}
+
+        @tool(ToolClass.DESTRUCTIVE, planner=planner)
+        def wipe(target: str, **options: Any) -> str:
+            raise AssertionError("must not run")
+
+        @tool(ToolClass.DESTRUCTIVE)
+        def purge(target: str, **options: Any) -> str:
+            raise AssertionError("must not run")
+
+        assert wipe(target="a", force=True, depth=2, plan_only=True)["ok"] is True
+        assert seen == [{"target": "a", "force": True, "depth": 2}]
+        data = purge(target="b", force=True, plan_only=True)["data"]
+        assert data["args"] == {"target": "b", "force": True}
+
+    def test_var_keyword_cannot_shadow_a_positional_only_parameter(self) -> None:
+        calls: list[tuple[str, dict[str, Any]]] = []
+
+        @tool(ToolClass.DESTRUCTIVE)
+        def wipe(target: str, /, **options: Any) -> str:
+            calls.append((target, options))
+            return target
+
+        clash = wipe("a", target="b", confirm=True, reason="cleanup", plan_only=True)
+        assert clash["ok"] is False
+        assert clash["error"]["code"] == "INVALID_ARGUMENTS"
+        assert "target" in clash["error"]["message"]
+        refused = wipe("a", target="b", confirm=True, reason="cleanup")
+        assert refused["error"]["code"] == "INVALID_ARGUMENTS"
+        assert calls == []
+        assert wipe("a", force=True, plan_only=True)["data"]["args"] == {"target": "a", "force": True}
+
     def test_plan_only_passed_to_tool_that_declares_it(self) -> None:
         @tool(ToolClass.DESTRUCTIVE)
         def wipe(target: str, *, plan_only: bool = False) -> dict[str, Any]:
