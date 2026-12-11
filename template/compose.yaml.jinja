@@ -82,6 +82,10 @@ services:
     <<: *backend
     command: [api]
     ports: ["127.0.0.1:8000:8000"]
+    networks:
+      default:
+        # The frontend reaches the API by its Kubernetes Service name in both places.
+        aliases: [{{ project_slug }}-api]
 {%- if use_postgres or use_redis %}
     depends_on:
 {%- if use_postgres %}
@@ -92,6 +96,23 @@ services:
       valkey:
         condition: service_healthy
 {%- endif %}
+{%- endif %}
+{%- if frontend_profile != "none" %}
+
+  web:
+    <<: *hardening
+    build:
+      context: frontend
+    image: {{ project_slug }}-web:dev
+{%- if frontend_profile == "next-bff" %}
+    environment:
+      UPSTREAM_API_ORIGIN: http://{{ project_slug }}-api:8000
+    tmpfs: [/tmp, /app/.next/cache]
+{%- endif %}
+    ports: ["127.0.0.1:8080:8080"]
+    depends_on:
+      api:
+        condition: service_healthy
 {%- endif %}
 {%- if use_postgres or use_redis %}
 

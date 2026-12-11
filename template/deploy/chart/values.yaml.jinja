@@ -58,16 +58,29 @@ components:
       name: {{ project_slug }}-web
       digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
     port: 8080
+    probes:
+      startup: /healthz
+      readiness: /healthz
+      liveness: /healthz
     resources:
       requests: { cpu: 25m, memory: {% if frontend_profile == "next-bff" %}128Mi{% else %}64Mi{% endif %} }
       limits: { memory: {% if frontend_profile == "next-bff" %}384Mi{% else %}128Mi{% endif %} }
 {%- if frontend_profile == "next-bff" %}
     config:
-      API_BASE_URL: http://{{ project_slug }}-api:8000
+      # Server-side only: the browser reaches the API through the BFF route.
+      UPSTREAM_API_ORIGIN: http://{{ project_slug }}-api:8000
+    # Next.js writes its image and fetch caches here; the root filesystem stays read-only.
+    extraVolumes:
+      - name: next-cache
+        emptyDir: { sizeLimit: 256Mi }
+    extraVolumeMounts:
+      - name: next-cache
+        mountPath: /app/.next/cache
 {%- endif %}
     networkPolicy:
       ingressFrom: [ingress]
-      egress: [dns{% if frontend_profile == "next-bff" %}, api{% endif %}]
+      # {% if frontend_profile == "next-bff" %}The BFF route calls the API server-side.{% else %}nginx proxies same-origin /api to the API.{% endif %}
+      egress: [dns, api]
 {%- endif %}
 {%- if use_postgres %}
 

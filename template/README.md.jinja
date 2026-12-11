@@ -27,13 +27,22 @@ SHA-256 commit ids.
 ```bash
 cd backend && poetry lock && cd ..
 scripts/export-requirements.sh      # hash-pinned requirements for the image
+{%- if web %}
+cd frontend && pnpm install && cd ..   # writes pnpm-lock.yaml; commit it, the image installs frozen
+{%- endif %}
 scripts/vendor-chart.sh             # vendors papita-app-lib into deploy/chart/vendor
 papita agents init --root . && papita agents verify --root .
 cp .env.example .env                # fill every value with: openssl rand -hex 32
 make up
 ```
 
-Then check `http://127.0.0.1:8000/health/ready` and `http://127.0.0.1:8000/api/v1/info`.
+Then check `http://127.0.0.1:8000/health/ready` and `http://127.0.0.1:8000/api/v1/info`{% if web %},
+and open the frontend at `http://127.0.0.1:8080`{% endif %}.
+{%- if web %}
+
+For frontend work, run the API with `make up` and the dev server with `cd frontend && pnpm dev`
+({% if frontend_profile == "next-bff" %}set `UPSTREAM_API_ORIGIN=http://127.0.0.1:8000`; port 3000{% else %}it proxies `/api` to the local API; port 5173{% endif %}).
+{%- endif %}
 
 ## Everyday commands
 
@@ -42,6 +51,9 @@ make test lint                      # backend tests, lint and types
 make helm-check                     # lint the chart and render every overlay
 make requirements                   # after any dependency change and poetry lock
 make deploy-plan                    # what a lab deploy would change (read-only)
+{%- if web %}
+cd frontend && pnpm typecheck && pnpm test && pnpm build
+{%- endif %}
 ```
 
 ## Before the first release

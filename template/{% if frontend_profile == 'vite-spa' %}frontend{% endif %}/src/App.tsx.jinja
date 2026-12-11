@@ -1,0 +1,40 @@
+import { useEffect, useState } from "react";
+import { ErrorPanel, StatusNotice } from "@papita/ui";
+
+import { createAppClient, type ServiceInfo } from "./api";
+
+export function App() {
+  const [info, setInfo] = useState<ServiceInfo | null>(null);
+  const [error, setError] = useState<unknown>(null);
+
+  useEffect(() => {
+    let active = true;
+    createAppClient()
+      .serviceInfo()
+      .then((value) => {
+        if (active) setInfo(value);
+      })
+      .catch((reason: unknown) => {
+        if (active) setError(reason);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  return (
+    <main className="papita-page">
+      <h1>{{ project_name }}</h1>
+      <p>{{ description }}</p>
+      {error ? (
+        <ErrorPanel error={error} autoFocus={false} />
+      ) : info ? (
+        <p>
+          API {info.name} {info.version}
+        </p>
+      ) : (
+        <StatusNotice>Loading the service information…</StatusNotice>
+      )}
+    </main>
+  );
+}

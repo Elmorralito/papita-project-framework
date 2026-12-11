@@ -1,0 +1,11 @@
+import { ServiceInfoPanel } from "./service-info";
+
+export default function HomePage() {
+  return (
+    <main className="papita-page">
+      <h1>{{ project_name }}</h1>
+      <p>{{ description }}</p>
+      <ServiceInfoPanel />
+    </main>
+  );
+}
