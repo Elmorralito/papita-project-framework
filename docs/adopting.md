@@ -4,6 +4,12 @@ There are two paths: generate a new app from the template, or adopt the framewor
 existing app one layer at a time. Either way, pin every artifact to the same release tag
 `vX.Y.Z` (ADR-0012).
 
+This page is the summary. The step-by-step guides are in [`guides/`](guides/README.md):
+[adopt in an existing repository](guides/adopt-existing-repo.md),
+[start a new project](guides/new-project.md),
+[update to a new release](guides/updating.md) and
+[extend and customise](guides/extending.md).
+
 ## New app
 
 > **Status: planned.** The Copier template is not built yet, so the commands below do not work today. Until it ships, start a new app the same way as an existing one: follow the table below from an empty repository.
@@ -11,7 +17,7 @@ existing app one layer at a time. Either way, pin every artifact to the same rel
 ```bash
 copier copy gh:Elmorralito/papita-project-framework --vcs-ref vX.Y.Z <app-dir>
 cd <app-dir>
-papita doctor project .
+papita doctor project --root .
 papita agents verify
 ```
 

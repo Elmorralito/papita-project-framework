@@ -7,12 +7,15 @@ Add the library to the app chart's `Chart.yaml`, pinned to the framework tag (`v
 dependencies:
   - name: papita-app-lib
     version: X.Y.Z
-    repository: file://<path-to-framework-checkout>/charts/papita-app-lib
+    repository: file://vendor/papita-app-lib
     # planned (not published yet): repository: oci://ghcr.io/elmorralito/charts
 ```
 
-OCI publishing is planned; until then use a checkout of the framework at the tag, or
-`helm package` the library locally and vendor the `.tgz` under the app chart's `charts/`.
+OCI publishing is planned. Until then, copy `charts/papita-app-lib` from a framework checkout
+at the tag into the app chart's `vendor/papita-app-lib/` and commit it. Keep the app chart's
+`charts/` directory gitignored. Do not vendor only a packaged `.tgz` without a `repository`:
+`helm dependency build`, which the reusable Helm check runs, then looks for an unpacked
+`charts/papita-app-lib/` directory and fails.
 Inside the framework repo, use a range (`">=0.1.0-0"`) so lockstep bumps keep matching, and do
 not commit that chart's `Chart.lock` (it is gitignored): a lock of the in-repo library goes stale
 on every bump, and without one `helm dependency build` resolves the range.

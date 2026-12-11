@@ -6,9 +6,9 @@ The cluster-facing defaults follow the *Cluster contract* in [`docs/architecture
 
 ## Usage
 
-> **Status: OCI publishing is planned, not yet available.** The release workflow does not push the chart to `oci://ghcr.io/elmorralito/charts` yet. Until it does, consume the library from a checkout of the framework at a release tag (`file://` dependency), or package it locally with `helm package charts/papita-app-lib` and vendor the `.tgz` into your chart's `charts/` directory.
+> **Status: OCI publishing is planned, not yet available.** The release workflow does not push the chart to `oci://ghcr.io/elmorralito/charts` yet. Until it does, copy `charts/papita-app-lib` from a checkout of the framework at a release tag into your chart's `vendor/papita-app-lib/`, commit it, and depend on it with a `file://` path. Keep your chart's `charts/` directory gitignored. Vendoring only a packaged `.tgz` without a `repository` does not work with `helm dependency build`, which the reusable Helm check runs: Helm then looks for an unpacked `charts/papita-app-lib/` directory and fails.
 
-`Chart.yaml` of the app chart (interim, with the framework checked out at tag `vX.Y.Z` next to your chart):
+`Chart.yaml` of the app chart (interim, with the library from tag `vX.Y.Z` vendored under `vendor/papita-app-lib/`):
 
 ```yaml
 apiVersion: v2
@@ -19,11 +19,11 @@ appVersion: "0.1.0"
 dependencies:
   - name: papita-app-lib
     version: X.Y.Z
-    repository: file://../papita-project-framework/charts/papita-app-lib
+    repository: file://vendor/papita-app-lib
     # planned: repository: oci://ghcr.io/elmorralito/charts
 ```
 
-Then run `helm dependency update` and commit your chart's `Chart.lock`.
+Then run `helm dependency update` and commit your chart's `Chart.lock`. Step-by-step setup and upgrades: [Start a new project](../../docs/guides/new-project.md#5-helm-chart) and [Update to a new framework release](../../docs/guides/updating.md).
 
 Inside this repository the example chart uses `file://../papita-app-lib` with the range `>=0.1.0-0`, so it keeps resolving across lockstep version bumps. Its `Chart.lock` is not committed (it is gitignored, together with the vendored `charts/`), because a lock of an in-repo library goes stale on every bump. Without a lock, `helm dependency build` resolves the range and writes a fresh one.
 

@@ -46,7 +46,7 @@ papita-project-framework/
 ├── template/                       # (planned) Copier template → app repo (backend, frontend profile, chart, CI callers, agent layer)
 ├── examples/github-workflows/      # caller set to copy into an app repo: ci.yml, release.yml, deploy.yml
 ├── examples/minimal-app/           # (planned) generated from template/; CI regenerates it and fails on drift
-└── docs/                           # architecture/, adr/, adopting.md, releasing.md, UPGRADING.md
+└── docs/                           # architecture/, adr/, guides/, adopting.md, releasing.md, UPGRADING.md
 ```
 
 ## Dependency rules
@@ -61,7 +61,7 @@ papita-project-framework/
 | Concern | Extension point | Typical choices |
 |---|---|---|
 | Tenancy | `TenancyConfig(mode="multi" \| "single_owner", app_role, setting_name)` | multi-tenant SaaS: `multi`; personal or single-org apps: `single_owner` |
-| Identity | `IdentityProvider` port; OIDC config objects | password + any OIDC provider; social login with PKCE |
+| Identity | `OidcProviderConfig`, `OidcIdTokenVerifier`, `TokenService` | password + any OIDC provider; social login with PKCE |
 | Idempotency | `IdempotencyStore` port | Postgres when the effect is a DB write (same transaction); Redis for external effects |
 | Error codes | `ErrorRegistry.register(exc, http_status, code)` | one registration per domain error type |
 | RBAC | `PermissionCatalog`, `ScopeResolver` | hierarchical scopes (org → site → location) or flat tenant scope |

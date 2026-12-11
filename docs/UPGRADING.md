@@ -5,12 +5,15 @@ library chart, plus the reusable workflows and the template once they ship (ADR-
 
 ## Procedure
 
+The detailed checklist, with commands for each artifact, is in
+[Update to a new framework release](guides/updating.md). In short:
+
 1. Read the section below for every version between your current tag and the target.
 2. (Planned, once the Copier template ships.) Run `copier update --vcs-ref <target-tag>` and resolve conflicts.
 3. Bump the Python and TypeScript git dependencies and the chart dependency (today a
    `file://` checkout at the tag; OCI publishing is planned), and the SHAs of the reusable
    workflows your callers pin (Dependabot's github-actions updates open those PRs).
-4. Run `papita agents sync`, then `papita doctor project .` and the full test suite.
+4. Run `papita agents sync`, then `papita doctor project --root .` and the full test suite.
 5. Deploy to preprod before prod.
 
 ## Helm library chart: hook objects

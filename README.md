@@ -21,6 +21,7 @@ The packages, charts, agent layer, CLI, the reusable CI and delivery workflows (
 ## Documentation
 
 - [Adopting the framework](docs/adopting.md)
+- Guides: [adopt in an existing repository](docs/guides/adopt-existing-repo.md), [start a new project](docs/guides/new-project.md), [update to a new release](docs/guides/updating.md), [extend and customise](docs/guides/extending.md)
 - [Architecture overview](docs/architecture/overview.md)
 - [Releasing](docs/releasing.md)
 - [Architecture decision records](docs/adr/README.md)
