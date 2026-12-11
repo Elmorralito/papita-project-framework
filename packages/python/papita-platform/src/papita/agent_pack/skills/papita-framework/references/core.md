@@ -10,6 +10,8 @@ on it.
 - Request context (correlation id, tenant, principal) and JSON logs that redact secrets.
 - Opaque, tamper-evident pagination cursors and the shared search syntax.
 - The idempotency contract that the Postgres and Redis stores implement.
+- Money: priced lines, percent discounts and taxes, document totals checks, strict number parsing.
+- PATCH bodies that can clear nullable fields without `clear_<field>` flags.
 
 ## Quick start
 
@@ -48,6 +50,8 @@ registry.register(KeyError, http_status=404, code="ITEM_NOT_FOUND")  # third-par
 | `pagination` | `PageRequest`, `PageResult[T]`, `encode_cursor` / `decode_cursor` (HMAC with `key=`) |
 | `search` | `parse_search("author:me created:>=2026-01-01 text")`, `escape_like()` |
 | `idempotency` | `IdempotencyScope`, `request_hash`, `StoredResponse`, `IdempotencyStore`, `run_idempotent` |
+| `money` | `parse_decimal(text, decimal_separator=, group_separator=)`, `parse_percent`, `Percent`, `PricedLine` (`net_unit_price`, `net_subtotal`, `tax_amount`, `total`, `with_changes`, `from_net_unit_price`), `Tolerance`, `explain_line_total`, `single_remaining_percent`, `line_tax_total`, `reconcile_totals` -> `TotalsCheck`, `InvalidAmountError` |
+| `patch` | `PatchModel` (`not_clearable`, `changes()`, `cleared()`, `is_set()`, `apply_to()`) |
 
 ## Invariants
 
@@ -58,6 +62,9 @@ registry.register(KeyError, http_status=404, code="ITEM_NOT_FOUND")  # third-par
   dicts by hand and never put internals in `message`. Use `expose=False` details for logs.
 - Cursors handed to clients are signed (`key=`) when they encode anything a user must not
   forge.
+- Money is `Decimal` end to end; never `float`. Parse user or document text with an explicit
+  format (`parse_decimal`), store the gross unit price and derive net amounts (`PricedLine`).
+- PATCH schemas subclass `PatchModel`: absent means unchanged, `null` means clear.
 - Escape user text with `escape_like()` before `LIKE`/`ILIKE`.
 
 ## Extension points

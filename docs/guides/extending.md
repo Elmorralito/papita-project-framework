@@ -171,6 +171,35 @@ recorded and skipped, and an allowlist decides which plugins may load.
 - **AI providers:** implement the `AIAdapter` Protocol (`name`, `model`, `async complete`) and
   register it in an `AdapterRegistry`. Outbound calls go through the SSRF guard.
 
+### Money, document parsers and partial updates
+
+`papita.core.money` holds the arithmetic; the document formats stay in the app. A parser for
+one source reads its own layout, then hands numbers to the framework:
+
+```python
+from papita.core.money import PricedLine, explain_line_total, parse_decimal, parse_percent, reconcile_totals
+
+
+def read_row(cells: RowCells) -> PricedLine:  # app code: knows this source's columns
+    qty = parse_decimal(cells.qty, decimal_separator=",", group_separator=".")
+    unit = parse_decimal(cells.unit, decimal_separator=",", group_separator=".")
+    total = parse_decimal(cells.total, decimal_separator=",", group_separator=".")
+    percents = [parse_percent(text, decimal_separator=",") for text in cells.percents]
+    readings = explain_line_total(qty * unit, total, discount_candidates=percents, tax_candidates=percents)
+    if not readings:
+        raise RowNeedsReview(cells)  # app error, a PlatformError subclass
+    best = readings[0]
+    return PricedLine(qty, unit, best.discount_percent or 0, best.tax_percent or 0)
+```
+
+- Corrections go through `line.with_changes(...)` on the gross unit price. If a source stores
+  only net prices, build lines with `PricedLine.from_net_unit_price`.
+- Check document footers with `reconcile_totals(basis, payable, printed_tax=..., line_tax=...,
+  adjustment=...)` and route a mismatch to review; the source-specific footer wording stays in
+  the parser.
+- PATCH schemas subclass `PatchModel` with every field optional; list fields that may change
+  but never be emptied in `not_clearable`. Persist `patch.changes()`; `None` means clear.
+
 ### Wrapping a framework component
 
 When a component almost fits, wrap it in an adapter in `infrastructure/` and expose the app's

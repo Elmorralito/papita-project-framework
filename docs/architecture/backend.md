@@ -12,6 +12,8 @@ Import name is `papita`. It requires Python 3.12 or later; apps run 3.14.
 | `context` | ContextVars: `correlation_id`, `idempotency_key`, `tenant_id`, `principal_id`; `bind()` context manager |
 | `pagination` | `PageRequest(limit ≤ max, cursor)`, `PageResult[T]`, cursors encoded as base64url JSON with an optional HMAC so they can't be tampered with |
 | `search` | Filter syntax: `author:me`, `created:>=YYYY-MM-DD`, `deleted:true`; the text-matching helper escapes `%` and `_` |
+| `money` | Exact `Decimal` money (floats rejected, `ROUND_HALF_UP`): `parse_decimal` / `parse_percent` with an explicit decimal and group separator (never guessed), `Percent` field type (0..100, fits `NUMERIC(5, 2)`); `PricedLine` (quantity, *gross* unit price, discount %, tax %) with net price, subtotals, tax and total, and `with_changes` corrections that never discount twice; `Tolerance`; `explain_line_total` (which discount/tax reading reconciles a printed line total, simplest first); `reconcile_totals` (lines + tax + adjustments vs payable, reporting which explanation matched) |
+| `patch` | `PatchModel`: PATCH bodies with JSON Merge Patch semantics (absent = unchanged, `null` = clear), so schemas need no `clear_<field>` flags; rejects empty bodies, unknown fields and `null` on `not_clearable` fields; `changes()`, `cleared()`, `apply_to()` |
 
 ## `papita.web` (extra `fastapi`)
 
