@@ -79,7 +79,7 @@ The rest of the web layer:
 
 - An `AIAdapter` protocol with an OpenAI-compatible adapter and an Ollama adapter; `AdapterRegistry` is built from settings.
 - `RetryPolicy`: exponential backoff with jitter, retrying only errors classified as retryable.
-- `validate_outbound_url(url, *, allowed_hosts, allow_private)`: requires an https scheme unless explicitly allowed, **resolves DNS and checks every address**, and blocks loopback, link-local, metadata (169.254.169.254) and private ranges unless allowed. The connection is then pinned to the resolved IP to defeat DNS rebinding.
+- `validate_outbound_url(url, *, allowed_hosts, allow_private, allow_loopback, allow_http, allowed_ports, resolver)`: requires https unless `allow_http`, refuses userinfo, **resolves DNS and checks every address**, always blocks link-local and cloud metadata addresses, and blocks loopback (`allow_loopback`) and private ranges (`allow_private`) unless opted in separately. The connection is then pinned to the resolved IP to defeat DNS rebinding.
 - `AdvisoryResult[T]` wraps every model output with `advisory=True`; apps must convert it explicitly in order to act on it.
 - `SidecarAuth`: the AI sidecar refuses to start without a shared secret of at least 32 characters, then compares it in constant time (fail closed).
 
@@ -104,7 +104,7 @@ The rest of the web layer:
 
 ## `papita.cli`
 
-- `papita doctor secrets [paths]`: scans for RFC1918 addresses, `*.ts.net` names, email addresses, AWS resource-ID shapes, private keys and high-entropy strings, using an allowlist file. CI uses it as a second line of defence after gitleaks.
+- `papita doctor secrets [paths]`: scans for RFC1918 and CGNAT addresses, `*.ts.net` names, email addresses, AWS resource-ID shapes, private keys, high-entropy strings and local machine paths (`/Users/<name>/`, `/home/<name>/`, `C:\Users\<name>`), using an allowlist file. CI uses it as a second line of defence after gitleaks.
 - `papita doctor project`: checks the `.papita/*.yaml` schemas, required files and pinned workflow refs.
 - `papita hub-snippets <app>`: prints the Argo CD Applications (preprod auto-sync, prod manual) and the secret-store paths to create, with placeholders, for human review. It **never applies anything**.
 - `papita versions list|check|set`: discovers every `pyproject.toml`, `package.json` and `Chart.yaml` with a static version, checks they agree, and stamps a new version in place.
