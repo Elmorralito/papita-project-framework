@@ -24,7 +24,7 @@ papita-project-framework/
 │   │       ├── jobs/               # worker loop, outbox relay runner, Hatchet adapter                [hatchet]
 │   │       ├── mcp/                # MCP tool classes, envelope, plan store, approvals, audit chain   [mcp]
 │   │       ├── testing/            # pytest fixtures, architecture-test helpers, RLS coverage assert
-│   │       └── cli/                # `papita doctor`, `papita hub-snippets` (stdlib only)
+│   │       └── cli/                # `papita doctor`, `hub-snippets`, `versions`, `release` (stdlib only)
 │   └── ts/
 │       ├── web-core/               # @papita/web-core: API client, typed errors, idempotency, i18n, query keys, safe CSV
 │       ├── next-bff/               # @papita/next-bff: hardened proxy, session cookies, CSRF, safe redirects, sealed cookies, PKCE, CSP
@@ -38,7 +38,7 @@ papita-project-framework/
 ├── template/                       # Copier template → app repo (backend, frontend profile, chart, CI callers, agent layer)
 ├── agents/                         # canonical agent layer: rules, skills, hooks manifest, lock, installer (ADR-0011)
 ├── examples/minimal-app/           # generated from template/; CI regenerates it and fails on drift
-└── docs/                           # architecture/, adr/, adopting.md, UPGRADING.md
+└── docs/                           # architecture/, adr/, adopting.md, releasing.md, UPGRADING.md
 ```
 
 ## Dependency rules
@@ -64,7 +64,7 @@ papita-project-framework/
 
 ## Consumption and versioning
 
-There is one SemVer line for the whole monorepo (tags `vX.Y.Z`, ADR-0012).
+There is one SemVer line for the whole monorepo (tags `vX.Y.Z`, ADR-0012), cut by the `release` workflow ([releasing.md](../releasing.md)).
 
 | Artifact | How apps consume it |
 |---|---|

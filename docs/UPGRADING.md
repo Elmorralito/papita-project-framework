@@ -1,7 +1,7 @@
 # Upgrading
 
 Every release tag `vX.Y.Z` covers the Python package, the TypeScript packages, the Helm
-library chart, the reusable workflows and the template (ADR-0012). Upgrade them together.
+library chart, the reusable workflows and the template (ADR-0012). Upgrade them together. How releases are cut: [releasing.md](releasing.md).
 
 ## Procedure
 

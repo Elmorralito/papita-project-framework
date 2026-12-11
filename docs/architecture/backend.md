@@ -106,4 +106,6 @@ The rest of the web layer:
 
 - `papita doctor secrets [paths]`: scans for RFC1918 addresses, `*.ts.net` names, email addresses, AWS resource-ID shapes, private keys and high-entropy strings, using an allowlist file. CI uses it as a second line of defence after gitleaks.
 - `papita doctor project`: checks the `.papita/*.yaml` schemas, required files and pinned workflow refs.
-- `papita hub-snippets --app <slug>`: prints the AppProject entry, Application, namespace RBAC, CoreDNS entry, registry entry, SSM path list, Prometheus proxy scrape job and Kuma monitor, all with placeholders, for human review. It **never applies anything**.
+- `papita hub-snippets <app>`: prints the Argo CD Applications (preprod auto-sync, prod manual) and the secret-store paths to create, with placeholders, for human review. It **never applies anything**.
+- `papita versions list|check|set`: discovers every `pyproject.toml`, `package.json` and `Chart.yaml` with a static version, checks they agree, and stamps a new version in place.
+- `papita release plan|prepare`: computes the next SemVer from Conventional Commits, updates the manifests and `CHANGELOG.md`, and creates the release commit and annotated tag locally ([releasing.md](../releasing.md)).

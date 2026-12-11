@@ -15,6 +15,6 @@ Format: Context, Decision, Consequences. Status is one of Proposed, Accepted or 
 | [0009](0009-helm-library-chart.md) | Helm library chart that is hardened by default; GitOps via Argo CD | Accepted |
 | [0010](0010-ci-reusable-workflows.md) | CI as SHA-pinned reusable workflows with explicit secrets | Accepted |
 | [0011](0011-agent-layer.md) | Canonical agent layer, vendor packs installed from a lock, human gates | Accepted |
-| [0012](0012-versioning.md) | One SemVer line; consumption via git tags and OCI | Accepted |
+| [0012](0012-versioning.md) | One SemVer line cut by `papita release`; consumption via git tags and OCI | Accepted |
 | [0013](0013-secret-exposure-policy.md) | Public-repo exposure policy | Accepted |
 | [0014](0014-browser-cli-bridge.md) | Hardened browser-to-CLI bridge (opt-in) | Accepted |

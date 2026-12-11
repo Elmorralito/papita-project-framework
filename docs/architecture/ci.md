@@ -30,7 +30,7 @@ Every workflow follows the same baseline:
 | `reusable-container-publish` | build → Trivy gate → smoke → push; SBOM + provenance; digests as outputs | `images` (JSON), `registry`, `platforms` | registry token |
 | `reusable-gitops-bump` | open a PR that pins `values.<env>.image.yaml` to a digest | `values-file`, `image-keys`, `digests` | GitHub App id + key |
 | `reusable-helm-check` | validate `.papita/helm.yaml` against the schema + registry fixture, then lint/template | `manifest`, `use-fixture` | `PAPITA_HUB_READ_TOKEN` (optional) |
-| `reusable-release` | merged-PR-green gate → semantic-release tag + GitHub release (major capped at minor) → dispatch publish | `required-checks`, `cap-major`, `dispatch-workflow` | GitHub App id + key (optional) |
+| `reusable-release` | merged-PR-green gate → `papita release prepare` commit + tag (major capped at minor while 0.x) → GitHub release → dispatch publish | `required-checks`, `cap-major`, `dispatch-workflow` | GitHub App id + key (optional) |
 | `reusable-http-smoke` | curl URLs with expected codes; URLs come from repo variables | `urls`, `expect` | — |
 | `reusable-template-drift` | regenerate `examples/` from `template/` and fail on diff (framework-internal) | — | — |
 
