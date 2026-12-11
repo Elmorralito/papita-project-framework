@@ -26,11 +26,17 @@
 
 ## Helm library chart `papita-app-lib`
 
-Apps declare it as a dependency and describe their components in values. A minimal app template is just:
+Apps declare it as a dependency and describe their components in values. A minimal app chart has two templates, `templates/all.yaml` and `templates/NOTES.txt`:
 
 ```yaml
-{{- include "papita.app" . }}
+{{- include "papita.all" . }}
 ```
+
+```yaml
+{{ include "papita.notes" . }}
+```
+
+`papita.app` is an alias of `papita.all`; the example chart and the template use `papita.all`.
 
 That renders every component's `Deployment`, `Service`, probes, PDB and HPA, plus the release-wide NetworkPolicies, ExternalSecrets, RBAC, Jobs and routes.
 
