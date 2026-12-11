@@ -1,0 +1,18 @@
+---
+description: Use when editing GitHub Actions workflows or composite actions
+globs: ".github/workflows/**,.github/actions/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# CI workflows
+
+Guide: `.cursor/skills/papita-framework/references/ci.md`.
+
+- Workflow and action edits need human approval before they are kept.
+- `permissions:` at the top level (empty or read); job-level elevation with a reason.
+- Every `uses:` pinned to a full commit SHA with the tag in a comment.
+- No `pull_request_target`, no `secrets: inherit`, no `${{ }}` of untrusted values inside
+  `run:` (go through `env:`); `persist-credentials: false` unless the job pushes.
+- Run `actionlint`, `zizmor --offline` and `papita doctor project` before proposing.

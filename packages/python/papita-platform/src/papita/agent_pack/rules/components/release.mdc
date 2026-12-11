@@ -1,0 +1,17 @@
+---
+description: Use when touching versions, CHANGELOG.md, tags or the release workflow
+globs: "**/CHANGELOG.md,**/pyproject.toml,**/package.json,**/Chart.yaml"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Versioning and releases
+
+Guide: `.cursor/skills/papita-framework/references/release.md`.
+
+- Never hand-edit version fields or `CHANGELOG.md`, and never create `v*` tags; the release
+  workflow runs `papita release`.
+- Commit and PR titles are Conventional Commits; breaking changes use `!` or a
+  `BREAKING CHANGE:` footer plus an `UPGRADING.md` note.
+- New packages start at the shared version; `papita versions check` stays green.

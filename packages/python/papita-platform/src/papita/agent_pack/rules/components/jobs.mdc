@@ -1,0 +1,22 @@
+---
+description: Use when writing background workers, outbox relays or orchestrated tasks with papita.jobs
+globs: "**/jobs/**,**/workers/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita.jobs
+
+Guide: `.cursor/skills/papita-framework/references/jobs.md`.
+
+- Tenant-touching job input subclasses `TenantJobInput`; tasks read data only through
+  `tenant_session(payload.tenant_id)`. `unscoped_session` is for the outbox relay and
+  audited cross-tenant jobs.
+- Register tasks with `HatchetAdapter.task`; raise `InvalidJobInputError` for input that can
+  never succeed; use `tenant_concurrency()` for fairness.
+- Tasks and publishers are idempotent (at-least-once delivery).
+- Loops use `PollingWorker` / `run_outbox_relay` with SIGTERM wired to `stop()` or a
+  `stop_event`; no bare `while True` loops.
+- No secrets in job input; never log task exception messages; `tls_strategy="none"` only on
+  loopback.

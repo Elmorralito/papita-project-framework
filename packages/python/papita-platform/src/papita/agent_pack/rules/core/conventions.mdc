@@ -1,0 +1,21 @@
+---
+description: Commit, branch, issue and PR conventions
+alwaysApply: true
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Conventions
+
+- **Commits:** Conventional Commits (`feat`, `fix`, `docs`, `refactor`, `test`, `ci`,
+  `build`, `chore`, `perf`, `security`), imperative mood, scope optional
+  (`feat(api): add export endpoint`). Breaking changes use `!` and a `BREAKING CHANGE:`
+  footer; while the version is 0.x they bump minor, so call them out in the PR.
+- **Branches:** `<type>/<issue-id>-<slug>` (for example `feat/APP-042-export-endpoint`).
+- **Issue titles:** `{type}/{PREFIX}-{NNN}: [{domain}] Sentence case summary`. The prefix
+  and domains come from `.papita/project.toml`.
+- **PRs:** fill `.github/PULL_REQUEST_TEMPLATE.md`; report only checks you actually ran;
+  split unrelated concerns into separate PRs.
+- **Skip labels** (`skip-e2e`, `skip-release`) need a reason in the PR body.
+- **Versions:** never hand-edit versions or changelogs; `papita release` owns them and
+  `papita versions check` keeps every manifest on one version line.

@@ -1,0 +1,20 @@
+---
+description: Use when writing settings, errors, logging, pagination or search code with papita.core
+globs: "**/settings.py,**/config.py,**/errors.py,**/exceptions.py"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita.core
+
+Guide: `.cursor/skills/papita-framework/references/core.md`.
+
+- Settings subclass `PlatformSettings`; env vars only, no `.env` loading; secrets are
+  `SecretStr` checked with `require_secret()`.
+- Errors are `PlatformError` subclasses or registered in the app's `ErrorRegistry`; never
+  build error dicts by hand or put user input, SQL or hostnames in `message`.
+- Log with `logging.getLogger(__name__)` and `extra={...}`; never log tokens, cookies,
+  connection strings, request bodies or `settings` (use `public_summary()`).
+- Cursors that clients could forge are signed (`encode_cursor(..., key=...)`); user text in
+  `LIKE` is escaped with `escape_like()`.

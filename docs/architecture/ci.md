@@ -1,6 +1,6 @@
 # CI/CD catalogue
 
-All reusable workflows live in `.github/workflows/reusable-*.yml` and are called with `uses: <owner>/papita-project-framework/.github/workflows/reusable-<name>.yml@<sha> # vX.Y.Z`.
+All reusable workflows live in `.github/workflows/reusable-*.yml` and are called with `uses: Elmorralito/papita-project-framework/.github/workflows/reusable-<name>.yml@<sha> # vX.Y.Z`.
 
 Every workflow follows the same baseline:
 

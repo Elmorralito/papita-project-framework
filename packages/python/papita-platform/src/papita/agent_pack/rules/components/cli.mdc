@@ -1,0 +1,16 @@
+---
+description: Use when running papita doctor, hub-snippets, versions, release or agents commands
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita CLI
+
+Guide: `.cursor/skills/papita-framework/references/cli.md`.
+
+- Run `papita doctor secrets` before proposing a commit and `papita doctor project` after
+  CI or layout changes; fix findings with placeholders, never by quoting the value.
+- `papita release prepare` creates a commit and tag: human approval first.
+- `papita hub-snippets` output is for a human to review and apply in the GitOps hub.
+- After a framework upgrade run `papita agents sync`; CI runs `papita agents verify`.

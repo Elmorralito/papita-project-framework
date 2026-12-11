@@ -31,12 +31,16 @@ _DOC_NETS = tuple(
 _PRIVATE_RANGES = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")  # papita: allow-secret
 _PRIVATE_NETS = tuple(ipaddress.ip_network(n) for n in _PRIVATE_RANGES)
 _ALLOWED_EMAIL_DOMAINS = re.compile(
-    r"@(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net)|example|invalid|test|localhost)$"
+    r"@(?:[a-z0-9-]+\.)*(?:example\.(?:com|org|net|internal)|example|invalid|test|localhost)$"
     r"|@users\.noreply\.github\.com$|^noreply@|^no-reply@",
     re.IGNORECASE,
 )
 
 _IPV4 = re.compile(r"(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})(?:/\d{1,2})?(?![\d.])")
+# Home-directory names that identify no one (CI runners, container users, doc placeholders).
+GENERIC_HOME_USERS = frozenset(
+    {"user", "username", "runner", "ubuntu", "app", "node", "nonroot", "me", "you"}
+)
 _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("tailnet-hostname", re.compile(r"\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.ts\.net\b", re.IGNORECASE)),
     ("email", re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")),
@@ -47,6 +51,8 @@ _RULES: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("private-key", re.compile(r"-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----")),
     ("github-token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{36,}\b")),
     ("mac-address", re.compile(r"\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b", re.IGNORECASE)),
+    ("local-path", re.compile(r"(?<![\w.])(?:/Users|/home)/([A-Za-z0-9._-]+)/")),
+    ("local-path", re.compile(r"\b[A-Za-z]:\\{1,2}Users\\{1,2}([A-Za-z0-9._-]+)", re.IGNORECASE)),
 )
 
 
@@ -97,6 +103,8 @@ def scan_text(text: str, path: Path, allow: frozenset[str] = frozenset()) -> Ite
                 if rule == "email" and _ALLOWED_EMAIL_DOMAINS.search(value):
                     continue
                 if rule == "mac-address" and value.lower() in {"00:00:00:00:00:00", "ff:ff:ff:ff:ff:ff"}:
+                    continue
+                if rule == "local-path" and value.lower() in GENERIC_HOME_USERS:
                     continue
                 yield Finding(path, lineno, rule, mask(value))
 

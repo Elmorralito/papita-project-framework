@@ -1,0 +1,46 @@
+# Third-party agent packs that `papita agents install <pack>` can add to a repo.
+#
+# Each pack is pinned to a "standard version": the newest stable (non-beta) upstream release
+# the framework has reviewed. The archive and the upstream LICENSE are verified against the
+# SHA-256 values below before anything is written. Packs are never copied into this repo.
+#
+# To move the standard: pick a stable release, download it, compare the hash with upstream's
+# signature manifest (`universal.zip.sig.json`), review the diff of SKILL.md, hooks and
+# subagents, then update version/tag/hashes here and note it in CHANGELOG via a `feat` commit.
+
+[impeccable]
+title = "Impeccable"
+summary = "Design skill, design-detector hooks and review subagents for frontend work"
+license = "Apache-2.0"
+homepage = "https://impeccable.style"
+source = "https://github.com/pbakaus/impeccable"
+channel = "stable"
+version = "4.13.2"
+tag_template = "skill-v{version}"
+archive_url = "https://github.com/pbakaus/impeccable/releases/download/{tag}/universal.zip"
+archive_sha256 = "92cc0f6b8a7798816a739710bb41dc570ff9e711d0975054f4473cf630020385"
+archive_size = 19698475
+license_url = "https://raw.githubusercontent.com/pbakaus/impeccable/{tag}/LICENSE"
+license_sha256 = "02bb8c3b4e70190e3986c0404ad2fd8d639b4f534252d82379cc1b502b6d1812"
+# Hook entries containing this text belong to the pack.
+hook_marker = "skills/impeccable/scripts/impeccable"
+# Per-developer and downloaded files the pack creates at runtime.
+gitignore = [
+  ".impeccable/config.local.json",
+  ".cursor/skills/impeccable/scripts/bin/",
+  ".claude/skills/impeccable/scripts/bin/",
+]
+# Components whose guides describe how to use the pack with the framework.
+components = ["design"]
+
+[impeccable.harness.cursor]
+include = [".cursor/skills/impeccable/", ".cursor/agents/impeccable-"]
+hooks_source = ".cursor/hooks.json"
+hooks_target = ".cursor/hooks.json"
+license_to = ".cursor/skills/impeccable/LICENSE"
+
+[impeccable.harness.claude]
+include = [".claude/skills/impeccable/", ".claude/agents/impeccable-"]
+hooks_source = ".claude/settings.json"
+hooks_target = ".claude/settings.json"
+license_to = ".claude/skills/impeccable/LICENSE"

@@ -9,8 +9,16 @@ installs what it uses.
 | `papita.core` | — | error hierarchy + envelope, request context, redacting JSON logging, hardened settings, signed cursors, search parser, idempotency contract |
 | `papita.web` | `fastapi`, `metrics` | `create_app()` with correlation ids, body limit, security headers, trusted hosts, CORS, cookie CSRF, metrics, `/health/{live,ready}`, envelope error handlers, `IdempotencyKey` / `ClientIp` dependencies |
 | `papita.data` | `sqlalchemy`, `postgres` | declarative base + mixins, composite tenant keys, RLS tenant sessions (multi or single-owner), unit of work, RLS / append-only migration ops, Postgres idempotency store, transactional outbox |
+| `papita.auth` | `auth` | purpose-scoped JWTs with an algorithm allowlist, Argon2 passwords, OIDC ID-token verification + PKCE, a permission catalog and an `Authorizer` that checks live database grants |
+| `papita.crypto` | `crypto` | `KeyRing`: HKDF-derived keys with MultiFernet rotation and a generic `DecryptionError` |
+| `papita.redis` | `redis` | key builder, versioned cache, Lua sliding-window rate limiter, idempotency store, sessions with idle + absolute expiry that fail closed |
+| `papita.plugins` | — | allowlisted entry-point plugin registry with manifests, ingestion runner, dead-letter sink, payload redaction |
+| `papita.ai` | `ai` | AI adapter registry (OpenAI-compatible, Ollama), retry policy, SSRF guard that resolves DNS and pins connections, advisory results that need explicit acceptance, sidecar auth |
+| `papita.jobs` | `hatchet` (optional) | polling worker with jittered backoff, outbox relay loop, Hatchet adapter with per-tenant concurrency |
+| `papita.mcp` | `mcp` | MCP tool classes and registry, argument redaction, immutable plans, human approval grants, hash-chained audit log |
 | `papita.testing` | — | architecture (layer import) assertions, RLS coverage assertion, unsafe-route policy assertion, pytest fixtures (`postgres_url`, `platform_settings`) |
-| `papita.cli` | — | `papita doctor secrets`, `papita doctor project`, `papita hub-snippets`, `papita versions`, `papita release` |
+| `papita.cli` | — | `papita doctor secrets`, `papita doctor project`, `papita hub-snippets`, `papita versions`, `papita release`, `papita agents` |
+| `papita.agent_pack` | — | package data for `papita agents`: guardrails and rules, per-component guides and rules, workflow skills, pre/post tool hooks ([agent layer](../../../docs/architecture/agents.md)) |
 
 ```python
 from papita.core.settings import PlatformSettings

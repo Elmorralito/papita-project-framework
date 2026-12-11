@@ -7,7 +7,7 @@ existing app one layer at a time. Either way, pin every artifact to the same rel
 ## New app
 
 ```bash
-copier copy gh:<owner>/papita-project-framework --vcs-ref vX.Y.Z <app-dir>
+copier copy gh:Elmorralito/papita-project-framework --vcs-ref vX.Y.Z <app-dir>
 cd <app-dir>
 papita doctor project .
 papita agents verify
@@ -26,7 +26,7 @@ can stop there.
 |---|---|---|
 | 1. Hygiene | `.gitignore` covers env files; `.env.example` holds names only; remove tracked env files and rotate anything they ever contained | `papita doctor secrets` and gitleaks are clean |
 | 2. CI | Replace local workflows with callers of the reusable workflows, pinned by SHA | `papita doctor project` reports no workflow findings |
-| 3. Agent layer | Add `.papita/project.toml`, run `papita agents install`, commit `agents.lock.json` | `papita agents verify` passes in CI |
+| 3. Agent layer | Run `papita agents init`, review `.papita/project.toml` and `.cursor/AGENTS.md`, commit the generated files and `agents.lock.json` | `papita agents verify` passes in CI |
 | 4. Backend core | Use `papita.core` settings guards, the error envelope and structured logging; keep the app's own domain code | error responses match the envelope; architecture tests pass |
 | 5. Web layer | Build the app with `create_app`; delete local middleware the framework now provides | health, metrics and security-header tests pass |
 | 6. Data layer | Adopt the mixins, unit of work, idempotency and outbox; enable RLS with the migration helpers | `assert_rls_coverage` passes on every tenant-owned table |

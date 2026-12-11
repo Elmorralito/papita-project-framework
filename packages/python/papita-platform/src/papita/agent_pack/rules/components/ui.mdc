@@ -1,0 +1,23 @@
+---
+description: Use when building React components, forms, dialogs, notices or error states with @papita/ui
+globs: "**/*.tsx"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# @papita/ui
+
+Guide: `.cursor/skills/papita-framework/references/ui.md`.
+
+- No domain logic in components: render state and call use cases from the data layer;
+  primitives never fetch or encode business rules.
+- Use `Button`, `IconButton` (with `label`), `Input`, `FormField` and `Dialog` (with `title`)
+  instead of raw elements; custom controls use the `FormField` render prop or
+  `useFormFieldControl()`.
+- Errors render through `ErrorPanel` / `ErrorBoundary`; never show stacks, `cause`, `details`
+  or a plain `Error.message`.
+- Status is never colour-only; keep `StatusNotice` mounted; move focus to blocking errors with
+  `FocusAlert`.
+- Style through `--papita-*` token roles loaded after `tokens.css` and `ui.css`; never remove
+  focus rings, target sizes or reduced-motion handling.

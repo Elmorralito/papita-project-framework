@@ -25,4 +25,4 @@ The framework enforces every control below by default. Each row names where the 
 | S19 | Secret scanning in pre-commit, on PRs and on a schedule (gitleaks plus `papita doctor secrets`) | Pre-commit, `reusable-secret-scan` | CI |
 | S20 | Supply chain: lockfiles committed and checked, pinned audit tools, Dependabot for every ecosystem, SBOM and provenance on images | Workflows | CI |
 | S21 | Agents: core guardrail rules, vendor packs verified by hash, hook paths protected by CODEOWNERS, MCP tool classes with confirm/reason/plan-only gates | `agents/`, `papita.mcp` | `papita agents verify` |
-| S22 | Placeholders only; environment identifiers live in SSM or repo variables | Template + doctor | `papita doctor secrets` |
+| S22 | Placeholders only, no local machine paths, usernames or editor settings; environment identifiers live in SSM or repo variables | Template + doctor | `papita doctor secrets` |

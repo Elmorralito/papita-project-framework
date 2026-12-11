@@ -1,0 +1,21 @@
+---
+description: Alembic migration rules (RLS, append-only, safe rollouts)
+globs: "**/alembic/**,**/migrations/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Migrations
+
+- One logical change per revision; never edit a revision that has been merged.
+- New tenant tables: composite key `(tenant_id, id)`, then in the same revision
+  `grant(...)` to the app role and `enable_tenant_rls(table)`.
+- Ledger/audit tables: `make_append_only(table)` (triggers + revoked privileges).
+- Expand/contract for live tables: add nullable column → backfill in batches → switch
+  reads → enforce `NOT NULL` in a later release. No table rewrites or long locks in a
+  single step; create indexes `CONCURRENTLY` (outside a transaction block).
+- Downgrades exist and are tested on a scratch database, but production rollback is a
+  forward fix.
+- Migrations run as a Helm pre-upgrade Job with the migration role, never at app start.
+- Running a migration against any non-local database needs explicit human approval.

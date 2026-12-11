@@ -19,7 +19,7 @@ PRIVATE = _ip(10, 20, 30, 40)
 CGNAT = _ip(100, 101, 102, 103)
 DOC = _ip(192, 0, 2, 10)
 TAILNET = "node-a." + "tail1234" + ".ts" + ".net"
-EMAIL = "someone" + "@" + "gmail.com"
+EMAIL = "someone" + "@" + "corp-mail.test.dev"
 ACCOUNT = "1234" + "5678" + "9012"
 
 
@@ -34,6 +34,9 @@ ACCOUNT = "1234" + "5678" + "9012"
         (f"account_id = {ACCOUNT}", "aws-account-id"),
         ("pool: us-east-1_" + "AbCdEfGhI", "cognito-pool-id"),
         ("mac 52:54:" + "00:ab:cd:ef", "mac-address"),
+        ("cd " + "/".join(["", "Users", "jdoe", "src", "app"]), "local-path"),
+        ("open " + "/".join(["", "home", "jdoe", "notes.txt"]), "local-path"),
+        ("path " + "\\".join(["C:", "Users", "jdoe", "app"]), "local-path"),
     ],
 )
 def test_detects(line: str, rule: str) -> None:
@@ -51,6 +54,9 @@ def test_detects(line: str, rule: str) -> None:
         "12345+bot@users.noreply.github.com",
         "version 1.2.3.4.5",
         f"host: {PRIVATE}  # {ALLOW_MARKER}",
+        "workdir: /home/runner/work/app",
+        "path: ~/.kube/config",
+        "mount /home/<user>/data",
     ],
 )
 def test_allows(line: str) -> None:

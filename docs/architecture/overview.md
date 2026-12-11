@@ -36,7 +36,6 @@ papita-project-framework/
 │   ├── workflows/ci.yml            # the framework's own CI, which calls the reusable workflows (dogfood)
 │   └── actions/*                   # composite actions
 ├── template/                       # Copier template → app repo (backend, frontend profile, chart, CI callers, agent layer)
-├── agents/                         # canonical agent layer: rules, skills, hooks manifest, lock, installer (ADR-0011)
 ├── examples/minimal-app/           # generated from template/; CI regenerates it and fails on drift
 └── docs/                           # architecture/, adr/, adopting.md, releasing.md, UPGRADING.md
 ```
@@ -68,10 +67,10 @@ There is one SemVer line for the whole monorepo (tags `vX.Y.Z`, ADR-0012), cut b
 
 | Artifact | How apps consume it |
 |---|---|
-| Python | `papita-platform = { git = "https://github.com/<owner>/papita-project-framework.git", tag = "vX.Y.Z", subdirectory = "packages/python/papita-platform", extras = [...] }` |
+| Python | `papita-platform = { git = "https://github.com/Elmorralito/papita-project-framework.git", tag = "vX.Y.Z", subdirectory = "packages/python/papita-platform", extras = [...] }` |
 | TypeScript | git dependency with `path:` pinned to the tag (pnpm), with npm-registry publishing as a later option |
-| Helm | `oci://ghcr.io/<owner>/charts/papita-app-lib` at the same version |
-| Workflows | `uses: <owner>/papita-project-framework/.github/workflows/reusable-<name>.yml@<sha>  # vX.Y.Z` |
-| Template | `copier copy gh:<owner>/papita-project-framework --vcs-ref vX.Y.Z`; `copier update` to upgrade |
+| Helm | `oci://ghcr.io/elmorralito/charts/papita-app-lib` at the same version |
+| Workflows | `uses: Elmorralito/papita-project-framework/.github/workflows/reusable-<name>.yml@<sha>  # vX.Y.Z` |
+| Template | `copier copy gh:Elmorralito/papita-project-framework --vcs-ref vX.Y.Z`; `copier update` to upgrade |
 
 Detailed designs: [backend.md](backend.md), [frontend.md](frontend.md), [platform.md](platform.md), [ci.md](ci.md), [agents.md](agents.md), [security-baseline.md](security-baseline.md).

@@ -1,0 +1,21 @@
+---
+description: Use when writing MCP tools, plans, human approvals or audit logging with papita.mcp
+globs: "**/mcp/**,mcp/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita.mcp
+
+Guide: `.cursor/skills/papita-framework/references/mcp.md`.
+
+- Every tool uses `@tool(ToolClass.READ | WRITE | DESTRUCTIVE)` with an honest class; deletes,
+  shutdowns and firewall changes are DESTRUCTIVE.
+- DESTRUCTIVE apply loads the plan by id, acts only on `plan.args`, and calls
+  `verify_grant(..., precondition=<live fingerprint>)` first. Never apply without a grant.
+- Agents never mint or approve grants: approval is `approve_cli` on a human's terminal, and
+  the approval secret is out of reach of agent-scriptable processes.
+- WRITE/DESTRUCTIVE tools pass `audit=`; anchor the last hash and check `verify_chain`.
+- No secrets in tool arguments; keep `redact_output=True`; raise `ToolError` subclasses.
+  Smoke tests run READ tools only; multi-process servers use `FileNonceStore`.

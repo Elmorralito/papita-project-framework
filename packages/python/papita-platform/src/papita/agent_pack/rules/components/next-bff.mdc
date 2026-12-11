@@ -1,0 +1,22 @@
+---
+description: Use when writing Next.js BFF proxy routes, proxy.ts, auth route handlers, cookies or CSP with @papita/next-bff
+globs: "**/app/api/**,**/proxy.ts,**/middleware.ts,**/next.config.*"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# @papita/next-bff
+
+Guide: `.cursor/skills/papita-framework/references/next-bff.md`.
+
+- Browser-to-API traffic goes only through `createBffRouteHandlers(...)` with `allowPrefixes`;
+  the token stays in the `__Host-` session cookie and `upstreamOrigin` is server-only.
+- Keep `requireSession`, `requireIdempotencyKey` and the CSRF check on; the BFF never
+  generates idempotency keys.
+- Login, logout and callback handlers call `isTrustedSameOrigin` and use `setSessionCookie` /
+  `clearSessionCookie`; redirect targets go through `safeRedirectPath`.
+- CSP comes from `createAuthProxy` in `proxy.ts` (nonce + `'strict-dynamic'`); never add
+  `'unsafe-inline'` or `'unsafe-eval'` to `script-src`.
+- OIDC state and PKCE verifiers live in a `sealedCookie` (secret >= 32 bytes from server env),
+  compared with `timingSafeEqual`.

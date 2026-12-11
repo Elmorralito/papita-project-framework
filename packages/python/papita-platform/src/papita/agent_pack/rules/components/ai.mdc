@@ -1,0 +1,22 @@
+---
+description: Use when calling model providers, validating outbound URLs, or handling AI output with papita.ai
+globs: "**/ai/**,**/llm/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita.ai
+
+Guide: `.cursor/skills/papita-framework/references/ai.md`.
+
+- AI output is advisory: wrap it in `AdvisoryResult`; state-changing code takes
+  `AcceptedResult[T]` from `accept(by=..., reason=...)` by a human or deterministic rule,
+  never by the model.
+- Outbound calls go through an adapter or `validate_outbound_url` + `pinned_async_client`;
+  never a plain client, redirects or `trust_env=True`. `allow_private` / `allow_loopback` /
+  `allow_http` only for local model servers.
+- API keys are `SecretStr` from a secret store; never log prompts, completions or keys.
+  Parse and validate `AIResponse.text` as untrusted input.
+- Retries only via `RetryPolicy` (honours `Retry-After`); no extra retry loops.
+- Sidecars authenticate with `SidecarAuth`; there is no auth-disabled mode.

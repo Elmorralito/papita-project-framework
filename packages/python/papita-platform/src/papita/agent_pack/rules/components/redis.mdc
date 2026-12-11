@@ -1,0 +1,22 @@
+---
+description: Use when writing caching, rate limiting, Redis idempotency or session code with papita.redis
+globs: "**/cache/**,**/redis/**,**/sessions/**,**/rate_limit*.py,**/infrastructure/**/redis*.py"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita.redis
+
+Guide: `.cursor/skills/papita-framework/references/redis.md`.
+
+- Security state (sessions, idempotency, rate limits) lives on its own client with
+  `noeviction` or `volatile-*`, TLS and ACL credentials; never `allkeys-*`, never logged URLs.
+- `RedisSessionStore.touch` runs on every request; `None` is 401 and
+  `ServiceUnavailableError` propagates as 503. Never catch it to let a request through.
+- Auth, password-reset and OTP limiters use `FailurePolicy.CLOSED`; `reset()` only after
+  success.
+- Keys come from `KeyBuilder` (`tenant()` for tenant data) with free-form values through
+  `digest_segment`; no raw emails, ids or tokens in key names.
+- `VersionedCache` is never a source of truth: no grants or session validity in it, `json`
+  serializer only. Redis idempotency uses `run_idempotent_releasing`.
