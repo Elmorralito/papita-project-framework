@@ -1,0 +1,42 @@
+{
+  "name": "@papita/ui",
+  "version": "0.1.0",
+  "description": "Accessible, token-driven React primitives.",
+  "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
+  "license": "MIT",
+  "author": "Elmorralito",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Elmorralito/papita-project-framework.git",
+    "directory": "packages/ts/ui"
+  },
+  "bugs": {
+    "url": "https://github.com/Elmorralito/papita-project-framework/issues"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./ui.css": "./src/ui.css"
+  },
+  "files": [
+    "dist",
+    "src/ui.css"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@papita/web-core": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": ">=19",
+    "react-dom": ">=19"
+  }
+}
