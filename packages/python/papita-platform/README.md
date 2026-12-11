@@ -10,7 +10,7 @@ installs what it uses.
 | `papita.web` | `fastapi`, `metrics` | `create_app()` with correlation ids, body limit, security headers, trusted hosts, CORS, cookie CSRF, metrics, `/health/{live,ready}`, envelope error handlers, `IdempotencyKey` / `ClientIp` dependencies |
 | `papita.data` | `sqlalchemy`, `postgres` | declarative base + mixins, composite tenant keys, RLS tenant sessions (multi or single-owner), unit of work, RLS / append-only migration ops, Postgres idempotency store, transactional outbox |
 | `papita.testing` | — | architecture (layer import) assertions, RLS coverage assertion, unsafe-route policy assertion, pytest fixtures (`postgres_url`, `platform_settings`) |
-| `papita.cli` | — | `papita doctor secrets`, `papita doctor project`, `papita hub-snippets` |
+| `papita.cli` | — | `papita doctor secrets`, `papita doctor project`, `papita hub-snippets`, `papita versions`, `papita release` |
 
 ```python
 from papita.core.settings import PlatformSettings
