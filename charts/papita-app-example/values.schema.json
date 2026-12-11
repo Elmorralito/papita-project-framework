@@ -1,0 +1,172 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "papita-app-example values",
+  "description": "Structural checks only; papita-app-lib enforces the security rules (image pins, resources, opt-outs) with explicit error messages.",
+  "type": "object",
+  "definitions": {
+    "image": {
+      "type": "object",
+      "properties": {
+        "registry": { "type": "string" },
+        "owner": { "type": "string" },
+        "name": { "type": "string" },
+        "repository": { "type": "string" },
+        "tag": { "type": ["string", "null"] },
+        "digest": { "type": ["string", "null"] },
+        "pullPolicy": { "enum": ["Always", "IfNotPresent", "Never"] }
+      }
+    },
+    "stringList": { "type": "array", "items": { "type": "string" } },
+    "component": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "kind": { "enum": ["deployment", "cronjob"] },
+        "image": { "$ref": "#/definitions/image" },
+        "command": { "$ref": "#/definitions/stringList" },
+        "args": { "$ref": "#/definitions/stringList" },
+        "port": { "type": "integer", "minimum": 0, "maximum": 65535 },
+        "replicas": { "type": "integer", "minimum": 0 },
+        "schedule": { "type": "string" },
+        "resources": { "type": ["object", "null"] },
+        "config": { "type": "object" },
+        "env": { "type": "object" },
+        "envFromSecrets": { "$ref": "#/definitions/stringList" },
+        "envFromConfigMaps": { "$ref": "#/definitions/stringList" },
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+            "path": { "type": "string" }
+          }
+        },
+        "networkPolicy": {
+          "type": "object",
+          "properties": {
+            "ingressFrom": { "$ref": "#/definitions/stringList" },
+            "egress": { "$ref": "#/definitions/stringList" },
+            "extraIngress": { "type": "array" },
+            "extraEgress": { "type": "array" }
+          }
+        },
+        "securityContext": { "type": "object" },
+        "podSecurityContext": { "type": "object" },
+        "automountServiceAccountToken": { "type": "boolean" },
+        "persistence": { "type": "object" }
+      }
+    }
+  },
+  "properties": {
+    "environment": { "type": "string", "minLength": 1 },
+    "app": {
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "partOf": { "type": "string" },
+        "clientLabelKey": { "type": "string", "minLength": 1 }
+      }
+    },
+    "image": { "$ref": "#/definitions/image" },
+    "imagePullSecrets": {
+      "type": "array",
+      "items": { "type": "object", "required": ["name"], "properties": { "name": { "type": "string" } } }
+    },
+    "hooks": {
+      "type": "object",
+      "properties": { "style": { "enum": ["helm", "argocd"] } }
+    },
+    "security": {
+      "type": "object",
+      "properties": {
+        "allowInsecure": { "type": "boolean" },
+        "podSecurityContext": { "type": "object" },
+        "containerSecurityContext": { "type": "object" },
+        "automountServiceAccountToken": { "type": "boolean" },
+        "tmpEmptyDir": { "type": "boolean" },
+        "tmpSizeLimit": { "type": "string" }
+      }
+    },
+    "components": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/definitions/component" }
+    },
+    "jobs": {
+      "type": "object",
+      "additionalProperties": {
+        "allOf": [
+          { "$ref": "#/definitions/component" },
+          {
+            "type": "object",
+            "properties": {
+              "component": { "type": "string" },
+              "hook": { "enum": ["pre", "post", "none"] },
+              "hookWeight": { "type": "integer" }
+            }
+          }
+        ]
+      }
+    },
+    "persistence": {
+      "type": "object",
+      "properties": { "storageClass": { "type": "string" } }
+    },
+    "externalSecrets": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "asHook": { "type": "boolean" },
+        "store": {
+          "type": "object",
+          "properties": {
+            "name": { "type": "string" },
+            "kind": { "enum": ["ClusterSecretStore", "SecretStore"] }
+          }
+        },
+        "refreshInterval": { "type": "string" },
+        "secrets": { "type": "object", "additionalProperties": { "type": "object" } }
+      }
+    },
+    "networkPolicy": { "type": "object", "properties": { "enabled": { "type": "boolean" } } },
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "className": { "type": "string" },
+        "host": { "type": "string" },
+        "allowedSourceRanges": { "$ref": "#/definitions/stringList" }
+      }
+    },
+    "publicRoute": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "hostnames": { "$ref": "#/definitions/stringList" },
+        "gateway": {
+          "type": "object",
+          "properties": { "name": { "type": "string" }, "namespace": { "type": "string" } }
+        },
+        "originVerify": {
+          "type": "object",
+          "properties": {
+            "required": { "type": "boolean" },
+            "headerName": { "type": "string" },
+            "existingSecret": { "type": "string" },
+            "key": { "type": "string" }
+          }
+        }
+      }
+    },
+    "metricsScrape": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "restrictResourceNames": { "type": "boolean" },
+        "scraperServiceAccount": {
+          "type": "object",
+          "properties": { "name": { "type": "string" }, "namespace": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

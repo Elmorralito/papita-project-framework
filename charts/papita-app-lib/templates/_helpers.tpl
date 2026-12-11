@@ -1,0 +1,160 @@
+{{/* Chart name, overridable with nameOverride. Call with the root context. */}}
+{{- define "papita.name" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/* Release-scoped name prefix, 63-char safe. Call with the root context. */}}
+{{- define "papita.fullname" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := default .Chart.Name .Values.nameOverride -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+<fullname>-<component>, 63-char safe: the prefix is truncated so the component suffix survives.
+Call with: (dict "root" $ "name" "api").
+*/}}
+{{- define "papita.componentFullname" -}}
+{{- $suffix := printf "-%s" .name -}}
+{{- $prefix := include "papita.fullname" .root | trunc (int (sub 63 (len $suffix))) | trimSuffix "-" -}}
+{{- printf "%s%s" $prefix $suffix -}}
+{{- end -}}
+
+{{- define "papita.chart" -}}
+{{- printf "%s-%s" .Chart.Name .Chart.Version | replace "+" "_" | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+Selector labels. Call with: (dict "root" $ ["name" "api"]).
+Without a name the selector matches every pod of the release.
+*/}}
+{{- define "papita.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "papita.name" .root }}
+app.kubernetes.io/instance: {{ .root.Release.Name }}
+{{- with .name }}
+app.kubernetes.io/component: {{ . }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Common labels: app.kubernetes.io/*, part-of and the client label (<app.clientLabelKey>: <app.clientId>).
+Call with: (dict "root" $ ["name" "api"]).
+*/}}
+{{- define "papita.labels" -}}
+{{- $root := .root -}}
+{{- $app := $root.Values.app | default dict -}}
+helm.sh/chart: {{ include "papita.chart" $root }}
+{{ include "papita.selectorLabels" . }}
+{{- with $root.Chart.AppVersion }}
+app.kubernetes.io/version: {{ . | quote }}
+{{- end }}
+app.kubernetes.io/managed-by: {{ $root.Release.Service }}
+app.kubernetes.io/part-of: {{ $app.partOf | default (include "papita.name" $root) }}
+{{- with $app.clientId }}
+{{ $app.clientLabelKey | default "papita.io/client" }}: {{ . | quote }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Image reference. Requires a digest (preferred) or an explicit tag; fails on an empty tag or "latest".
+repository = image.repository, or <registry>/<owner>/<name> with registry/owner falling back to the global image.*.
+Call with: (dict "v" $values "c" $component).
+*/}}
+{{- define "papita.image" -}}
+{{- $g := .v.image | default dict -}}
+{{- $c := .c -}}
+{{- $img := $c.image | default dict -}}
+{{- $repo := $img.repository | default "" -}}
+{{- if not $repo -}}
+{{- if not $img.name -}}
+{{- fail (printf "papita: %s.image.name (or image.repository) is required" $c._path) -}}
+{{- end -}}
+{{- $parts := list -}}
+{{- range (list ($img.registry | default $g.registry) ($img.owner | default $g.owner) $img.name) -}}
+{{- if . -}}
+{{- $parts = append $parts . -}}
+{{- end -}}
+{{- end -}}
+{{- $repo = join "/" $parts -}}
+{{- end -}}
+{{- $tag := toString ($img.tag | default ($g.tag | default "")) -}}
+{{- $digest := toString ($img.digest | default "") -}}
+{{- if eq (lower $tag) "latest" -}}
+{{- fail (printf "papita: %s.image.tag is \"latest\"; pin image.digest (preferred) or an immutable tag" $c._path) -}}
+{{- end -}}
+{{- if $digest -}}
+{{- if not (regexMatch "^sha256:[a-f0-9]{64}$" $digest) -}}
+{{- fail (printf "papita: %s.image.digest must look like sha256:<64 hex chars>" $c._path) -}}
+{{- end -}}
+{{- if $tag -}}
+{{- printf "%s:%s@%s" $repo $tag $digest -}}
+{{- else -}}
+{{- printf "%s@%s" $repo $digest -}}
+{{- end -}}
+{{- else if $tag -}}
+{{- printf "%s:%s" $repo $tag -}}
+{{- else -}}
+{{- fail (printf "papita: %s.image has no digest or tag; set image.digest (preferred) or image.tag (empty and \"latest\" are rejected)" $c._path) -}}
+{{- end -}}
+{{- end -}}
+
+{{/* Resolve a logical secret name (externalSecrets.secrets key) to the Kubernetes Secret name. Call with: (dict "v" $values "name" "app-runtime"). */}}
+{{- define "papita.secretName" -}}
+{{- $s := index (.v.externalSecrets.secrets | default dict) .name -}}
+{{- if kindIs "map" $s -}}
+{{- $s.existingSecret | default ($s.targetName | default .name) -}}
+{{- else -}}
+{{- .name -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Pod annotations: default container, checksum/config (config + env), checksum/secrets (the
+externalSecrets definitions behind envFromSecrets, so a remoteKey/data change rolls the pods),
+then podAnnotations. Call with: (dict "c" $component ["v" $values]).
+*/}}
+{{- define "papita.podAnnotations" -}}
+{{- $c := .c -}}
+{{- $a := dict "kubectl.kubernetes.io/default-container" $c._name -}}
+{{- $_ := set $a "checksum/config" (toJson (dict "config" $c.config "env" $c.env) | sha256sum) -}}
+{{- if and .v $c.envFromSecrets -}}
+{{- $defs := dict -}}
+{{- range $c.envFromSecrets -}}
+{{- $_ := set $defs . (index ($.v.externalSecrets.secrets | default dict) . | default dict) -}}
+{{- end -}}
+{{- $_ := set $a "checksum/secrets" (toJson $defs | sha256sum) -}}
+{{- end -}}
+{{- $_ := include "papita.util.merge" (dict "dst" $a "src" ($c.podAnnotations | default dict)) -}}
+{{- toYaml $a -}}
+{{- end -}}
+
+{{/* Hook annotations for jobs (hook: pre | post | none) in Helm or Argo CD style. Call with: (dict "v" $values "c" $job). */}}
+{{- define "papita.hookAnnotations" -}}
+{{- $c := .c -}}
+{{- $hook := toString $c.hook -}}
+{{- if not (has $hook (list "pre" "post" "none")) -}}
+{{- fail (printf "papita: %s.hook must be pre, post or none" $c._path) -}}
+{{- end -}}
+{{- $style := toString .v.hooks.style -}}
+{{- if not (has $style (list "helm" "argocd")) -}}
+{{- fail "papita: hooks.style must be helm or argocd" -}}
+{{- end -}}
+{{- if ne $hook "none" -}}
+{{- if eq $style "argocd" -}}
+argocd.argoproj.io/hook: {{ ternary "PreSync" "PostSync" (eq $hook "pre") }}
+argocd.argoproj.io/hook-delete-policy: BeforeHookCreation,HookSucceeded
+argocd.argoproj.io/sync-wave: {{ int $c.hookWeight | quote }}
+{{- else -}}
+helm.sh/hook: {{ ternary "pre-install,pre-upgrade" "post-install,post-upgrade" (eq $hook "pre") }}
+helm.sh/hook-weight: {{ int $c.hookWeight | quote }}
+helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+{{- end -}}
+{{- end -}}
+{{- end -}}

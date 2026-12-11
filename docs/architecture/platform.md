@@ -32,9 +32,12 @@ That renders every component's `Deployment`, `Service`, probes, PDB and HPA, plu
 
 ### Values contract
 
+Abbreviated; the full reference is [`charts/papita-app-lib/README.md`](../../charts/papita-app-lib/README.md) and the working example is `charts/papita-app-example/`.
+
 ```yaml
 app: { clientId: <client_id>, partOf: <app>, clientLabelKey: papita.io/client }  # → <clientLabelKey>: <client_id>
-image: { registry: ghcr.io, owner: <owner>, tag: "" , pullPolicy: IfNotPresent }
+image: { registry: ghcr.io, owner: <owner>, pullPolicy: IfNotPresent }
+hooks: { style: helm }                               # helm | argo
 imagePullSecrets: [{ name: ghcr-pull }]
 security:                                            # hardened defaults; explicit opt-out only
   podSecurityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
@@ -43,7 +46,7 @@ security:                                            # hardened defaults; explic
   tmpEmptyDir: true
 components:
   api:
-    image: { name: <app>-backend }
+    image: { name: <app>-backend, digest: "sha256:<64-hex>" }   # digest preferred; never latest
     args: [api]
     port: 8000
     probes: { startup: /health/live, readiness: /health/ready, liveness: /health/live }
@@ -58,8 +61,8 @@ components:
   web: { ... }
   worker: { ... }                                    # no Service when port is unset
 jobs:
-  migrate: { enabled: true, component: api, args: [migrate] }   # Argo PreSync / Helm pre-upgrade
-  smoke: { enabled: true, path: /health/live }                    # Argo PostSync
+  migrate: { component: api, args: [migrate], hook: pre }   # Helm pre-install/upgrade or Argo PreSync
+  smoke: { component: api, args: [smoke], hook: post }      # any job with hook: post (Argo PostSync)
 ingress: { enabled: false, className: nginx, host: <app>.<LAB_DOMAIN>, tls: [], allowedSourceRanges: [] }
 publicRoute:                                         # Gateway API, public edge
   enabled: false
@@ -70,7 +73,7 @@ externalSecrets:
   enabled: true
   store: { name: <secret-store>, kind: ClusterSecretStore }
   refreshInterval: 1h
-  secrets: { app-runtime: { remoteKey: /<org>/<cluster>/<app>/<env>/runtime } }
+  secrets: { app-runtime: { remoteKey: /<org>/<cluster>/<app>/<env>/runtime } }   # or existingSecret: <name>
 networkPolicy: { enabled: true, dnsNamespace: kube-system, httpsEgress: { enabled: false, exceptCidrs: [RFC1918, CGNAT, link-local] }, orchestrator: { enabled: false, namespace: orchestrator, port: 7070 } }
 datastores: { postgres: { inCluster: false, externalCidr: "" }, redis: { inCluster: false, auth: true } }
 metricsScrape: { enabled: true, scraperServiceAccount: { name: <scraper-sa>, namespace: <ns> } }  # Role: services/proxy get
@@ -80,7 +83,7 @@ access: { rbac: { enabled: false, operators: [], viewers: [], allowSecrets: fals
 ### Chart rules
 
 - The library renders with **hardened defaults**. Turning anything off requires an explicit value, such as `security.containerSecurityContext.readOnlyRootFilesystem: false`, which the chart logs in `NOTES.txt`.
-- `image.tag` must be set in production renders: an empty tag or `latest` fails when `environment=prod`. `values.<env>.image.yaml` holds the GitOps pins.
+- Every component image needs `image.digest` (preferred) or an explicit immutable tag, in every environment; an empty tag or `latest` fails the render. `values.<env>.image.yaml` holds the GitOps pins.
 - Ingress for `/metrics` is never rendered. The metrics port is only reachable through the API service proxy.
 - `values.schema.json` is shipped for the app chart template.
 - **Tests:** `helm lint`, `helm template` against fixture values for each profile, kubeconform with strict mode, and checkov with no baseline (the library itself must pass cleanly).
@@ -119,7 +122,7 @@ cluster only needs a different values overlay, never a template fork.
 4. Add the DNS entry for `<app>.<LAB_DOMAIN>`.
 5. Register the app in the hub's Helm client registry.
 6. Create the secret-store parameters (values never in git).
-7. Add the Prometheus proxy scrape job and an uptime monitor on the smoke path.
+7. Add the Prometheus proxy scrape job and an uptime monitor on the app's health endpoint.
 
 `papita hub-snippets` prints these changes with placeholders for a human to review and apply in the hub repo. It never applies anything.
 
