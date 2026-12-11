@@ -1,0 +1,88 @@
+# Probe URLs until each answers with an expected status code. Keep the URLs in repository or
+# environment variables, not in the workflow file.
+name: reusable-http-smoke
+
+on:
+  workflow_call:
+    inputs:
+      urls:
+        description: Newline list of URLs (https:// only unless allow-http is true; no credentials)
+        type: string
+        required: true
+      expect:
+        description: Comma list of acceptable HTTP status codes
+        type: string
+        default: "200"
+      retries:
+        description: Attempts per URL, 1 to 60
+        type: string
+        default: "10"
+      delay-seconds:
+        description: Seconds between attempts, 1 to 60
+        type: string
+        default: "6"
+      allow-http:
+        description: Also accept http:// URLs (for example a private ingress without TLS)
+        type: boolean
+        default: false
+      runs-on:
+        description: JSON runner labels; private URLs need a runner that can reach them
+        type: string
+        default: '["ubuntu-24.04"]'
+
+permissions: {}
+
+jobs:
+  smoke:
+    name: HTTP smoke
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 20
+    permissions: {}
+    steps:
+      - name: Probe the URLs
+        env:
+          URLS: ${{ inputs.urls }}
+          EXPECT: ${{ inputs.expect }}
+          RETRIES: ${{ inputs.retries }}
+          DELAY: ${{ inputs.delay-seconds }}
+          ALLOW_HTTP: ${{ inputs.allow-http }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$EXPECT" =~ ^[1-5][0-9]{2}(,[1-5][0-9]{2})*$ ]] || fail "expect must be a comma list of HTTP status codes"
+          [[ "$RETRIES" =~ ^[0-9]{1,2}$ ]] && [ "$RETRIES" -ge 1 ] && [ "$RETRIES" -le 60 ] || fail "retries must be 1 to 60"
+          [[ "$DELAY" =~ ^[0-9]{1,2}$ ]] && [ "$DELAY" -ge 1 ] && [ "$DELAY" -le 60 ] || fail "delay-seconds must be 1 to 60"
+          scheme='https'
+          proto='=https'
+          if [ "$ALLOW_HTTP" = "true" ]; then
+            scheme='https?'
+            proto='=https,http'
+          fi
+          url_re="^${scheme}://[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?(:[0-9]{1,5})?(/[A-Za-z0-9._~!\$&'()*+,;=:%/-]*)?(\?[A-Za-z0-9._~!\$&'()*+,;=:%/?-]*)?$"
+          urls=()
+          while IFS= read -r url; do
+            [ -z "$url" ] && continue
+            [[ "$url" =~ $url_re ]] || fail "not an allowed URL (scheme, host, no credentials): line $(( ${#urls[@]} + 1 ))"
+            urls+=("$url")
+          done <<< "$URLS"
+          [ "${#urls[@]}" -gt 0 ] || fail "urls is empty"
+
+          failed=0
+          for url in "${urls[@]}"; do
+            code=000
+            for attempt in $(seq "$RETRIES"); do
+              if code="$(curl --proto "$proto" --proto-redir "$proto" -sS -o /dev/null -w '%{http_code}' --max-time 10 "$url")"; then
+                if [[ ",$EXPECT," == *",$code,"* ]]; then break; fi
+              else
+                code=000
+              fi
+              if [ "$attempt" -lt "$RETRIES" ]; then sleep "$DELAY"; fi
+            done
+            if [[ ",$EXPECT," == *",$code,"* ]]; then
+              echo "| $url | $code | ok |" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::error::$url answered $code, expected one of $EXPECT."
+              echo "| $url | $code | failed |" >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+          done
+          exit "$failed"

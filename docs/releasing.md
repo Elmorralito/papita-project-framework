@@ -1,8 +1,23 @@
 # Releasing
 
 Every release is one tag, `vX.Y.Z`, that covers all packages in the monorepo: the Python
-package, the TypeScript packages, the Helm library chart, the reusable workflows and the
-template (ADR-0012).
+package, the TypeScript packages, the Helm library chart and the reusable workflows and
+composite actions under `.github/` (ADR-0012). The Copier template is planned and will join the
+same tag when it ships.
+The release stamps versions and creates the tag and GitHub release; it does not publish
+artifacts to registries yet (pushing the chart to `oci://ghcr.io/elmorralito/charts` is planned).
+
+Stamping rewrites top-level `version`/`appVersion` fields, plus `^`, `~` or exact ranges in
+a `package.json` `peerDependencies` object that point at a sibling package of the same
+release (the operator is kept). `papita versions check` fails if such a peer range lags the
+shared version. Runtime and dev dependencies on siblings are never stamped, because the
+lockfile pins them and a release does not regenerate it (`--frozen-lockfile` would fail):
+declare them with `workspace:` specs and let pnpm resolve them. In-repo `file://` chart
+dependencies use a range (`>=0.1.0-0`) so they keep matching. The example chart's
+`Chart.lock` is not committed (it is gitignored with the vendored `charts/`), because a lock of
+an in-repo library would go stale on every bump: without a lock, `helm dependency build`
+resolves the range and writes a fresh one. Apps that consume a released chart still commit
+their own `Chart.lock` and run `helm dependency update` when they bump the dependency.
 
 ## How versions are chosen
 
@@ -20,9 +35,16 @@ commit header the release reads.
 
 ## Cutting a release
 
+The release is gated on the framework's own CI ([ci.md](architecture/ci.md)): when there is
+something to release, the plan job requires the `CI gate` check of `ci.yml` to have passed on the
+exact commit being released (`required-checks-gate` in commit mode). `CI gate` covers the secret
+scan, Actions lint, Trivy, the Python and TypeScript suites, the Helm checks and the chart render
+checks. Dispatch only after CI on `main` is green; otherwise the plan job fails before anything is
+tagged.
+
 1. Open **Actions → release → Run workflow** on `main`. Keep **dry-run** checked.
 2. Read the job summary: it shows the next tag and the release notes.
-3. Run it again with **dry-run** unchecked. The `Tag and publish` job waits for a reviewer
+3. Run it again with **dry-run** unchecked. The `Tag and release` job waits for a reviewer
    on the `release` environment.
 4. After approval the job:
    - stamps the version into every manifest;
@@ -58,6 +80,11 @@ python3 -m papita.cli.main release prepare   # commit + tag locally, never pushe
 
    Tags pushed with `GITHUB_TOKEN` do not trigger other workflows. Publishing therefore
    belongs in the release workflow itself, or must be triggered by the App token.
+4. **Required check:** require `CI gate` on `main` so the commit the release evaluates already
+   passed it.
+
+Apps release with `reusable-release` instead of copying this workflow; the
+[example caller set](../examples/github-workflows/README.md) chains it to publish, promote and sync.
 
 ## Adding a package
 

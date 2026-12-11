@@ -1,0 +1,287 @@
+# Promote a release to one environment. Argo CD Applications track `release/<env>` in the app
+# repository; this job pins the image digests in the environment's pins file on top of the release
+# tag, moves the env branch to that commit and records the same pin on the base branch.
+# The job runs in the caller-named GitHub Environment: required reviewers there are the approval.
+name: reusable-gitops-promote
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub Environment the job runs in (for example preprod or prod)
+        type: string
+        required: true
+      env-branch:
+        description: Deploy pointer the environment's Argo CD Application tracks (release/<env>)
+        type: string
+        required: true
+      source-ref:
+        description: Release tag to promote (vX.Y.Z); it must be reachable from base-branch
+        type: string
+        required: true
+      pins-file:
+        description: Values file that holds the environment's image pins (deploy/chart/values.<env>.image.yaml)
+        type: string
+        required: true
+      pins:
+        description: >-
+          Newline list of PATH=TAG@DIGEST, the `papita gitops pin --image` format; PATH is the
+          dotted values path of an image mapping and TAG must equal source-ref without the v
+        type: string
+        required: true
+      record-on-main:
+        description: >-
+          pull-request (default) opens a PR with the same pin on base-branch; push pushes it
+          directly (needs a token allowed to bypass the branch rules); none records nothing
+        type: string
+        default: pull-request
+      base-branch:
+        description: Branch the pin is recorded on and the tag must be reachable from
+        type: string
+        default: main
+      commit-prefix:
+        description: Subject prefix of the pin commit; reusable-release skips such commits
+        type: string
+        default: "chore(gitops):"
+      app-client-id:
+        description: >-
+          Client ID of a GitHub App allowed to push release/* (and to open PRs whose checks run);
+          empty uses GITHUB_TOKEN
+        type: string
+        default: ""
+    secrets:
+      app-private-key:
+        description: Private key of the GitHub App named by app-client-id
+        required: false
+    outputs:
+      revision:
+        description: Commit SHA the env branch points at after the promotion
+        value: ${{ jobs.promote.outputs.revision }}
+
+permissions: {}
+
+env:
+  PYTHONPATH: .papita-framework/packages/python/papita-platform/src
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  promote:
+    name: Promote ${{ inputs.source-ref }} to ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: gitops-promote-${{ inputs.env-branch }}
+      cancel-in-progress: false
+    permissions:
+      contents: write # move the env branch (and push the pin to base-branch in push mode)
+      pull-requests: write # open the pin pull request on base-branch
+    outputs:
+      revision: ${{ steps.move.outputs.revision }}
+    steps:
+      - name: Validate inputs
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          ENV_BRANCH: ${{ inputs.env-branch }}
+          SOURCE_REF: ${{ inputs.source-ref }}
+          PINS_FILE: ${{ inputs.pins-file }}
+          PINS: ${{ inputs.pins }}
+          RECORD: ${{ inputs.record-on-main }}
+          BASE: ${{ inputs.base-branch }}
+          PREFIX: ${{ inputs.commit-prefix }}
+          APP_CLIENT_ID: ${{ inputs.app-client-id }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$ENVIRONMENT" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]] || fail "environment must match ^[a-z0-9][a-z0-9-]{0,40}$"
+          [[ "$ENV_BRANCH" =~ ^release/[a-z0-9][a-z0-9-]{0,40}$ ]] || fail "env-branch must match ^release/[a-z0-9][a-z0-9-]{0,40}$"
+          [[ "$SOURCE_REF" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]] || fail "source-ref must be a vX.Y.Z tag"
+          [[ "$PINS_FILE" =~ ^[A-Za-z0-9._/-]{1,200}\.ya?ml$ && "$PINS_FILE" != /* && "/$PINS_FILE/" != */../* ]] \
+            || fail "pins-file must be a relative .yaml path without '..'"
+          [[ "$RECORD" =~ ^(pull-request|push|none)$ ]] || fail "record-on-main must be pull-request, push or none"
+          [[ "$BASE" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ && "$BASE" != *..* && "$BASE" != release/* ]] \
+            || fail "invalid base-branch"
+          [[ "$PREFIX" =~ ^[a-z]+(\([a-z0-9._/-]+\))?!?:$ ]] || fail "commit-prefix must look like type(scope):"
+          [[ -z "$APP_CLIENT_ID" || "$APP_CLIENT_ID" =~ ^[A-Za-z0-9.]{1,64}$ ]] || fail "invalid app-client-id"
+          count=0
+          while IFS= read -r pin; do
+            [ -z "$pin" ] && continue
+            [[ "$pin" =~ ^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*=([^@]+)@sha256:[0-9a-f]{64}$ ]] \
+              || fail "pins lines must be PATH=TAG@sha256:<64 hex>"
+            [ "${BASH_REMATCH[2]}" = "${SOURCE_REF#v}" ] || fail "pin tag ${BASH_REMATCH[2]} is not ${SOURCE_REF#v}"
+            count=$((count + 1))
+          done <<< "$PINS"
+          [ "$count" -gt 0 ] || fail "pins is empty"
+
+      - name: Create GitHub App token
+        id: app
+        if: inputs.app-client-id != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      # Credentials persist because this job pushes the env branch (and the pin branch); it
+      # uploads no artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.source-ref }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
+          persist-credentials: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      - name: Check the release tag
+        env:
+          SOURCE_REF: ${{ inputs.source-ref }}
+          BASE: ${{ inputs.base-branch }}
+        run: |
+          tagged="$(git rev-parse --verify "refs/tags/$SOURCE_REF^{commit}")"
+          if [ "$(git rev-parse HEAD)" != "$tagged" ]; then
+            echo "::error::HEAD is not the commit of tag $SOURCE_REF."
+            exit 1
+          fi
+          git fetch --no-tags origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+          if ! git merge-base --is-ancestor "$tagged" "refs/remotes/origin/$BASE"; then
+            echo "::error::$SOURCE_REF is not reachable from $BASE; only released commits are promoted."
+            exit 1
+          fi
+
+      - name: Configure git identity
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          if [ -n "$APP_SLUG" ]; then
+            id="$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+            git config user.name "${APP_SLUG}[bot]"
+            git config user.email "${id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          fi
+
+      # Shared by the env-branch pin and the base-branch record so both write identical pins.
+      - name: Write the pin helper
+        run: |
+          cat > "$RUNNER_TEMP/pin.sh" <<'EOF'
+          args=(--file "$PINS_FILE")
+          while IFS= read -r pin; do
+            if [ -n "$pin" ]; then args+=(--image "$pin"); fi
+          done <<< "$PINS"
+          output="$(python3 -m papita.cli.main gitops pin "${args[@]}")"
+          changed="$(sed -n 's/^changed=//p' <<< "$output")"
+          if [ "$changed" = "true" ]; then
+            git add -- "$PINS_FILE"
+            git commit --quiet -m "$PREFIX pin $ENVIRONMENT to $SOURCE_REF"
+          fi
+          EOF
+
+      - name: Pin the images on the release tag
+        env:
+          PINS_FILE: ${{ inputs.pins-file }}
+          PINS: ${{ inputs.pins }}
+          PREFIX: ${{ inputs.commit-prefix }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          SOURCE_REF: ${{ inputs.source-ref }}
+        run: |
+          # shellcheck source=/dev/null
+          . "$RUNNER_TEMP/pin.sh"
+          echo "Pins changed on $SOURCE_REF: ${changed:-false}"
+
+      # The env branch is a deploy pointer: it always equals the release tag plus one pin commit,
+      # so it is replaced, not merged. The lease names the exact commit observed (or requires the
+      # branch to be absent), so a concurrent promotion is never overwritten blindly. A resync of
+      # the same tag and pins keeps the existing commit (same tree and parents).
+      - name: Move the env branch
+        id: move
+        env:
+          ENV_BRANCH: ${{ inputs.env-branch }}
+        run: |
+          revision="$(git rev-parse HEAD)"
+          observed=""
+          if remote="$(git ls-remote --exit-code --heads origin "refs/heads/$ENV_BRANCH")"; then
+            observed="${remote%%[[:space:]]*}"
+          else
+            rc=$?
+            [ "$rc" -eq 2 ] || exit "$rc"
+          fi
+          if [ -n "$observed" ] && [ "$observed" != "$revision" ]; then
+            git fetch --no-tags origin "+refs/heads/$ENV_BRANCH:refs/remotes/origin/$ENV_BRANCH"
+            if [ "$(git rev-parse "refs/remotes/origin/$ENV_BRANCH")" = "$observed" ] &&
+              [ "$(git rev-parse "$observed^{tree}" "$observed^@")" = "$(git rev-parse "HEAD^{tree}" "HEAD^@")" ]; then
+              revision="$observed"
+            fi
+          fi
+          if [ "$observed" = "$revision" ]; then
+            echo "$ENV_BRANCH already points at an identical commit, $revision."
+          else
+            git push --force-with-lease="refs/heads/$ENV_BRANCH:$observed" origin "HEAD:refs/heads/$ENV_BRANCH"
+          fi
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "$ENV_BRANCH → \`$revision\` (was ${observed:-absent})" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record the pin on the base branch
+        if: inputs.record-on-main != 'none'
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          RECORD: ${{ inputs.record-on-main }}
+          BASE: ${{ inputs.base-branch }}
+          PINS_FILE: ${{ inputs.pins-file }}
+          PINS: ${{ inputs.pins }}
+          PREFIX: ${{ inputs.commit-prefix }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          SOURCE_REF: ${{ inputs.source-ref }}
+          REVISION: ${{ steps.move.outputs.revision }}
+        run: |
+          record() {
+            git fetch --no-tags origin "+refs/heads/$BASE:refs/remotes/origin/$BASE"
+            git checkout --quiet --detach "refs/remotes/origin/$BASE"
+            # shellcheck source=/dev/null
+            . "$RUNNER_TEMP/pin.sh"
+          }
+
+          if [ "$RECORD" = "push" ]; then
+            for attempt in 1 2 3; do
+              record
+              if [ "$changed" != "true" ]; then
+                echo "$BASE already records these pins."
+                exit 0
+              fi
+              if git push origin "HEAD:refs/heads/$BASE"; then exit 0; fi
+              echo "::warning::$BASE moved during attempt $attempt; retrying."
+            done
+            echo "::error::Could not push the pin to $BASE."
+            exit 1
+          fi
+
+          record
+          if [ "$changed" != "true" ]; then
+            echo "$BASE already records these pins."
+            exit 0
+          fi
+          branch="gitops/$ENVIRONMENT-$SOURCE_REF"
+          observed=""
+          if remote="$(git ls-remote --exit-code --heads origin "refs/heads/$branch")"; then
+            observed="${remote%%[[:space:]]*}"
+          else
+            rc=$?
+            [ "$rc" -eq 2 ] || exit "$rc"
+          fi
+          git push --force-with-lease="refs/heads/$branch:$observed" origin "HEAD:refs/heads/$branch"
+          open="$(gh pr list --head "$branch" --base "$BASE" --state open --json number --jq length)"
+          if [ "$open" != "0" ]; then
+            echo "A pull request for $branch is already open."
+            exit 0
+          fi
+          body="Records the pins that \`$ENVIRONMENT\` runs: \`$PINS_FILE\` at $SOURCE_REF, deployed from \`$REVISION\`.
+
+          Generated by reusable-gitops-promote. Merge it so the next release starts from the deployed pins; do not edit the pins by hand."
+          gh pr create --base "$BASE" --head "$branch" --title "$PREFIX pin $ENVIRONMENT to $SOURCE_REF" --body "$body"

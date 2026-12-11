@@ -1,0 +1,7 @@
+# actionlint 1.7.12 predates the job.workflow_repository and job.workflow_sha contexts that the
+# reusable workflows use to check out the framework at the exact commit the caller pinned.
+paths:
+  .github/workflows/reusable-*.yml:
+    ignore:
+      - 'property "workflow_repository" is not defined in object type \{check_run_id: '
+      - 'property "workflow_sha" is not defined in object type \{check_run_id: '

@@ -1,0 +1,50 @@
+{
+ "prs-first": {
+  "data": {
+   "repository": {
+    "object": {
+     "associatedPullRequests": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "number": 9,
+        "state": "MERGED",
+        "headRefOid": "3333333333333333333333333333333333333333",
+        "mergeCommit": {
+         "oid": "2222222222222222222222222222222222222222"
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "rollup-first": {
+  "data": {
+   "repository": {
+    "object": {
+     "statusCheckRollup": {
+      "contexts": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "CI gate",
+         "status": "COMPLETED",
+         "conclusion": "FAILURE"
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}

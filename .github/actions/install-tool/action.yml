@@ -1,0 +1,18 @@
+name: Install pinned tools
+description: >-
+  Install sha256-verified, version-pinned CI tools from tools.lock for the runner architecture into
+  $RUNNER_TEMP/papita-bin and add it to PATH. Linux X64 and ARM64 only; no version overrides.
+inputs:
+  tools:
+    description: Space-separated subset of gitleaks actionlint zizmor kubeconform helm trivy argocd
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install tools
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        IFS=$' \t\n' read -r -d '' -a tools <<<"$TOOLS" || true
+        bash "$GITHUB_ACTION_PATH/install.sh" "${tools[@]}"

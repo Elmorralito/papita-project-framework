@@ -1,0 +1,73 @@
+{
+ "prs-first": {
+  "data": {
+   "repository": {
+    "object": {
+     "associatedPullRequests": {
+      "pageInfo": {
+       "hasNextPage": false,
+       "endCursor": null
+      },
+      "nodes": [
+       {
+        "number": 7,
+        "state": "OPEN",
+        "headRefOid": "3333333333333333333333333333333333333333",
+        "mergeCommit": null
+       },
+       {
+        "number": 8,
+        "state": "MERGED",
+        "headRefOid": "3333333333333333333333333333333333333333",
+        "mergeCommit": {
+         "oid": "5555555555555555555555555555555555555555"
+        }
+       }
+      ]
+     }
+    }
+   }
+  }
+ },
+ "rollup-first": {
+  "data": {
+   "repository": {
+    "object": {
+     "statusCheckRollup": {
+      "contexts": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "CI gate",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "NEUTRAL"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "docs",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED"
+        },
+        {
+         "__typename": "StatusContext",
+         "context": "ci/legacy",
+         "state": "SUCCESS"
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}

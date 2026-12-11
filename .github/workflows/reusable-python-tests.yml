@@ -1,0 +1,209 @@
+# pytest for one Poetry project, with optional throwaway PostgreSQL and Redis containers bound to
+# 127.0.0.1. Images must be pinned by digest. The database password is generated per run and masked.
+name: reusable-python-tests
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory containing pyproject.toml, relative to the repository root
+        type: string
+        default: "."
+      python-version-file:
+        description: Python version file, relative to working-directory
+        type: string
+        default: .python-version
+      python-version:
+        description: Python version used when python-version-file does not exist
+        type: string
+        default: "3.12"
+      poetry-version:
+        description: Poetry version (X.Y.Z)
+        type: string
+        default: 2.2.1
+      install-args:
+        description: Arguments for `poetry install` (for example `--all-extras --with dev`)
+        type: string
+        default: --no-interaction
+      pytest-args:
+        description: Extra pytest arguments, split on whitespace without shell quoting (for example `-m postgres -x`)
+        type: string
+        default: ""
+      coverage:
+        description: >-
+          Run `coverage run -m pytest`, enforce the project's coverage settings with `coverage report`
+          and upload coverage.xml as an artifact
+        type: boolean
+        default: false
+      coverage-artifact-name:
+        description: Artifact name for coverage.xml
+        type: string
+        default: coverage-xml
+      postgres:
+        description: Start PostgreSQL and export its URL
+        type: boolean
+        default: false
+      postgres-image:
+        description: PostgreSQL image pinned by digest (name[:tag]@sha256:...); required when postgres is true
+        type: string
+        default: ""
+      database-url-env:
+        description: Environment variable that receives the PostgreSQL URL
+        type: string
+        default: PAPITA_TEST_DATABASE_URL
+      database-url-scheme:
+        description: URL scheme (SQLAlchemy driver) for the PostgreSQL URL
+        type: string
+        default: postgresql+psycopg
+      redis:
+        description: Start Redis and export its URL
+        type: boolean
+        default: false
+      redis-image:
+        description: Redis image pinned by digest (name[:tag]@sha256:...); required when redis is true
+        type: string
+        default: ""
+      redis-url-env:
+        description: Environment variable that receives the Redis URL
+        type: string
+        default: PAPITA_TEST_REDIS_URL
+      runs-on:
+        description: Runner label
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  tests:
+    name: Python tests
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Validate inputs
+        env:
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+          POSTGRES: ${{ inputs.postgres }}
+          POSTGRES_IMAGE: ${{ inputs.postgres-image }}
+          DATABASE_URL_ENV: ${{ inputs.database-url-env }}
+          DATABASE_URL_SCHEME: ${{ inputs.database-url-scheme }}
+          REDIS: ${{ inputs.redis }}
+          REDIS_IMAGE: ${{ inputs.redis-image }}
+          REDIS_URL_ENV: ${{ inputs.redis-url-env }}
+          COVERAGE_ARTIFACT_NAME: ${{ inputs.coverage-artifact-name }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          image_re='^[a-z0-9./_-]+(:[A-Za-z0-9._-]+)?@sha256:[a-f0-9]{64}$'
+          env_name() {
+            [[ "$1" =~ ^[A-Z][A-Z0-9_]{0,63}$ ]] &&
+              [[ ! "$1" =~ ^(PATH|HOME|SHELL|IFS|ENV|BASH_ENV|NODE_OPTIONS|LD_.*|GITHUB_.*|RUNNER_.*|ACTIONS_.*|PYTHON.*|POETRY_.*|PIP_.*|VIRTUAL_ENV)$ ]]
+          }
+          arg_re='^[][A-Za-z0-9_./:=,@+%^-]+$'
+          read -r -a args <<<"$PYTEST_ARGS" || true
+          for arg in "${args[@]}"; do
+            [[ "$arg" =~ $arg_re ]] || fail "pytest-args has an unsupported argument"
+          done
+          [[ "$COVERAGE_ARTIFACT_NAME" =~ ^[A-Za-z0-9._-]{1,100}$ ]] || fail "coverage-artifact-name must match ^[A-Za-z0-9._-]{1,100}$"
+          if [ "$POSTGRES" = true ]; then
+            [[ "$POSTGRES_IMAGE" =~ $image_re ]] || fail "postgres-image must be pinned by digest (name[:tag]@sha256:...)"
+            env_name "$DATABASE_URL_ENV" || fail "database-url-env must match ^[A-Z][A-Z0-9_]{0,63}$ and not be a reserved name"
+            [[ "$DATABASE_URL_SCHEME" =~ ^[a-z][a-z0-9+.-]{0,31}$ ]] || fail "database-url-scheme is not a valid URL scheme"
+          fi
+          if [ "$REDIS" = true ]; then
+            [[ "$REDIS_IMAGE" =~ $image_re ]] || fail "redis-image must be pinned by digest (name[:tag]@sha256:...)"
+            env_name "$REDIS_URL_ENV" || fail "redis-url-env must match ^[A-Z][A-Z0-9_]{0,63}$ and not be a reserved name"
+          fi
+
+      - name: Start PostgreSQL
+        if: inputs.postgres
+        env:
+          IMAGE: ${{ inputs.postgres-image }}
+          URL_ENV: ${{ inputs.database-url-env }}
+          SCHEME: ${{ inputs.database-url-scheme }}
+        run: |
+          POSTGRES_PASSWORD="$(openssl rand -hex 24)"
+          echo "::add-mask::$POSTGRES_PASSWORD"
+          export POSTGRES_PASSWORD
+          docker run --detach --name papita-postgres --publish 127.0.0.1::5432 \
+            --env POSTGRES_PASSWORD --env POSTGRES_USER=papita --env POSTGRES_DB=papita_test \
+            "$IMAGE" >/dev/null
+          for _ in $(seq 1 60); do
+            if docker exec papita-postgres pg_isready --quiet --host 127.0.0.1 --username papita --dbname papita_test; then
+              port="$(docker port papita-postgres 5432/tcp | head -n 1)"
+              port="${port##*:}"
+              echo "$URL_ENV=$SCHEME://papita:$POSTGRES_PASSWORD@127.0.0.1:$port/papita_test" >>"$GITHUB_ENV"
+              echo "PostgreSQL is ready on 127.0.0.1:$port; URL exported as $URL_ENV."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::PostgreSQL did not become ready in 60 seconds"
+          docker logs --tail 50 papita-postgres
+          exit 1
+
+      - name: Start Redis
+        if: inputs.redis
+        env:
+          IMAGE: ${{ inputs.redis-image }}
+          URL_ENV: ${{ inputs.redis-url-env }}
+        run: |
+          docker run --detach --name papita-redis --publish 127.0.0.1::6379 "$IMAGE" >/dev/null
+          for _ in $(seq 1 30); do
+            if [ "$(docker exec papita-redis redis-cli ping 2>/dev/null)" = PONG ]; then
+              port="$(docker port papita-redis 6379/tcp | head -n 1)"
+              port="${port##*:}"
+              echo "$URL_ENV=redis://127.0.0.1:$port/0" >>"$GITHUB_ENV"
+              echo "Redis is ready on 127.0.0.1:$port; URL exported as $URL_ENV."
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "::error::Redis did not become ready in 30 seconds"
+          docker logs --tail 50 papita-redis
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      - uses: ./.papita-framework/.github/actions/setup-python-poetry
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          python-version-file: ${{ inputs.python-version-file }}
+          python-version: ${{ inputs.python-version }}
+          poetry-version: ${{ inputs.poetry-version }}
+          install-args: ${{ inputs.install-args }}
+
+      - name: pytest
+        working-directory: ${{ inputs.working-directory }}
+        env:
+          PYTEST_ARGS: ${{ inputs.pytest-args }}
+          COVERAGE: ${{ inputs.coverage }}
+        run: |
+          read -r -a args <<<"$PYTEST_ARGS" || true
+          if [ "$COVERAGE" != true ]; then
+            poetry run pytest "${args[@]}"
+            exit 0
+          fi
+          poetry run coverage run -m pytest "${args[@]}"
+          poetry run coverage xml -o coverage.xml --fail-under=0
+          poetry run coverage report
+
+      - name: Upload coverage.xml
+        if: ${{ !cancelled() && inputs.coverage }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.coverage-artifact-name }}
+          path: ${{ inputs.working-directory }}/coverage.xml
+          retention-days: 7
+          if-no-files-found: warn
+          overwrite: true

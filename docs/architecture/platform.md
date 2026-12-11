@@ -2,6 +2,8 @@
 
 ## Containers (template recipes)
 
+> **Status: planned.** The container recipes below ship with the Copier template, which is not built yet. They describe the target design; no Dockerfiles exist in the repository today.
+
 - **Backend:**
   - Two-stage `python:3.14-slim`, pinned by digest.
   - Installs **from the lockfile** (`poetry export --without-hashes=false` piped to `pip install --require-hashes`).
@@ -15,9 +17,11 @@
 
 ## Compose (local development)
 
+> **Status: planned.** Part of the Copier template; no Compose files exist yet.
+
 - Ports are published on `127.0.0.1` only.
 - Postgres uses SCRAM auth with a dev password from `.env`. It never uses `trust`.
-- Redis has `requirepass`, `protected-mode yes` and `maxmemory-policy volatile-lru`. Security state goes in its own logical database.
+- Redis has `requirepass` and `protected-mode yes`. Security state runs on its own instance with `maxmemory-policy noeviction`; an optional cache-only instance may use `allkeys-lru`.
 - A one-shot `migrate` service; `api` and `web` start only after the health checks pass.
 
 ## Helm library chart `papita-app-lib`
@@ -37,7 +41,7 @@ Abbreviated; the full reference is [`charts/papita-app-lib/README.md`](../../cha
 ```yaml
 app: { clientId: <client_id>, partOf: <app>, clientLabelKey: papita.io/client }  # → <clientLabelKey>: <client_id>
 image: { registry: ghcr.io, owner: <owner>, pullPolicy: IfNotPresent }
-hooks: { style: helm }                               # helm | argo
+hooks: { style: helm }                               # helm | argocd
 imagePullSecrets: [{ name: ghcr-pull }]
 security:                                            # hardened defaults; explicit opt-out only
   podSecurityContext: { runAsNonRoot: true, runAsUser: 10001, fsGroup: 10001, seccompProfile: { type: RuntimeDefault } }
@@ -61,44 +65,47 @@ components:
   web: { ... }
   worker: { ... }                                    # no Service when port is unset
 jobs:
-  migrate: { component: api, args: [migrate], hook: pre }   # Helm pre-install/upgrade or Argo PreSync
-  smoke: { component: api, args: [smoke], hook: post }      # any job with hook: post (Argo PostSync)
-ingress: { enabled: false, className: nginx, host: <app>.<LAB_DOMAIN>, tls: [], allowedSourceRanges: [] }
+  migrate: { component: api, args: [migrate], hook: pre }   # Helm pre-install/upgrade or Argo CD PreSync
+  smoke: { component: api, args: [smoke], hook: post }      # any job with hook: post (Argo CD PostSync)
+ingress: { enabled: false, className: nginx, host: <app>.<LAB_DOMAIN>, tls: [], allowedSourceRanges: [192.0.2.0/24] }  # nginx only; empty is an opt-out
 publicRoute:                                         # Gateway API, public edge
   enabled: false
   gateway: { name: public, namespace: envoy-gateway-system }
   hostnames: [<app>.<PUBLIC_DOMAIN>]
-  originVerify: { headerName: X-Origin-Verify, existingSecret: "" }   # value injected at apply time, never in git
+  originVerify: { required: true, headerName: X-Origin-Verify, existingSecret: "" }   # see the library README for Argo CD
 externalSecrets:
   enabled: true
   store: { name: <secret-store>, kind: ClusterSecretStore }
   refreshInterval: 1h
-  secrets: { app-runtime: { remoteKey: /<org>/<cluster>/<app>/<env>/runtime } }   # or existingSecret: <name>
+  secrets: { app-runtime: { remoteKey: /<org>/<cluster>/<app>/<env>/runtime, asHook: true } }   # Secret <fullname>-app-runtime; or existingSecret: <name>
 networkPolicy: { enabled: true, dnsNamespace: kube-system, httpsEgress: { enabled: false, exceptCidrs: [RFC1918, CGNAT, link-local] }, orchestrator: { enabled: false, namespace: orchestrator, port: 7070 } }
-datastores: { postgres: { inCluster: false, externalCidr: "" }, redis: { inCluster: false, auth: true } }
+datastores: { postgres: { inCluster: false, externalCidr: "" }, redis: { inCluster: false, externalCidr: "" } }
 metricsScrape: { enabled: true, scraperServiceAccount: { name: <scraper-sa>, namespace: <ns> } }  # Role: services/proxy get
-access: { rbac: { enabled: false, operators: [], viewers: [], allowSecrets: false } }
+access: { rbac: { enabled: false, operators: [], viewers: [], allowSecrets: false, allowExec: false, allowJobCreate: false, allowDeploymentPatch: false } }
 ```
 
 ### Chart rules
 
-- The library renders with **hardened defaults**. Turning anything off requires an explicit value, such as `security.containerSecurityContext.readOnlyRootFilesystem: false`, which the chart logs in `NOTES.txt`.
+- The library renders with **hardened defaults**. Weakening one globally (for example `security.containerSecurityContext.readOnlyRootFilesystem: false`) fails the render. Opt-outs are per component (for example `components.<name>.securityContext.readOnlyRootFilesystem: false`), are listed in `NOTES.txt`, and fail production renders unless `security.allowInsecure: true`. The full opt-out list (including token volumes, world-wide CIDRs and allow-all NetworkPolicy rules) is in the library README.
+- `environment` must be `local`, `dev`, `ci`, `test`, `staging`, `preprod`, `prod` or `production`; `prod` and `production` turn on the production gate, and any other value fails the render.
 - Every component image needs `image.digest` (preferred) or an explicit immutable tag, in every environment; an empty tag or `latest` fails the render. `values.<env>.image.yaml` holds the GitOps pins.
 - Ingress for `/metrics` is never rendered. The metrics port is only reachable through the API service proxy.
-- `values.schema.json` is shipped for the app chart template.
-- **Tests:** `helm lint`, `helm template` against fixture values for each profile, kubeconform with strict mode, and checkov with no baseline (the library itself must pass cleanly).
+- `charts/papita-app-example/values.schema.json` is a strict schema (unknown keys, `latest` and malformed digests are rejected) that app charts can copy. Generating it from the Copier template is planned.
+- Every scalar the library writes into a manifest is quoted, and names, label keys and values, enums and quantities must match their Kubernetes format, so a value cannot inject YAML even when an app chart has no schema.
+- **Tests:** `charts/papita-app-lib/tests/render-check.sh` runs `helm lint --strict` and `helm template` for every overlay of the example chart, plus negative and positive cases. **Planned:** kubeconform in strict mode and checkov with no baseline in CI (the library itself must pass cleanly).
 
 ## Cluster contract
 
-The framework targets Kubernetes clusters running on Proxmox VE guests and delivered by
-Argo CD. Everything an app relies on is a chart value with a default, so a different
-cluster only needs a different values overlay, never a template fork.
+The framework targets Kubernetes clusters on any infrastructure (Proxmox VE guests are one
+supported target), delivered by Argo CD or plain Helm. Everything an app relies on is a chart
+value with a default, so a different cluster only needs a different values overlay, never a
+template fork.
 
 | Concern | Values key | Default |
 |---|---|---|
-| Private ingress | `ingress.className` | `nginx` |
+| Private ingress | `ingress.className` | `nginx` (ingress-nginx today; a Gateway API private edge is planned) |
 | Public edge | `publicRoute.gateway.{name,namespace}` | Gateway API `public` in `envoy-gateway-system` |
-| Public route opt-in | namespace label + `publicRoute.originVerify` | label `papita.io/public-routes: "true"`; every rule matches an origin-verify header whose value comes from a Secret |
+| Public route opt-in | namespace label + `publicRoute.originVerify` | label `papita.io/public-routes: "true"`; every rule matches an origin-verify header whose value comes from a Secret, and the route is withheld when it cannot be read. `originVerify.required: false` (header enforced at the Gateway instead) drops the match and is an opt-out that production must allow with `security.allowInsecure` |
 | Secrets | `externalSecrets.store`, `externalSecrets.secrets.*.remoteKey` | `ClusterSecretStore` named in values; paths `/<org>/<cluster>/<app>/<env>/<purpose>` |
 | Image pull | `imagePullSecrets` | `ghcr-pull` |
 | Storage | `persistence.storageClass` | none (must be set; clusters often have no default class) |
@@ -109,24 +116,34 @@ cluster only needs a different values overlay, never a template fork.
 
 ### Artifacts the app repo owns
 
-- `.papita/helm.yaml` (`HelmDeployRequest`): the template generates it with placeholders; `client_id`, `namespace` and `release` must match the GitOps hub's registry, and `chart.path` must be under `deploy/`.
+- `.papita/helm.yaml` (`HelmDeployRequest`): the template (planned) generates it with placeholders; `client_id`, `namespace` and `release` must match the app registry in your GitOps repository, and `chart.path` must be under `deploy/`.
 - `.papita/iac.yaml` (`WorkloadRequest`): optional, used to request PVE guests.
 - `deploy/chart/values.<env>.image.yaml`: GitOps image pins, never `latest`.
 - Observability: JSON logs to stdout, `/metrics` through the API proxy, alert rules in `deploy/observability/rules/*.yml` (labels `severity` and `plane`), and a Grafana dashboard JSON whose datasource UID is a template variable.
 
-### Onboarding in the GitOps hub (outside the framework)
+### Onboarding in your GitOps repository (outside the framework)
 
-1. Add the repo and namespaces to the Argo CD AppProject.
+1. Add one Argo CD AppProject per environment (`<app>-<env>`), or reuse an existing one.
 2. Add an Argo CD `Application` per environment.
 3. Create the namespace, ServiceAccount and Role.
 4. Add the DNS entry for `<app>.<LAB_DOMAIN>`.
-5. Register the app in the hub's Helm client registry.
-6. Create the secret-store parameters (values never in git).
+5. Register the app in the GitOps repository's app registry, if it keeps one.
+6. Create the parameters in a secret store supported by External Secrets (values never in git).
 7. Add the Prometheus proxy scrape job and an uptime monitor on the app's health endpoint.
+8. Issue the CI token of each AppProject's `ci-sync` role and store it as the `ARGOCD_AUTH_TOKEN` secret of the matching GitHub Environment.
 
-`papita hub-snippets` prints these changes with placeholders for a human to review and apply in the hub repo. It never applies anything.
+`papita hub-snippets` prints steps 1, 2 and 6 with placeholders for a human to review and apply in the GitOps repository. It never applies anything. The output follows these rules:
+
+- **Env branches.** Each Application tracks the env branch `release/<env>` in the app repository (prefix configurable with `--env-branch-prefix`), never `main`. Promotion moves that branch to a commit built on top of the release tag whose only change is the image pin in `values.<env>.image.yaml`; `papita gitops pin` writes the pin and `papita gitops check-commit` verifies a commit is pin-only.
+- **Least-privilege AppProject per environment.** One source repository, one destination namespace (`<namespace>-<env>`), no cluster-scoped kinds, and a namespaced whitelist of exactly the kinds the library chart renders, so an app chart cannot create anything else. Orphaned resources raise a warning. `--project` skips the generated AppProjects and uses an existing one for both environments.
+- **Preprod syncs automatically** with prune and self-heal, and keeps the resources finalizer so deleting the Application cleans up.
+- **Prod syncs manually.** No automated sync: every prod release is an explicit sync triggered by an approved promotion. No resources finalizer: deleting the Application must never cascade-delete prod. A commented sync-window example shows how to restrict when prod may sync.
+- **CI token scoped to get and sync.** Each AppProject defines a `ci-sync` role that may only `get` and `sync` its own Application. The token issued for that role lives in the GitHub Environment of that environment, so a leaked preprod token cannot touch prod, and no token can change project, repository or cluster settings.
+- Both environments use `CreateNamespace=false`, `PruneLast=true` and a bounded retry. Every interpolated value is validated, so the output cannot carry injected YAML.
 
 ## Guarded local deploy
+
+> **Status: planned.** The script ships with the Copier template, which is not built yet.
 
 `deploy/scripts/papita-deploy.sh` deploys to a non-production environment from a developer machine. It:
 

@@ -1,0 +1,124 @@
+# Python quality for one Poetry project: lock check, ruff format, ruff check, mypy and (opt-in)
+# interrogate, each run through `poetry run` in working-directory.
+name: reusable-python-quality
+
+on:
+  workflow_call:
+    inputs:
+      working-directory:
+        description: Directory containing pyproject.toml, relative to the repository root
+        type: string
+        default: "."
+      python-version-file:
+        description: Python version file, relative to working-directory
+        type: string
+        default: .python-version
+      python-version:
+        description: Python version used when python-version-file does not exist
+        type: string
+        default: "3.12"
+      poetry-version:
+        description: Poetry version (X.Y.Z)
+        type: string
+        default: 2.2.1
+      install-args:
+        description: Arguments for `poetry install` (for example `--all-extras --with dev`)
+        type: string
+        default: --no-interaction
+      ruff-format:
+        description: Run `ruff format --check`
+        type: boolean
+        default: true
+      ruff-check:
+        description: Run `ruff check`
+        type: boolean
+        default: true
+      mypy:
+        description: Run mypy
+        type: boolean
+        default: true
+      mypy-targets:
+        description: Space-separated relative paths for mypy; empty runs plain `mypy` (config files/packages)
+        type: string
+        default: src
+      interrogate:
+        description: Run `interrogate -q` (docstring coverage; threshold from the project config)
+        type: boolean
+        default: false
+      interrogate-targets:
+        description: Space-separated relative paths for interrogate
+        type: string
+        default: src
+      runs-on:
+        description: Runner label
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  quality:
+    name: Python quality
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      - uses: ./.papita-framework/.github/actions/setup-python-poetry
+        with:
+          working-directory: ${{ inputs.working-directory }}
+          python-version-file: ${{ inputs.python-version-file }}
+          python-version: ${{ inputs.python-version }}
+          poetry-version: ${{ inputs.poetry-version }}
+          install-args: ${{ inputs.install-args }}
+
+      - name: Validate tool targets
+        env:
+          MYPY_TARGETS: ${{ inputs.mypy-targets }}
+          INTERROGATE_TARGETS: ${{ inputs.interrogate-targets }}
+        run: |
+          read -r -a targets <<<"$MYPY_TARGETS $INTERROGATE_TARGETS" || true
+          for target in "${targets[@]}"; do
+            if [[ ! "$target" =~ ^[A-Za-z0-9._/-]+$ || "$target" == /* || "$target" == -* || "/$target/" == */../* ]]; then
+              echo "::error::mypy-targets and interrogate-targets must be relative paths without .."
+              exit 1
+            fi
+          done
+
+      - name: ruff format
+        if: inputs.ruff-format
+        run: poetry run ruff format --check
+
+      - name: ruff check
+        if: inputs.ruff-check
+        run: poetry run ruff check --output-format=github
+
+      - name: mypy
+        if: inputs.mypy
+        env:
+          MYPY_TARGETS: ${{ inputs.mypy-targets }}
+        run: |
+          read -r -a targets <<<"$MYPY_TARGETS" || true
+          poetry run mypy "${targets[@]}"
+
+      - name: interrogate
+        if: inputs.interrogate
+        env:
+          INTERROGATE_TARGETS: ${{ inputs.interrogate-targets }}
+        run: |
+          read -r -a targets <<<"$INTERROGATE_TARGETS" || true
+          poetry run interrogate -q "${targets[@]}"

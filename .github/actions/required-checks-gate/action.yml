@@ -1,0 +1,44 @@
+name: Required checks gate
+description: >-
+  Fail unless every check run and commit status on a commit passed (GraphQL statusCheckRollup,
+  paginated). In merged-pr mode the commit is the head of the pull request whose merge commit is
+  exactly `sha`. The calling job needs contents, checks, pull-requests and statuses read permissions.
+inputs:
+  sha:
+    description: 40-character commit SHA (the merge commit in merged-pr mode)
+    required: true
+  mode:
+    description: merged-pr (evaluate the head of the PR merged as `sha`) or commit (evaluate `sha`)
+    required: false
+    default: merged-pr
+  required-checks:
+    description: Newline list of check-run or status-context names that must be present and SUCCESS
+    required: false
+    default: ""
+  ignore-checks:
+    description: Newline list of check names to leave out, such as the running workflow's own jobs
+    required: false
+    default: ""
+  token:
+    description: Token with read access to the repository's pull requests, checks and statuses
+    required: true
+outputs:
+  evaluated-sha:
+    description: Commit whose checks were evaluated
+    value: ${{ steps.gate.outputs.evaluated-sha }}
+  pr-number:
+    description: Pull request number (merged-pr mode only)
+    value: ${{ steps.gate.outputs.pr-number }}
+runs:
+  using: composite
+  steps:
+    - name: Evaluate checks
+      id: gate
+      shell: bash
+      env:
+        SHA: ${{ inputs.sha }}
+        MODE: ${{ inputs.mode }}
+        REQUIRED_CHECKS: ${{ inputs.required-checks }}
+        IGNORE_CHECKS: ${{ inputs.ignore-checks }}
+        GH_TOKEN: ${{ inputs.token }}
+      run: bash "$GITHUB_ACTION_PATH/gate.sh"

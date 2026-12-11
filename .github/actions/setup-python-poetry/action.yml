@@ -1,0 +1,125 @@
+name: Set up Python and Poetry
+description: >-
+  Install Python (from .python-version, falling back to an explicit version), a pinned Poetry in its
+  own virtualenv, restore the project's in-project .venv from cache, check the lock file and run
+  `poetry install`.
+inputs:
+  working-directory:
+    description: Directory containing pyproject.toml, relative to the workspace
+    required: false
+    default: "."
+  python-version-file:
+    description: Python version file, relative to working-directory
+    required: false
+    default: .python-version
+  python-version:
+    description: Python version used when python-version-file does not exist
+    required: false
+    default: "3.12"
+  poetry-version:
+    description: Poetry version (X.Y.Z)
+    required: false
+    default: 2.2.1
+  install-args:
+    description: Arguments for `poetry install`, space-separated (for example `--all-extras --with dev`)
+    required: false
+    default: --no-interaction
+  require-lock:
+    description: Run `poetry check --lock` and fail when poetry.lock is missing or stale
+    required: false
+    default: "true"
+outputs:
+  python-version:
+    description: Exact Python version installed
+    value: ${{ steps.python.outputs.python-version }}
+  cache-hit:
+    description: Whether the .venv was restored from an exact cache hit
+    value: ${{ steps.cache.outputs.cache-hit }}
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      id: inputs
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        PYTHON_VERSION_FILE: ${{ inputs.python-version-file }}
+        PYTHON_VERSION: ${{ inputs.python-version }}
+        POETRY_VERSION: ${{ inputs.poetry-version }}
+        INSTALL_ARGS: ${{ inputs.install-args }}
+        REQUIRE_LOCK: ${{ inputs.require-lock }}
+      run: |
+        fail() { echo "::error::setup-python-poetry: $1"; exit 1; }
+        relative_path() { [[ "$1" =~ ^[A-Za-z0-9._/-]+$ && "$1" != /* && "/$1/" != */../* ]]; }
+        relative_path "$WORKING_DIRECTORY" || fail "working-directory must be a relative path without .."
+        relative_path "$PYTHON_VERSION_FILE" || fail "python-version-file must be a relative path without .."
+        [[ "$POETRY_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "poetry-version must be X.Y.Z"
+        [[ "$REQUIRE_LOCK" =~ ^(true|false)$ ]] || fail "require-lock must be true or false"
+        [ -f "$WORKING_DIRECTORY/pyproject.toml" ] || fail "no pyproject.toml in working-directory"
+
+        version="$PYTHON_VERSION"
+        if [ -f "$WORKING_DIRECTORY/$PYTHON_VERSION_FILE" ]; then
+          version="$(head -n 1 "$WORKING_DIRECTORY/$PYTHON_VERSION_FILE" | tr -d '[:space:]')"
+        fi
+        [[ "$version" =~ ^3\.[0-9]+(\.[0-9]+)?$ ]] || fail "Python version must look like 3.X or 3.X.Y"
+
+        IFS=$' \t\n' read -r -d '' -a args <<<"$INSTALL_ARGS" || true
+        for arg in "${args[@]}"; do
+          [[ "$arg" =~ ^(--?[A-Za-z][A-Za-z0-9-]*(=[A-Za-z0-9._,:-]+)?|[A-Za-z0-9][A-Za-z0-9._,:-]*)$ ]] ||
+            fail "install-args has an unsupported argument"
+        done
+        {
+          echo "python-version=$version"
+          echo "args-hash=$(printf '%s\n' "${args[@]}" | sha256sum | cut -c1-16)"
+        } >>"$GITHUB_OUTPUT"
+
+    - name: Set up Python
+      id: python
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+      with:
+        python-version: ${{ steps.inputs.outputs.python-version }}
+
+    - name: Install Poetry
+      shell: bash
+      env:
+        POETRY_VERSION: ${{ inputs.poetry-version }}
+        PYTHON_PATH: ${{ steps.python.outputs.python-path }}
+      # The PATH entry is a fixed directory under RUNNER_TEMP, never derived from inputs.
+      run: | # zizmor: ignore[github-env]
+        # Poetry gets its own venv; only its entry point goes on PATH so the project keeps the setup-python interpreter.
+        venv="$RUNNER_TEMP/papita-poetry-venv"
+        bin="$RUNNER_TEMP/papita-poetry-bin"
+        "$PYTHON_PATH" -m venv "$venv"
+        "$venv/bin/pip" install --quiet --disable-pip-version-check "poetry==$POETRY_VERSION"
+        mkdir -p "$bin"
+        ln -sf "$venv/bin/poetry" "$bin/poetry"
+        echo "$bin" >>"$GITHUB_PATH"
+        {
+          echo "POETRY_VIRTUALENVS_IN_PROJECT=true"
+          echo "POETRY_NO_INTERACTION=1"
+        } >>"$GITHUB_ENV"
+        "$bin/poetry" --version
+
+    - name: Restore the virtualenv
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ inputs.working-directory }}/.venv
+        key: papita-venv-${{ runner.os }}-${{ runner.arch }}-py${{ steps.python.outputs.python-version }}-poetry${{ inputs.poetry-version }}-${{ steps.inputs.outputs.args-hash }}-${{ hashFiles(format('{0}/poetry.lock', inputs.working-directory)) }}
+
+    - name: Check the lock file
+      if: inputs.require-lock == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: poetry check --lock
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        INSTALL_ARGS: ${{ inputs.install-args }}
+        PYTHON_PATH: ${{ steps.python.outputs.python-path }}
+      run: |
+        IFS=$' \t\n' read -r -d '' -a args <<<"$INSTALL_ARGS" || true
+        poetry env use "$PYTHON_PATH"
+        poetry install "${args[@]}"

@@ -11,7 +11,13 @@ from typing import Any
 
 from papita import __version__
 from papita.cli import agents as agents_cmd
-from papita.cli.hub import DEFAULT_CLIENT_LABEL, DEFAULT_PARAM_PREFIX, hub_snippets
+from papita.cli.gitops import GitopsError, check_commit, parse_image_spec, pin_images
+from papita.cli.hub import (
+    DEFAULT_CLIENT_LABEL,
+    DEFAULT_ENV_BRANCH_PREFIX,
+    DEFAULT_PARAM_PREFIX,
+    hub_snippets,
+)
 from papita.cli.project import run_project_checks
 from papita.cli.release import plan_release, prepare_release, render_notes
 from papita.cli.secrets_scan import scan_paths
@@ -69,17 +75,35 @@ def _doctor_project(args: argparse.Namespace) -> int:
 
 
 def _hub(args: argparse.Namespace) -> int:
-    print(
-        hub_snippets(
+    try:
+        text = hub_snippets(
             args.app,
             owner=args.owner,
             namespace=args.namespace,
             project=args.project,
             client_label_key=args.client_label_key,
             secret_prefix=args.secret_prefix,
+            env_branch_prefix=args.env_branch_prefix,
         )
-    )
+    except ValueError as exc:
+        return _tool_error("hub-snippets", exc)
+    print(text, end="")
     return 0
+
+
+def _gitops(args: argparse.Namespace) -> int:
+    try:
+        if args.gitops_command == "pin":
+            pins = [parse_image_spec(spec) for spec in args.image]
+            changed = pin_images(Path(args.file), pins, create=args.create)
+            print(f"changed={'true' if changed else 'false'}")
+            return 0
+        result = check_commit(Path(args.root), args.rev, args.prefix, args.allow)
+    except (GitopsError, OSError) as exc:
+        print(f"papita gitops: {exc}", file=sys.stderr)
+        return 2
+    print(f"papita gitops: {result.reason}", file=sys.stderr)
+    return 0 if result.ok else 1
 
 
 def _versions_list(root: Path, manifests: Sequence[Manifest], args: argparse.Namespace) -> None:
@@ -175,6 +199,37 @@ def _agents(args: argparse.Namespace) -> int:
     if not (result.written or result.removed):
         print("agent pack up to date")
     return 0
+
+
+def _add_gitops(sub: Any) -> None:
+    gitops = sub.add_parser("gitops", help="pin image tags and digests; verify pin-only commits")
+    gitops_sub = gitops.add_subparsers(dest="gitops_command", required=True)
+    pin = gitops_sub.add_parser(
+        "pin", help="write tag and digest under image mappings; prints changed=true|false"
+    )
+    pin.add_argument("--file", required=True, help="values file, e.g. deploy/chart/values.prod.image.yaml")
+    pin.add_argument(
+        "--image",
+        action="append",
+        required=True,
+        metavar="PATH=TAG@DIGEST",
+        help="dotted mapping path, SemVer tag (no leading v) and sha256 digest; repeatable",
+    )
+    pin.add_argument("--create", action="store_true", help="create the file and missing mappings if absent")
+    check = gitops_sub.add_parser(
+        "check-commit", help="exit 0 if REV is a pin-only commit, 1 if not, 2 on errors"
+    )
+    check.add_argument("--rev", required=True, help="commit to check")
+    check.add_argument("--prefix", required=True, help="required start of the commit subject")
+    check.add_argument(
+        "--allow",
+        action="append",
+        required=True,
+        metavar="GLOB",
+        help="fnmatch glob for repo-relative paths the commit may change; repeatable",
+    )
+    check.add_argument("--root", default=".", help="directory inside the repository")
+    gitops.set_defaults(func=_gitops)
 
 
 def _add_versions(sub: Any) -> None:
@@ -303,15 +358,26 @@ def build_parser() -> argparse.ArgumentParser:
     project.add_argument("--root", default=".")
     project.set_defaults(func=_doctor_project)
 
-    hub = sub.add_parser("hub-snippets", help="print placeholder hub YAML for an app (prints only)")
-    hub.add_argument("app")
-    hub.add_argument("--owner", default="<owner>")
-    hub.add_argument("--namespace")
-    hub.add_argument("--project", default="default", help="Argo CD AppProject")
+    hub = sub.add_parser(
+        "hub-snippets", help="print placeholder Argo CD YAML for an app's GitOps hub PR (prints only)"
+    )
+    hub.add_argument("app", help="lowercase DNS label; also the repository name")
+    hub.add_argument("--owner", default="<owner>", help="GitHub owner of the app repository")
+    hub.add_argument("--namespace", help="namespace base, suffixed with -<env> (default: APP)")
+    hub.add_argument(
+        "--project",
+        help="use this existing AppProject for both envs instead of emitting per-env AppProjects",
+    )
     hub.add_argument("--client-label-key", default=DEFAULT_CLIENT_LABEL)
     hub.add_argument("--secret-prefix", default=DEFAULT_PARAM_PREFIX, help="secret-store path prefix")
+    hub.add_argument(
+        "--env-branch-prefix",
+        default=DEFAULT_ENV_BRANCH_PREFIX,
+        help="git ref prefix of the env branches the Applications track",
+    )
     hub.set_defaults(func=_hub)
 
+    _add_gitops(sub)
     _add_versions(sub)
     _add_release(sub)
     _add_agents(sub)

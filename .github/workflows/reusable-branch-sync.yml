@@ -1,0 +1,70 @@
+# Fail a pull request whose head does not contain the current tip of its base branch.
+# Other events are a no-op with a notice.
+name: reusable-branch-sync
+
+on:
+  workflow_call:
+    inputs:
+      skip-actors:
+        description: Newline list of pull request authors to skip (for example dependabot[bot])
+        type: string
+        default: ""
+      runs-on:
+        description: Runner label
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  sync:
+    name: Branch sync
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Decide whether to check
+        id: decide
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          SKIP_ACTORS: ${{ inputs.skip-actors }}
+        run: |
+          if [ "$EVENT_NAME" != pull_request ]; then
+            echo "::notice::branch-sync only checks pull_request events; nothing to do for $EVENT_NAME"
+            echo "check=false" >>"$GITHUB_OUTPUT"
+            exit 0
+          fi
+          while read -r actor; do
+            if [ -n "$actor" ] && [ "$actor" = "$AUTHOR" ]; then
+              echo "::notice::pull requests by $AUTHOR are skipped"
+              echo "check=false" >>"$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done <<<"$SKIP_ACTORS"
+          echo "check=true" >>"$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.decide.outputs.check == 'true'
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that the head contains the base
+        if: steps.decide.outputs.check == 'true'
+        env:
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+        run: |
+          if [[ ! "$BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]] || ! git check-ref-format --branch "$BASE_REF" >/dev/null; then
+            echo "::error::unexpected base branch name"
+            exit 1
+          fi
+          if git merge-base --is-ancestor "refs/remotes/origin/$BASE_REF" HEAD; then
+            echo "Head contains the tip of $BASE_REF."
+            exit 0
+          fi
+          behind="$(git rev-list --count "HEAD..refs/remotes/origin/$BASE_REF")"
+          echo "::error::This branch is $behind commit(s) behind $BASE_REF. Rebase on or merge $BASE_REF, then push."
+          exit 1

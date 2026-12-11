@@ -1,4 +1,4 @@
-# Versioning and releases
+# Versioning, releases and promotion
 
 One SemVer line for every package in the repo (`pyproject.toml`, `package.json`,
 `Chart.yaml`), one `vX.Y.Z` tag per release, cut by `papita release`.
@@ -14,12 +14,19 @@ One SemVer line for every package in the repo (`pyproject.toml`, `package.json`,
 
 Squash-merge PRs with a Conventional Commit title; that title is what the release reads.
 
-## Cutting a release (human-driven)
+## Release and delivery (workflow-driven)
 
-1. Run the `release` workflow from the Actions tab with **dry-run** on; read the summary.
-2. Run it again with **dry-run** off; a reviewer approves the `release` environment.
-3. The job stamps every manifest, prepends `CHANGELOG.md`, commits `chore(release): vX.Y.Z`,
-   tags, pushes atomically and creates the GitHub release.
+1. A merge to `main` runs `release.yml`. `reusable-release` skips release commits and GitOps pin
+   commits, plans the version, and tags only if `CI gate` passed on that exact commit. The tagging
+   job waits on the `release` environment.
+2. `reusable-container-publish` pushes each image by digest, scans and smoke tests that digest,
+   then tags it `X.Y.Z` (never `latest`).
+3. `reusable-gitops-promote` moves `release/preprod` to the tag plus a pin commit
+   (`papita gitops pin`), `reusable-argocd-sync` syncs and checks the revision, and
+   `reusable-http-smoke` checks the URLs.
+4. The same steps run for prod after a reviewer approves the `prod` environment; the prod pin is
+   also recorded on `main` through a pull request.
+5. `deploy.yml` redeploys, resyncs or rolls back an environment to an existing tag.
 
 Locally, without pushing: `papita release plan`, then (with human approval)
 `papita release prepare`.
@@ -27,6 +34,12 @@ Locally, without pushing: `papita release plan`, then (with human approval)
 ## Invariants for agents
 
 - Never hand-edit a version field or `CHANGELOG.md`; never create `v*` tags yourself.
+- Never edit `values.<env>.image.yaml` by hand and never push `release/*` branches; pins are
+  written only by `papita gitops pin` in the promote workflow.
+- Never run `argocd app sync`, `kubectl apply` or `helm upgrade` against prod from a laptop; prod
+  changes go through the environment-gated workflow.
+- A `chore(gitops):` commit must touch only pin files, or the release treats it as a normal
+  commit (`papita gitops check-commit`).
 - New packages start at the current version (`papita versions check` prints it).
 - Breaking changes need `!` or a `BREAKING CHANGE:` footer and a migration note in
   `docs/UPGRADING.md`.
@@ -38,4 +51,5 @@ Locally, without pushing: `papita release plan`, then (with human approval)
 ```bash
 papita versions check
 papita release plan
+papita gitops check-commit --rev HEAD --prefix 'chore(gitops):' --allow 'deploy/chart/values.*.image.yaml'
 ```

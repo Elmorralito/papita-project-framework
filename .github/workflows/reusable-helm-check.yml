@@ -1,0 +1,136 @@
+# Helm chart check: dependency build, `helm lint`, then `helm template | kubeconform` for every chart
+# and every values overlay set. Never talks to a cluster.
+#
+# `values` holds one overlay set per line; each set is a comma-separated list of values files,
+# relative to the chart directory, applied in order. Every chart in `charts` is checked with every
+# set, so call the workflow once per chart when charts need different sets. Example:
+#   values: |
+#     values.yaml
+#     values.yaml,values.prod.yaml
+name: reusable-helm-check
+
+on:
+  workflow_call:
+    inputs:
+      charts:
+        description: Newline list of chart directories, relative to the repository root
+        type: string
+        required: true
+      values:
+        description: Newline list of overlay sets (comma-separated values files relative to the chart)
+        type: string
+        default: values.yaml
+      kubernetes-version:
+        description: Kubernetes version for helm --kube-version and kubeconform schemas (X.Y.Z)
+        type: string
+        default: 1.33.0
+      strict:
+        description: Use `helm lint --strict` and `kubeconform -strict`
+        type: boolean
+        default: true
+      ignore-missing-schemas:
+        description: Let kubeconform pass resources that have no schema (CRDs missing from the catalog)
+        type: boolean
+        default: false
+      release-name:
+        description: Release name used for lint and template
+        type: string
+        default: ci
+      namespace:
+        description: Namespace used for lint and template
+        type: string
+        default: ci
+      runs-on:
+        description: Runner label
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  check:
+    name: Helm check
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      - uses: ./.papita-framework/.github/actions/install-tool
+        with:
+          tools: helm kubeconform
+
+      - name: Lint and render
+        env:
+          CHARTS: ${{ inputs.charts }}
+          VALUES: ${{ inputs.values }}
+          KUBERNETES_VERSION: ${{ inputs.kubernetes-version }}
+          STRICT: ${{ inputs.strict }}
+          IGNORE_MISSING_SCHEMAS: ${{ inputs.ignore-missing-schemas }}
+          RELEASE_NAME: ${{ inputs.release-name }}
+          NAMESPACE: ${{ inputs.namespace }}
+          CRD_SCHEMAS: https://raw.githubusercontent.com/datreeio/CRDs-catalog/d2e317b7e8745be8edec578f8fab731be1a4a345/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          relative_path() { [[ "$1" =~ ^[A-Za-z0-9._/-]+$ && "$1" != /* && "$1" != -* && "/$1/" != */../* ]]; }
+          [[ "$KUBERNETES_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || fail "kubernetes-version must be X.Y.Z"
+          [[ "$RELEASE_NAME" =~ ^[a-z0-9]([-a-z0-9]{0,51}[a-z0-9])?$ ]] || fail "release-name is not a valid release name"
+          [[ "$NAMESPACE" =~ ^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$ ]] || fail "namespace is not a valid namespace"
+
+          charts=()
+          while read -r chart; do
+            [ -n "$chart" ] || continue
+            relative_path "$chart" || fail "charts entries must be relative paths without .."
+            [ -f "$chart/Chart.yaml" ] || fail "$chart has no Chart.yaml"
+            charts+=("$chart")
+          done <<<"$CHARTS"
+          [ "${#charts[@]}" -gt 0 ] || fail "charts is empty"
+
+          sets=()
+          while read -r set; do
+            [ -n "$set" ] || continue
+            IFS=, read -r -a files <<<"$set"
+            for file in "${files[@]}"; do
+              relative_path "$file" || fail "values files must be relative paths (no spaces or ..), comma-separated"
+            done
+            sets+=("$set")
+          done <<<"$VALUES"
+          [ "${#sets[@]}" -gt 0 ] || fail "values is empty"
+
+          lint_flags=()
+          kc_flags=(-summary -kubernetes-version "$KUBERNETES_VERSION" -schema-location default -schema-location "$CRD_SCHEMAS" -cache "$RUNNER_TEMP/kubeconform-cache")
+          if [ "$STRICT" = true ]; then lint_flags+=(--strict); kc_flags+=(-strict); fi
+          if [ "$IGNORE_MISSING_SCHEMAS" = true ]; then kc_flags+=(-ignore-missing-schemas); fi
+          mkdir -p "$RUNNER_TEMP/kubeconform-cache" "$RUNNER_TEMP/rendered"
+
+          n=0
+          for chart in "${charts[@]}"; do
+            echo "::group::helm dependency build $chart"
+            helm dependency build "$chart"
+            echo "::endgroup::"
+            for set in "${sets[@]}"; do
+              IFS=, read -r -a files <<<"$set"
+              value_flags=()
+              for file in "${files[@]}"; do
+                [ -f "$chart/$file" ] || fail "$chart/$file does not exist"
+                value_flags+=(--values "$chart/$file")
+              done
+              n=$((n + 1))
+              out="$RUNNER_TEMP/rendered/$n.yaml"
+              echo "::group::$chart with $set"
+              helm lint "${lint_flags[@]}" --namespace "$NAMESPACE" --kube-version "$KUBERNETES_VERSION" "${value_flags[@]}" "$chart"
+              helm template "$RELEASE_NAME" "$chart" --namespace "$NAMESPACE" --kube-version "$KUBERNETES_VERSION" "${value_flags[@]}" >"$out"
+              kubeconform "${kc_flags[@]}" "$out"
+              echo "::endgroup::"
+            done
+          done

@@ -1,6 +1,7 @@
 # Cut a framework release: one `vX.Y.Z` tag covers every Python, TypeScript and Helm package.
 # Run it from the Actions tab. The default is a dry run that only shows the next version and
-# notes; tagging waits for a reviewer on the `release` environment.
+# notes. A release needs the `CI gate` check green on the commit, and tagging waits for a
+# reviewer on the `release` environment.
 name: release
 
 on:
@@ -37,6 +38,9 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      checks: read # required-checks-gate reads check runs
+      statuses: read # required-checks-gate reads commit statuses
+      pull-requests: read # required-checks-gate queries the commit's pull requests
     outputs:
       release: ${{ steps.plan.outputs.release }}
       tag: ${{ steps.plan.outputs.tag }}
@@ -65,6 +69,19 @@ jobs:
           if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease --channel "$CHANNEL"); fi
           python3 -m papita.cli.main release plan "${args[@]}" | tee -a "$GITHUB_OUTPUT"
 
+      # This workflow's own jobs (this run and earlier dry runs on the same commit) are not CI.
+      - name: Require a green CI gate on this commit
+        if: steps.plan.outputs.release == 'true'
+        uses: ./.github/actions/required-checks-gate
+        with:
+          sha: ${{ github.sha }}
+          mode: commit
+          required-checks: CI gate
+          ignore-checks: |
+            Plan
+            Tag and release
+          token: ${{ github.token }}
+
       - name: Summary
         env:
           RELEASE: ${{ steps.plan.outputs.release }}
@@ -82,7 +99,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   release:
-    name: Tag and publish
+    name: Tag and release
     needs: plan
     if: needs.plan.outputs.release == 'true' && !inputs.dry-run
     runs-on: ubuntu-24.04

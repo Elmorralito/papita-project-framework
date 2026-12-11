@@ -1,17 +1,21 @@
 ---
-description: Use when touching versions, CHANGELOG.md, tags or the release workflow
-globs: "**/CHANGELOG.md,**/pyproject.toml,**/package.json,**/Chart.yaml"
+description: Use when touching versions, CHANGELOG.md, tags, image pins or the release and deploy workflows
+globs: "**/CHANGELOG.md,**/pyproject.toml,**/package.json,**/Chart.yaml,**/values.*.image.yaml"
 alwaysApply: false
 ---
 
 <!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
 
-# Versioning and releases
+# Versioning, releases and promotion
 
 Guide: `.cursor/skills/papita-framework/references/release.md`.
 
 - Never hand-edit version fields or `CHANGELOG.md`, and never create `v*` tags; the release
   workflow runs `papita release`.
+- Never edit `values.<env>.image.yaml` by hand or push to `release/*` branches; promotion runs
+  `papita gitops pin` inside the environment-gated workflow.
+- Production changes only through the `release`/`deploy` workflows and the `prod` environment
+  approval; never `argocd app sync` or `kubectl apply` against prod from a laptop.
 - Commit and PR titles are Conventional Commits; breaking changes use `!` or a
   `BREAKING CHANGE:` footer plus an `UPGRADING.md` note.
 - New packages start at the shared version; `papita versions check` stays green.

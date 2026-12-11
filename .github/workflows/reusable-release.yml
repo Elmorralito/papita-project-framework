@@ -1,0 +1,350 @@
+# Cut an app release with `papita release`: one `vX.Y.Z` tag for every manifest in the caller.
+# Callers run it on push to the release branch (and workflow_dispatch). It tags only after the
+# required checks passed on the exact commit, and the tagging job waits on a GitHub Environment.
+name: reusable-release
+
+on:
+  workflow_call:
+    inputs:
+      dry-run:
+        description: Only compute the next version and notes; tag nothing
+        type: boolean
+        default: false
+      prerelease:
+        description: Cut X.Y.Z-<channel>.N instead of X.Y.Z
+        type: boolean
+        default: false
+      channel:
+        description: Pre-release channel (rc, beta or alpha), used only with prerelease
+        type: string
+        default: rc
+      branch:
+        description: Release branch; the run must be on it and the release commit is pushed to it
+        type: string
+        default: main
+      gate-mode:
+        description: >-
+          merged-pr (default) evaluates the head of the pull request whose merge commit is exactly
+          this commit; commit evaluates this commit's own checks
+        type: string
+        default: merged-pr
+      required-checks:
+        description: Newline list of check-run or status names that must be present and successful
+        type: string
+        default: ""
+      ignore-checks:
+        description: >-
+          Newline list of extra check names the gate ignores. The calling workflow is not a check
+          (check runs are named after jobs, `<caller-job> / <job>`), so the jobs this workflow has
+          run on the commit are always ignored without being listed here
+        type: string
+        default: ""
+      pin-commit-prefix:
+        description: Subject prefix of GitOps pin commits, which are never released
+        type: string
+        default: "chore(gitops):"
+      pin-paths:
+        description: Newline globs a pin commit may touch; a commit touching anything else is not a pin commit
+        type: string
+        default: deploy/chart/values.*.image.yaml
+      environment:
+        description: GitHub Environment the tagging job runs in (configure required reviewers on it)
+        type: string
+        default: release
+      app-client-id:
+        description: >-
+          Client ID of a GitHub App on the branch and tag rulesets' bypass list; empty uses
+          GITHUB_TOKEN, which cannot push to a protected branch and whose pushes trigger no workflows
+        type: string
+        default: ""
+    secrets:
+      app-private-key:
+        description: Private key of the GitHub App named by app-client-id
+        required: false
+    outputs:
+      released:
+        description: "'true' when this run pushed a release tag"
+        value: ${{ jobs.release.outputs.released == 'true' }}
+      tag:
+        description: The pushed tag (vX.Y.Z), empty when nothing was released
+        value: ${{ jobs.release.outputs.tag }}
+      version:
+        description: The released version without the leading v
+        value: ${{ jobs.release.outputs.version }}
+
+permissions: {}
+
+env:
+  PYTHONPATH: .papita-framework/packages/python/papita-platform/src
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read # list the jobs this workflow ran on the commit so the gate ignores them
+      checks: read # required-checks-gate reads check runs
+      statuses: read # required-checks-gate reads commit statuses
+      pull-requests: read # required-checks-gate finds the merged pull request
+    outputs:
+      release: ${{ steps.plan.outputs.release == 'true' }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - name: Validate inputs
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          BRANCH: ${{ inputs.branch }}
+          GATE_MODE: ${{ inputs.gate-mode }}
+          REQUIRED_CHECKS: ${{ inputs.required-checks }}
+          IGNORE_CHECKS: ${{ inputs.ignore-checks }}
+          PIN_PREFIX: ${{ inputs.pin-commit-prefix }}
+          PIN_PATHS: ${{ inputs.pin-paths }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          APP_CLIENT_ID: ${{ inputs.app-client-id }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$CHANNEL" =~ ^(rc|beta|alpha)$ ]] || fail "channel must be rc, beta or alpha"
+          [[ "$BRANCH" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]{0,99}$ && "$BRANCH" != *..* ]] || fail "invalid branch"
+          [[ "$GATE_MODE" =~ ^(merged-pr|commit)$ ]] || fail "gate-mode must be merged-pr or commit"
+          [[ "$PIN_PREFIX" =~ ^[a-z]+(\([a-z0-9._/-]+\))?!?:$ ]] || fail "pin-commit-prefix must look like type(scope):"
+          [[ "$ENVIRONMENT" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ ]] || fail "invalid environment name"
+          [[ -z "$APP_CLIENT_ID" || "$APP_CLIENT_ID" =~ ^[A-Za-z0-9.]{1,64}$ ]] || fail "invalid app-client-id"
+          globs=0
+          while IFS= read -r glob; do
+            [ -z "$glob" ] && continue
+            [[ "$glob" =~ ^[A-Za-z0-9._*?/-]{1,200}$ && "$glob" != /* && "/$glob/" != */../* ]] \
+              || fail "pin-paths entries must be relative globs without '..'"
+            globs=$((globs + 1))
+          done <<< "$PIN_PATHS"
+          [ "$globs" -gt 0 ] || fail "pin-paths needs at least one glob"
+          for list in "$REQUIRED_CHECKS" "$IGNORE_CHECKS"; do
+            while IFS= read -r name; do
+              [[ ${#name} -le 200 && "$name" != *[[:cntrl:]]* ]] || fail "check names are single lines of at most 200 characters"
+            done <<< "$list"
+          done
+
+      - name: Require the release branch
+        env:
+          BRANCH: ${{ inputs.branch }}
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/$BRANCH" ]; then
+            echo "::error::Releases are cut from $BRANCH only (this run is on $REF)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      # A release commit pushed with an App token triggers the caller again. `papita release plan`
+      # already finds nothing on a stable release commit, but a push run after a pre-release would
+      # plan the stable version, so the release commit is recognised explicitly. The subject is the
+      # one `papita release prepare` writes.
+      - name: Skip release and GitOps pin commits
+        id: classify
+        env:
+          PIN_PREFIX: ${{ inputs.pin-commit-prefix }}
+          PIN_PATHS: ${{ inputs.pin-paths }}
+        run: |
+          subject="$(git log -1 --format=%s HEAD)"
+          while IFS= read -r tag; do
+            if [ -n "$tag" ] && [ "$subject" = "chore(release): $tag" ]; then
+              echo "::notice::HEAD is the release commit of $tag; nothing to release."
+              echo "skip=release-commit" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done < <(git tag --points-at HEAD --list 'v*')
+
+          args=(--rev HEAD --prefix "$PIN_PREFIX")
+          while IFS= read -r glob; do
+            [ -n "$glob" ] && args+=(--allow "$glob")
+          done <<< "$PIN_PATHS"
+          if python3 -m papita.cli.main gitops check-commit "${args[@]}"; then
+            echo "::notice::HEAD is a GitOps pin commit; nothing to release."
+            echo "skip=pin-commit" >> "$GITHUB_OUTPUT"
+          else
+            rc=$?
+            [ "$rc" -eq 1 ] || exit "$rc"
+            echo "skip=" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check that all manifests share one version
+        if: steps.classify.outputs.skip == ''
+        run: python3 -m papita.cli.main versions check
+
+      - name: Plan the release
+        id: plan
+        if: steps.classify.outputs.skip == ''
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          args=(--notes-file "$RUNNER_TEMP/notes.md")
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease --channel "$CHANNEL"); fi
+          python3 -m papita.cli.main release plan "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+
+      # Check runs of this workflow (this run and earlier runs on the same commit, for example a
+      # dry run or a rejected approval) are not evidence that the commit is good.
+      - name: List this workflow's own checks
+        id: own
+        if: steps.plan.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          SHA: ${{ github.sha }}
+          IGNORE_CHECKS: ${{ inputs.ignore-checks }}
+        run: |
+          workflow_id="$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq .workflow_id)"
+          names="$(
+            {
+              printf '%s\n' "$IGNORE_CHECKS"
+              gh api --paginate "repos/$REPO/actions/workflows/$workflow_id/runs?head_sha=$SHA&per_page=100" \
+                --jq '.workflow_runs[].id' |
+                while IFS= read -r run; do
+                  gh api --paginate "repos/$REPO/actions/runs/$run/jobs?filter=all&per_page=100" --jq '.jobs[].name'
+                done
+            } | sed '/^[[:space:]]*$/d' | sort -u
+          )"
+          delimiter="checks_$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+          {
+            echo "names<<$delimiter"
+            printf '%s\n' "$names"
+            echo "$delimiter"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Require green checks on this commit
+        if: steps.plan.outputs.release == 'true'
+        uses: ./.papita-framework/.github/actions/required-checks-gate
+        with:
+          sha: ${{ github.sha }}
+          mode: ${{ inputs.gate-mode }}
+          required-checks: ${{ inputs.required-checks }}
+          ignore-checks: ${{ steps.own.outputs.names }}
+          token: ${{ github.token }}
+
+      - name: Summary
+        env:
+          SKIP: ${{ steps.classify.outputs.skip }}
+          RELEASE: ${{ steps.plan.outputs.release }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          PREVIOUS: ${{ steps.plan.outputs.previous }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: |
+          if [ -n "$SKIP" ]; then
+            echo "HEAD is a $SKIP; nothing to release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          if [ "$RELEASE" != "true" ]; then
+            echo "No feat, fix, perf or breaking commits since ${PREVIOUS:-the first commit}; nothing to release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "## Next release: $TAG (previous: ${PREVIOUS:-none})"
+            if [ "$DRY_RUN" = "true" ]; then echo; echo "Dry run: nothing is tagged."; fi
+            echo
+            cat "$RUNNER_TEMP/notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Tag and release
+    needs: plan
+    if: needs.plan.outputs.release == 'true' && !inputs.dry-run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: reusable-release-tag
+      cancel-in-progress: false
+    permissions:
+      contents: write # push the release commit and tag, create the GitHub release
+    outputs:
+      released: ${{ steps.prepare.outputs.release }}
+      tag: ${{ steps.prepare.outputs.tag }}
+      version: ${{ steps.prepare.outputs.version }}
+    steps:
+      - name: Create GitHub App token
+        id: app
+        if: inputs.app-client-id != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ inputs.app-client-id }}
+          private-key: ${{ secrets.app-private-key }}
+          permission-contents: write
+
+      # Credentials persist only in this job, which pushes and uploads no artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
+          persist-credentials: true
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      - name: Configure git identity
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
+        run: |
+          if [ -n "$APP_SLUG" ]; then
+            id="$(gh api "users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+            git config user.name "${APP_SLUG}[bot]"
+            git config user.email "${id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          fi
+
+      - name: Create the release commit and tag
+        id: prepare
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+          CHANNEL: ${{ inputs.channel }}
+          PLANNED_TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          args=(--notes-file "$RUNNER_TEMP/notes.md")
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease --channel "$CHANNEL"); fi
+          python3 -m papita.cli.main release prepare "${args[@]}" | tee "$RUNNER_TEMP/release.env"
+          tag="$(sed -n 's/^tag=//p' "$RUNNER_TEMP/release.env")"
+          if [ "$tag" != "$PLANNED_TAG" ]; then
+            echo "::error::Planned $PLANNED_TAG but prepared $tag; re-run the plan."
+            exit 1
+          fi
+          python3 -m papita.cli.main versions check --expect "$tag"
+          cat "$RUNNER_TEMP/release.env" >> "$GITHUB_OUTPUT"
+
+      # Atomic: if the branch moved since the gated commit, neither the commit nor the tag lands.
+      - name: Push the release commit and tag
+        env:
+          BRANCH: ${{ inputs.branch }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+        run: git push --atomic origin "HEAD:refs/heads/$BRANCH" "refs/tags/$TAG"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+          PRERELEASE: ${{ steps.prepare.outputs.prerelease }}
+        run: |
+          flags=(--latest)
+          if [ "$PRERELEASE" = "true" ]; then flags=(--prerelease --latest=false); fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"
