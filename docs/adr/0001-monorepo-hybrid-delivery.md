@@ -2,7 +2,7 @@
 
 **Status:** Accepted
 
-**Implementation status:** partial. The versioned packages exist. The reusable workflows, composite actions, Copier template, `examples/` and `reusable-template-drift` are planned ([overview](../architecture/overview.md#roadmap-and-status)).
+**Implementation status:** partial. The versioned packages, the reusable workflows, composite actions, Copier template, `examples/` and `reusable-template-drift` exist. Some workflows are planned ([overview](../architecture/overview.md#roadmap-and-status)).
 
 ## Context
 

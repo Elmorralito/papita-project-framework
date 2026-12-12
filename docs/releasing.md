@@ -2,8 +2,9 @@
 
 Every release is one tag, `vX.Y.Z`, that covers all packages in the monorepo: the Python
 package, the TypeScript packages, the Helm library chart and the reusable workflows and
-composite actions under `.github/` (ADR-0012). The Copier template is planned and will join the
-same tag when it ships.
+composite actions under `.github/` (ADR-0012). The Copier template (`template/`) and the example
+app (`examples/minimal-app/`) are part of the same tag. The release does not stamp
+`framework_version` in `copier.yml` yet, so a generated app keeps the template's default until it does.
 The release stamps versions and creates the tag and GitHub release; it does not publish
 artifacts to registries yet (pushing the chart to `oci://ghcr.io/elmorralito/charts` is planned).
 

@@ -2,10 +2,14 @@
 
 This guide creates an app repository on the framework from an empty directory.
 
-> **Status:** the Copier template is **planned**. Once it ships, `copier copy` will generate
-> everything below in one step, and `copier update` will keep it current. Until then, follow
-> these steps by hand. The result has the layout the template will generate, so moving to the
-> template later is a `copier update`, not a rewrite.
+> **Shortcut:** the Copier template generates this layout in one step, and `copier update` keeps it
+> current:
+>
+> ```bash
+> copier copy --vcs-ref vX.Y.Z gh:Elmorralito/papita-project-framework <app-dir>
+> ```
+>
+> The sections below explain each part. Follow them by hand only when you do not use the template.
 
 ## 1. Decide before you start
 
@@ -15,7 +19,7 @@ This guide creates an app repository on the framework from an empty directory.
 | Tenancy | `multi` (tenants share tables, isolated by Postgres RLS) or `single_owner` | `TenancyConfig` |
 | Frontend profile | `next-bff`, `vite-spa` or none ([frontend.md](../architecture/frontend.md)) | `frontend/` |
 | Backend extras | `fastapi`, `metrics`, `sqlalchemy`, `postgres`, `auth`, `redis`, `ai`, `crypto`, `mcp`, `hatchet` | `backend/pyproject.toml` |
-| Architecture | hexagonal four layers (default, [ADR-0003](../adr/0003-hexagonal-default.md)) or simple | `backend/src/<package>/` |
+| Architecture | hexagonal four layers ([ADR-0003](../adr/0003-hexagonal-default.md)); the template offers no other layout yet | `backend/src/<package>/` |
 
 Toolchain: Python 3.12 or later, Node.js 22 or later with pnpm, Helm 3, and the `papita` CLI:
 
@@ -51,8 +55,8 @@ Start with the hygiene files, so nothing secret can be committed from the first 
 - `.gitignore` ignores `.env` and `.env.*` (except `.env.example`), `deploy/chart/charts/`, and
   the usual build output.
 - `.env.example` lists variable names with empty values.
-- Add `SECURITY.md`, `.github/CODEOWNERS` and a pre-commit configuration; `papita doctor project`
-  warns when they are missing.
+- The template generates `SECURITY.md`, `.github/CODEOWNERS`, Dependabot and a pre-commit configuration
+  (gitleaks, ruff, shellcheck). By hand, add them; `papita doctor project` warns when they are missing.
 
 ## 3. Backend
 
@@ -150,8 +154,8 @@ backend; the frontend presents it.
 
 ## 5. Helm chart
 
-Until the chart is published to an OCI registry (**planned**), vendor the library chart from
-the release tag inside your chart:
+The template runs `scripts/vendor-chart.sh`, which vendors the library chart at the pinned version. Until
+the chart is published to an OCI registry (**planned**), vendor it by hand from the release tag:
 
 ```bash
 git clone --depth 1 --branch vX.Y.Z https://github.com/Elmorralito/papita-project-framework.git <framework-checkout>

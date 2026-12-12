@@ -134,8 +134,7 @@ To roll back, revert the upgrade pull request, or redeploy the previous app tag 
   the patch, re-apply the behaviour through an extension point, and open a framework issue if
   none fits. See [Extend and customise](extending.md).
 
-## Later: the Copier template (planned)
+## The Copier template
 
-Once the template ships, `copier update --vcs-ref vX.Y.Z` will also update the files the
-template generated (workflow callers, chart skeleton, hygiene files). Answer its conflicts with
+`copier update --vcs-ref vX.Y.Z` also updates the files the template generated (workflow callers, chart skeleton, hygiene files). Answer its conflicts with
 the same rule: keep your app code, take the framework's plumbing.

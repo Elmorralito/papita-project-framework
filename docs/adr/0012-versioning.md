@@ -18,7 +18,7 @@ The whole monorepo shares one SemVer line, tagged `vX.Y.Z`. Each artifact carrie
 - **TypeScript:** a pnpm git dependency with a `path:` selector at the tag. A registry (npmjs or GitHub Packages) can be added later.
 - **Helm:** `oci://ghcr.io/elmorralito/charts/papita-app-lib:<X.Y.Z>`. *Planned, not yet available:* the release workflow does not push the chart yet. Until it does, use a `file://` dependency on a checkout at tag `vX.Y.Z` or a locally built `helm package` archive.
 - **Workflows:** referenced by commit SHA, with the tag in a comment. Dependabot updates the SHA.
-- **Template (planned):** `copier copy` or `copier update` with `--vcs-ref vX.Y.Z`.
+- **Template:** `copier copy` or `copier update` with `--vcs-ref vX.Y.Z`.
 
 Releases are cut by `papita release`, a stdlib command that drives the `git` CLI:
 

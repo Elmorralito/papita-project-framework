@@ -12,18 +12,17 @@ This page is the summary. The step-by-step guides are in [`guides/`](guides/READ
 
 ## New app
 
-> **Status: planned.** The Copier template is not built yet, so the commands below do not work today. Until it ships, start a new app the same way as an existing one: follow the table below from an empty repository.
-
 ```bash
-copier copy gh:Elmorralito/papita-project-framework --vcs-ref vX.Y.Z <app-dir>
+copier copy --vcs-ref vX.Y.Z gh:Elmorralito/papita-project-framework <app-dir>
 cd <app-dir>
-papita doctor project --root .
-papita agents verify
 ```
 
-The template asks for the app name, tenancy mode, frontend profile and the optional
-modules. The generated repo already calls the reusable workflows, ships the Helm values
-skeleton and installs the agent layer. Run `copier update --vcs-ref <new-tag>` to upgrade.
+The template asks for the project name, owner, Python version, frontend profile
+(`next-bff`, `vite-spa` or none), PostgreSQL, tenancy and Redis. The generated repo already calls
+the reusable workflows and ships the Helm values skeleton. Its README lists the first steps, which
+include `papita agents init` for the agent layer and `papita doctor project` for the checks.
+Run `copier update --vcs-ref <new-tag>` to upgrade. A working example of the output is in
+[`examples/minimal-app/`](../examples/minimal-app/).
 
 ## Existing app
 
