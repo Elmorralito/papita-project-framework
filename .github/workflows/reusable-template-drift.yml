@@ -1,0 +1,50 @@
+# Template drift: regenerate examples/minimal-app from template/ with the hash-pinned copier and fail on
+# any difference, or when the template's chart schema diverges from the library example's. The check
+# is the same script developers run locally (scripts/check-template-drift.sh); it changes nothing.
+name: reusable-template-drift
+
+on:
+  workflow_call:
+    inputs:
+      runs-on:
+        description: Runner label
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  drift:
+    name: Template drift
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # copier lives in its own venv under RUNNER_TEMP; only its entry point goes on PATH.
+      - name: Install copier (hash-pinned)
+        env:
+          PYTHON_PATH: ${{ steps.python.outputs.python-path }}
+        # The PATH entry is a fixed directory under RUNNER_TEMP, never derived from inputs.
+        run: | # zizmor: ignore[github-env]
+          venv="$RUNNER_TEMP/papita-copier-venv"
+          bin="$RUNNER_TEMP/papita-copier-bin"
+          "$PYTHON_PATH" -m venv "$venv"
+          "$venv/bin/python" -m pip install --quiet --disable-pip-version-check \
+            --require-hashes --only-binary=:all: -r scripts/template-drift.requirements.txt
+          mkdir -p "$bin"
+          ln -sf "$venv/bin/copier" "$bin/copier"
+          echo "$bin" >>"$GITHUB_PATH"
+
+      - name: Check the example against the template
+        run: scripts/check-template-drift.sh
