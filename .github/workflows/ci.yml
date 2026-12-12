@@ -86,6 +86,25 @@ jobs:
         values.yaml,values.preprod.yaml
         values.yaml,values.prod.yaml
 
+  example-helm-check:
+    name: Example helm
+    uses: ./.github/workflows/reusable-helm-check.yml
+    permissions:
+      contents: read
+    with:
+      charts: examples/minimal-app/deploy/chart
+      values: |
+        values.yaml
+        values.yaml,values.dev.yaml
+        values.yaml,values.preprod.yaml,values.preprod.image.yaml
+        values.yaml,values.prod.yaml,values.prod.image.yaml
+
+  template-drift:
+    name: Template
+    uses: ./.github/workflows/reusable-template-drift.yml
+    permissions:
+      contents: read
+
   chart-render-check:
     name: Helm library render checks
     runs-on: ubuntu-24.04
@@ -117,6 +136,8 @@ jobs:
       - python-tests
       - node-quality
       - helm-check
+      - example-helm-check
+      - template-drift
       - chart-render-check
     runs-on: ubuntu-24.04
     timeout-minutes: 5
