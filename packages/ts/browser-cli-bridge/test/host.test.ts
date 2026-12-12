@@ -1,0 +1,168 @@
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { encodeFrame, FRAME_HEADER_BYTES } from "../src/framing.js";
+import { handleBody, serve, type HostDependencies } from "../src/host.js";
+import { createRateLimiter, LIMITS } from "../src/policy.js";
+import type { RunOptions, RunResult } from "../src/runner.js";
+import { CONFIG_FILE, ensureRunDir, grantConsent, loadConfig } from "../src/store.js";
+
+const ORIGIN = "https://app.example.com";
+const NOW = 1_700_000_000_000;
+
+const envelope = (overrides: Record<string, unknown> = {}): Uint8Array =>
+  new TextEncoder().encode(
+    JSON.stringify({ requestId: "r1", origin: ORIGIN, cli: "claude", model: "sonnet", prompt: "hello", ...overrides }),
+  );
+
+describe("host", () => {
+  let configDir: string;
+  let runDir: string;
+  let run: ReturnType<typeof vi.fn<(options: RunOptions) => Promise<RunResult>>>;
+
+  const build = async (overrides: Partial<HostDependencies> = {}): Promise<HostDependencies> => ({
+    config: await loadConfig(configDir),
+    runDir,
+    rateLimiter: createRateLimiter(),
+    now: () => NOW,
+    env: { PATH: "/usr/bin", HOME: "/home/u", ANTHROPIC_API_KEY: "test-placeholder-value", AWS_SECRET_ACCESS_KEY: "nope" },
+    run,
+    ...overrides,
+  });
+
+  beforeEach(async () => {
+    configDir = await mkdtemp(join(tmpdir(), "bridge-host-"));
+    runDir = await ensureRunDir(configDir);
+    await writeFile(join(configDir, CONFIG_FILE), JSON.stringify({ allowedOrigins: [ORIGIN] }), { mode: 0o600 });
+    await grantConsent(configDir, ORIGIN, NOW, LIMITS.consentTtlMs);
+    run = vi.fn(async () => ({ ok: true, output: "answer" }) satisfies RunResult);
+  });
+
+  afterEach(async () => {
+    await rm(configDir, { recursive: true, force: true });
+  });
+
+  it("runs an allowed, consented request and returns the output", async () => {
+    const response = await handleBody(envelope(), await build());
+    expect(response).toEqual({ requestId: "r1", ok: true, output: "answer" });
+  });
+
+  it("builds a non-agentic argv with the prompt after -- and the model as --model=", async () => {
+    await handleBody(envelope({ prompt: "--tools Bash" }), await build());
+    const options = run.mock.calls[0]?.[0];
+    expect(options?.binary).toBe("claude");
+    expect(options?.args.at(-2)).toBe("--");
+    expect(options?.args.at(-1)).toBe("--tools Bash");
+    expect(options?.args).toContain("--model=sonnet");
+  });
+
+  it("runs the CLI in the dedicated run directory", async () => {
+    await handleBody(envelope(), await build());
+    expect(run.mock.calls[0]?.[0].cwd).toBe(runDir);
+  });
+
+  it("gives the CLI only the allowlisted environment, not the parent's secrets", async () => {
+    await handleBody(envelope(), await build());
+    const env = run.mock.calls[0]?.[0].env ?? {};
+    expect(env).not.toHaveProperty("ANTHROPIC_API_KEY");
+    expect(env).not.toHaveProperty("AWS_SECRET_ACCESS_KEY");
+    expect(env["PATH"]).toBe("/usr/bin");
+  });
+
+  it("forwards an operator-approved extra env name", async () => {
+    await writeFile(
+      join(configDir, CONFIG_FILE),
+      JSON.stringify({ allowedOrigins: [ORIGIN], extraEnv: ["ANTHROPIC_API_KEY"] }),
+      { mode: 0o600 },
+    );
+    await handleBody(envelope(), await build());
+    expect(run.mock.calls[0]?.[0].env["ANTHROPIC_API_KEY"]).toBe("test-placeholder-value");
+  });
+
+  it("refuses an origin that is not on the allowlist, before consulting consent", async () => {
+    const response = await handleBody(envelope({ origin: "https://evil.example.com" }), await build());
+    expect(response).toMatchObject({ ok: false, error: { code: "ORIGIN_NOT_ALLOWED" } });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("requires consent for an allowed origin that has none", async () => {
+    await rm(join(configDir, "consent.json"), { force: true });
+    const response = await handleBody(envelope(), await build());
+    expect(response).toMatchObject({ ok: false, error: { code: "CONSENT_REQUIRED" } });
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("treats expired consent as no consent", async () => {
+    const response = await handleBody(envelope(), await build({ now: () => NOW + LIMITS.consentTtlMs + 1 }));
+    expect(response).toMatchObject({ ok: false, error: { code: "CONSENT_REQUIRED" } });
+  });
+
+  it("rate-limits an origin after its quota within the window", async () => {
+    const deps = await build({ rateLimiter: createRateLimiter(1, 60_000) });
+    expect((await handleBody(envelope(), deps)).ok).toBe(true);
+    expect(await handleBody(envelope({ requestId: "r2" }), deps)).toMatchObject({
+      ok: false,
+      error: { code: "RATE_LIMITED" },
+    });
+  });
+
+  it("answers malformed JSON with BAD_REQUEST and no request id", async () => {
+    const response = await handleBody(new TextEncoder().encode("{not json"), await build());
+    expect(response).toEqual({
+      requestId: null,
+      ok: false,
+      error: { code: "BAD_REQUEST", message: "The request was not valid." },
+    });
+  });
+
+  it("echoes a valid-looking request id even when the rest of the envelope is invalid", async () => {
+    const response = await handleBody(envelope({ cli: "rm" }), await build());
+    expect(response).toMatchObject({ requestId: "r1", ok: false, error: { code: "BAD_REQUEST" } });
+  });
+
+  it("maps runner failures to generic codes and messages", async () => {
+    run.mockResolvedValueOnce({ ok: false, code: "CLI_FAILED" });
+    const response = await handleBody(envelope(), await build());
+    expect(response).toEqual({
+      requestId: "r1",
+      ok: false,
+      error: { code: "CLI_FAILED", message: "The CLI did not complete successfully." },
+    });
+  });
+
+  it("never echoes the prompt or raw CLI text back in an error", async () => {
+    run.mockResolvedValueOnce({ ok: false, code: "TIMEOUT" });
+    const response = await handleBody(envelope({ prompt: "PRIVATE-PROMPT-TEXT" }), await build());
+    expect(JSON.stringify(response)).not.toContain("PRIVATE-PROMPT-TEXT");
+  });
+
+  describe("serve", () => {
+    async function* chunksOf(...frames: Uint8Array[]): AsyncGenerator<Uint8Array> {
+      for (const frame of frames) yield frame;
+    }
+
+    it("writes one response frame per request, in order", async () => {
+      const written: Buffer[] = [];
+      const frames = [encodeFrame(JSON.parse(Buffer.from(envelope()).toString())), encodeFrame({ requestId: "r2", origin: "https://evil.example.com", cli: "claude", prompt: "x" })];
+      await serve(chunksOf(...frames), (frame) => written.push(frame), await build());
+      const bodies = written.map((frame) => JSON.parse(frame.subarray(FRAME_HEADER_BYTES).toString("utf8")) as unknown);
+      expect(bodies).toEqual([
+        { requestId: "r1", ok: true, output: "answer" },
+        expect.objectContaining({ requestId: "r2", ok: false, error: expect.objectContaining({ code: "ORIGIN_NOT_ALLOWED" }) }),
+      ]);
+    });
+
+    it("ends the session with FRAME_TOO_LARGE when a frame declares an oversized body", async () => {
+      const written: Buffer[] = [];
+      const header = Buffer.alloc(FRAME_HEADER_BYTES);
+      header.writeUInt32LE(LIMITS.inboundFrameBytes + 1, 0);
+      await serve(chunksOf(header), (frame) => written.push(frame), await build());
+      expect(written).toHaveLength(1);
+      expect(written[0]?.subarray(FRAME_HEADER_BYTES).toString()).toContain("FRAME_TOO_LARGE");
+      expect(run).not.toHaveBeenCalled();
+    });
+  });
+});

@@ -1,0 +1,46 @@
+{
+  "name": "@papita/browser-cli-bridge",
+  "version": "0.1.0",
+  "description": "Hardened Native Messaging host that runs allowlisted AI CLIs for opt-in browser pages (ADR-0014).",
+  "type": "module",
+  "license": "MIT",
+  "author": "Elmorralito",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Elmorralito/papita-project-framework.git",
+    "directory": "packages/ts/browser-cli-bridge"
+  },
+  "bugs": {
+    "url": "https://github.com/Elmorralito/papita-project-framework/issues"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "bin": {
+    "papita-cli-bridge-host": "./dist/native-host.js",
+    "papita-cli-bridge-install": "./dist/install.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "prepare": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

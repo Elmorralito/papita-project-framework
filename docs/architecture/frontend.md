@@ -62,7 +62,21 @@ Session cookie and redirect helpers:
 - Data tables: `DataTable` (column order and visibility from `useTablePreferences`, footer totals, compact and editable variants, focusable scroll region), `NumberCellInput` (text input with `inputMode="decimal"`, Enter to commit, dirty and invalid states), `CalculatedCell`, `TableColumnsMenu` (show, hide and reorder columns) and `TablePagination` / `paginateRows`.
 - No Tailwind dependency: classes are prefixed `papita-` and styles come from `ui.css`, which reads `tokens.css`. Apps may layer Tailwind or shadcn on top.
 
+## `@papita/web-data` (data layer; zod and TanStack Query)
+
+- **Zod schemas** matching the platform's wire formats: `errorEnvelopeSchema` (ADR-0005), `pageSchema(item)` for cursor pages (`{ items, next_cursor, meta }`), `pageQuerySchema` (limit 1 to 200, rejects out-of-range values instead of clamping), and `decimalStringSchema` (canonical money strings).
+- **`createAppQueryClient()`** sets the retry policy from web-core's `isRetryableError`, a 30-second stale time, no refetch on window focus, and no automatic mutation retries.
+- **`idempotentMutation(submit, options)`** gives each logical submit one `Idempotency-Key`, replayed on every retry, with an optional persisted key for page reloads.
+
+## `@papita/openapi-typegen` (types from the spec, with a drift gate)
+
+- `papita-typegen --spec <openapi> --out <file.d.ts>` writes the types; `--check` exits 1 when the committed file is missing or differs from what the spec produces.
+- Output is deterministic, and its header names only the spec's file name.
+- It pins TypeScript 5.9.3 as its own dependency, because `openapi-typescript` needs the TypeScript 5 compiler API and the workspace's TypeScript 7 native port does not provide it. The rest of the workspace keeps TypeScript 7.
+
 ## `browser-cli-bridge` (opt-in; highest risk)
+
+Status: the native host, the policy, consent and the installer are built in `packages/ts/browser-cli-bridge/`. The MV3 extension and its consent popup are planned. See [ADR-0014](../adr/0014-browser-cli-bridge.md) and the package README.
 
 An MV3 extension plus a stdlib-only native host. Hardening:
 
@@ -79,4 +93,4 @@ An MV3 extension plus a stdlib-only native host. Hardening:
 
 - **Unit and component tests:** Vitest + Testing Library in every package.
 - **App templates:** Playwright smoke tests, axe WCAG 2.2 AA checks, and Lighthouse CI as an optional step.
-- **Type safety:** `openapi-typescript` generates `src/types/api.d.ts`, and CI fails on drift (the `typegen-check` script).
+- **Type safety:** `papita-typegen` (`@papita/openapi-typegen`) generates `src/types/api.d.ts` from the committed spec. Run it with `--check` in a `typegen:check` script and add that script to the Node quality workflow's `scripts` input, so CI fails on drift.

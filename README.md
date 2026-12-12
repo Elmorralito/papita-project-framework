@@ -18,7 +18,7 @@ Papita Project Framework is a set of secure building blocks for FastAPI services
 
 ## Status
 
-The packages, charts, agent layer, CLI, the Copier app template, the reusable CI and delivery workflows (with an [example caller set](examples/github-workflows/README.md)) and the gated release workflow exist today. Planned, not yet available: publishing the chart to `oci://ghcr.io/elmorralito/charts` (use a `file://` dependency on a checkout at the tag, or `helm package` it locally), a pre-commit configuration for this repository (generated apps already get one), some reusable workflows (CodeQL, supply chain, web E2E, IaC), and the browser-to-CLI bridge. The full list is in the [roadmap](docs/architecture/overview.md#roadmap-and-status).
+The packages, charts, agent layer, CLI, the Copier app template, the reusable CI and delivery workflows (with an [example caller set](examples/github-workflows/README.md)) and the gated release workflow exist today. Planned, not yet available: publishing the chart to `oci://ghcr.io/elmorralito/charts` (use a `file://` dependency on a checkout at the tag, or `helm package` it locally), a pre-commit configuration for this repository (generated apps already get one), some reusable workflows (CodeQL, supply chain, web E2E, IaC), and the MV3 browser extension for the browser-to-CLI bridge (its native host, policy and installer exist in `packages/ts/browser-cli-bridge/`). The full list is in the [roadmap](docs/architecture/overview.md#roadmap-and-status).
 
 ## Documentation
 

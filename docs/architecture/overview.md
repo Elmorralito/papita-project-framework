@@ -33,7 +33,9 @@ papita-project-framework/
 │       ├── web-core/               # @papita/web-core: API client, typed errors, idempotency, i18n, query keys, safe CSV
 │       ├── next-bff/               # @papita/next-bff: hardened proxy, session cookies, CSRF, safe redirects, sealed cookies, PKCE, CSP
 │       ├── ui/                     # @papita/ui: token-driven React primitives + tokens.css
-│       └── browser-cli-bridge/     # (planned) MV3 extension + stdlib native host (hardened, opt-in, ADR-0014)
+│       ├── web-data/               # @papita/web-data: zod schemas (error envelope, cursor pages, decimals), TanStack Query defaults, idempotent mutations
+│       ├── openapi-typegen/        # @papita/openapi-typegen: OpenAPI → TypeScript types with a `--check` drift gate (TypeScript 5 pinned locally)
+│       └── browser-cli-bridge/     # native host, policy and installer for the opt-in browser-to-CLI bridge (ADR-0014); MV3 extension planned
 ├── charts/
 │   ├── papita-app-lib/             # Helm library chart, hardened by default (ADR-0009)
 │   └── papita-app-example/         # example app chart and overlays, exercised by tests/render-check.sh
@@ -101,6 +103,8 @@ There is one SemVer line for the whole monorepo (tags `vX.Y.Z`, ADR-0012), cut b
 | Dependabot and CODEOWNERS | Available (this repo) | `.github/` |
 | Pre-commit base, Dependabot and CODEOWNERS for apps (in the template); `.gitleaks.toml` | Available; `.gitleaks.toml` planned | [ci.md](ci.md), ADR-0013 |
 | kubeconform on rendered charts in CI (`reusable-helm-check`); checkov | Available; checkov planned | [platform.md](platform.md) |
-| Browser-to-CLI bridge | Planned (opt-in module) | ADR-0014 |
+| Browser-to-CLI bridge: native host, policy, consent, installer (`claude` CLI table) | Available; the MV3 extension and consent popup are planned | [ADR-0014](../adr/0014-browser-cli-bridge.md), `packages/ts/browser-cli-bridge/` |
+| Zod schemas, TanStack Query defaults, idempotent mutations (`@papita/web-data`) | Available | `packages/ts/web-data/` |
+| OpenAPI → TypeScript types with a drift gate (`@papita/openapi-typegen`) | Available | `packages/ts/openapi-typegen/`, [frontend.md](frontend.md) |
 
 Detailed designs: [backend.md](backend.md), [frontend.md](frontend.md), [platform.md](platform.md), [ci.md](ci.md), [agents.md](agents.md), [security-baseline.md](security-baseline.md).

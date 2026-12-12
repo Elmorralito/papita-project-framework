@@ -2,7 +2,7 @@
 
 **Status:** Accepted (opt-in module)
 
-**Implementation status:** planned. The bridge (`packages/ts/browser-cli-bridge/`) is not in the repository yet; this ADR fixes its design.
+**Implementation status:** partial. The native host, the policy (origin allowlist, consent with expiry, the `claude` CLI table, environment allowlist, rate limit, timeout, output cap), and the installer are in `packages/ts/browser-cli-bridge/`, with tests that drive the compiled host. The MV3 extension (content script, background worker, consent popup) is not built yet. Consent is granted from the command line until it is.
 
 ## Context
 
