@@ -1,0 +1,11 @@
+apiVersion: v2
+name: minimal-app
+description: Minimal App service
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: papita-app-lib
+    # The in-repo example renders against the framework checkout it lives in.
+    version: ">=0.1.0-0"
+    repository: file://../../../../charts/papita-app-lib

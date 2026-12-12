@@ -1,0 +1,156 @@
+# CI for Minimal App. Branch protection needs one required check, "CI gate"; the release
+# workflow requires the same check.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secret-scan:
+    name: Secrets
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-secret-scan.yml@0000000000000000000000000000000000000000 # v0.1.0
+    permissions:
+      contents: read
+
+  actions-lint:
+    name: Actions
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-actions-lint.yml@0000000000000000000000000000000000000000 # v0.1.0
+    permissions:
+      contents: read
+
+  branch-sync:
+    name: Branch
+    if: github.event_name == 'pull_request'
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-branch-sync.yml@0000000000000000000000000000000000000000 # v0.1.0
+    permissions:
+      contents: read
+    with:
+      skip-actors: dependabot[bot]
+
+  trivy:
+    name: Trivy
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-trivy.yml@0000000000000000000000000000000000000000 # v0.1.0
+    permissions:
+      contents: read
+      actions: read # nested SARIF upload job; unused while upload-sarif is false
+      security-events: write # nested SARIF upload job; unused while upload-sarif is false
+    with:
+      scan-type: fs
+
+  backend-quality:
+    name: Backend
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-quality.yml@0000000000000000000000000000000000000000 # v0.1.0
+    permissions:
+      contents: read
+    with:
+      working-directory: backend
+      install-args: --no-interaction --with dev
+      interrogate: true
+
+  backend-tests:
+    name: Backend
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-tests.yml@0000000000000000000000000000000000000000 # v0.1.0
+    permissions:
+      contents: read
+    with:
+      working-directory: backend
+      install-args: --no-interaction --with dev
+      coverage: true
+
+  requirements:
+    name: Requirements
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Elmorralito/papita-project-framework/.github/actions/setup-python-poetry@0000000000000000000000000000000000000000 # v0.1.0
+        with:
+          working-directory: backend
+          install-args: --no-interaction --only main --no-root
+      - name: Image requirements match poetry.lock
+        run: |
+          poetry self add poetry-plugin-export==1.10.2
+          scripts/export-requirements.sh --check
+
+  dockerfiles:
+    name: Dockerfiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: hadolint
+        run: |
+          for dockerfile in backend/Dockerfile; do
+            echo "::group::$dockerfile"
+            docker run --rm -i --network none \
+              docker.io/hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e \
+              hadolint - < "$dockerfile"
+            echo "::endgroup::"
+          done
+
+  helm-check:
+    name: Helm
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-helm-check.yml@0000000000000000000000000000000000000000 # v0.1.0
+    permissions:
+      contents: read
+    with:
+      charts: deploy/chart
+      values: |
+        values.yaml
+        values.yaml,values.dev.yaml
+        values.yaml,values.preprod.yaml,values.preprod.image.yaml
+        values.yaml,values.prod.yaml,values.prod.image.yaml
+
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs:
+      - secret-scan
+      - actions-lint
+      - branch-sync
+      - trivy
+      - backend-quality
+      - backend-tests
+      - requirements
+      - dockerfiles
+      - helm-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check every job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          pr_only=" branch-sync "
+          failed=0
+          while IFS=$'\t' read -r job result; do
+            if [ "$result" = success ]; then
+              echo "$job: success"
+            elif [ "$result" = skipped ] && [ "$EVENT_NAME" != pull_request ] && [[ "$pr_only" == *" $job "* ]]; then
+              echo "$job: skipped (pull requests only)"
+            else
+              echo "::error::$job: $result"
+              failed=1
+            fi
+          done < <(jq -r 'to_entries[] | [.key, .value.result] | @tsv' <<<"$NEEDS")
+          exit "$failed"

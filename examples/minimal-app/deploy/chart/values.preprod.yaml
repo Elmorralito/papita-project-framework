@@ -1,0 +1,19 @@
+# Pre-production overlay: -f values.yaml -f values.preprod.yaml -f values.preprod.image.yaml
+environment: preprod
+
+hooks:
+  style: argocd
+
+components:
+  api:
+    config:
+      MINIMAL_APP_ENVIRONMENT: preprod
+      MINIMAL_APP_ALLOWED_HOSTS: '["minimal-app-preprod.example.internal"]'
+
+externalSecrets:
+  secrets:
+    app-runtime:
+      remoteKey: /<org>/<cluster>/minimal-app/preprod/runtime
+
+ingress:
+  host: minimal-app-preprod.example.internal

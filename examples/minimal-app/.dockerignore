@@ -1,0 +1,9 @@
+# Build context of backend/Dockerfile (the repository root): send only what the image copies.
+**
+!backend/docker/sitecustomize.py
+!backend/requirements/
+!backend/src/
+**/__pycache__
+**/*.py[cod]
+**/.env*
+!**/.env.example

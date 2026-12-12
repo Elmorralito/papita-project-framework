@@ -1,0 +1,42 @@
+# Secrets and local environment (never commit)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.tfvars
+*.tfstate*
+kubeconfig*
+.kube/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+dist/
+build/
+*.egg-info/
+
+# Node
+node_modules/
+.next/
+*.tsbuildinfo
+playwright-report/
+test-results/
+
+# Helm: vendor/ and Chart.lock are committed; the built dependency archives are not
+deploy/chart/charts/
+
+# Local scratch, editors and OS files
+.tmp/
+.vscode/
+.idea/
+.DS_Store

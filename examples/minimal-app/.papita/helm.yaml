@@ -1,0 +1,7 @@
+# Deploy contract read by the papita tooling. client_id, namespace and release must match the
+# app registry in your GitOps repository; chart.path must stay under deploy/.
+client_id: minimal-app
+namespace: minimal-app
+release: minimal-app
+chart:
+  path: deploy/chart
