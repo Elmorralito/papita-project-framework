@@ -28,7 +28,7 @@ describe("host", () => {
     runDir,
     rateLimiter: createRateLimiter(),
     now: () => NOW,
-    env: { PATH: "/usr/bin", HOME: "/home/u", ANTHROPIC_API_KEY: "test-placeholder-value", AWS_SECRET_ACCESS_KEY: "nope" },
+    env: { PATH: "/usr/bin", HOME: "/srv/papita-test", ANTHROPIC_API_KEY: "test-placeholder-value", AWS_SECRET_ACCESS_KEY: "nope" },
     run,
     ...overrides,
   });
