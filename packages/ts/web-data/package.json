@@ -1,0 +1,52 @@
+{
+  "name": "@papita/web-data",
+  "version": "0.1.0",
+  "description": "Zod schemas for API envelopes and pages, TanStack Query defaults, and idempotent mutations.",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "author": "Elmorralito",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Elmorralito/papita-project-framework.git",
+    "directory": "packages/ts/web-data"
+  },
+  "bugs": {
+    "url": "https://github.com/Elmorralito/papita-project-framework/issues"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "prepare": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
+  },
+  "peerDependencies": {
+    "@papita/web-core": "^0.1.0",
+    "@tanstack/react-query": ">=5"
+  },
+  "devDependencies": {
+    "@papita/web-core": "workspace:*",
+    "@tanstack/react-query": "5.108.7",
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}
