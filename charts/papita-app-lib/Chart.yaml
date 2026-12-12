@@ -1,0 +1,20 @@
+apiVersion: v2
+name: papita-app-lib
+description: >-
+  Helm library chart for papita apps. Components are described as dictionaries in values
+  and rendered hardened by default (non-root, read-only root filesystem, dropped
+  capabilities, seccomp RuntimeDefault, no ServiceAccount token, default-deny NetworkPolicy).
+type: library
+version: 0.1.0
+keywords:
+  - library
+  - hardened
+  - networkpolicy
+  - external-secrets
+  - gateway-api
+home: https://github.com/Elmorralito/papita-project-framework
+sources:
+  - https://github.com/Elmorralito/papita-project-framework
+maintainers:
+  - name: Elmorralito
+    url: https://github.com/Elmorralito

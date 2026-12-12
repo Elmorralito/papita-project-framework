@@ -1,0 +1,22 @@
+---
+description: Use when writing browser data access, error handling, query keys, i18n or CSV export code with @papita/web-core
+globs: "web/**/*.ts,web/**/*.tsx,frontend/**/*.ts,frontend/**/*.tsx,apps/web/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# @papita/web-core
+
+Guide: `.cursor/skills/papita-framework/references/web-core.md`.
+
+- Requests go through `createApiClient(...)` with relative paths and `apiPath` segments; the
+  browser never holds API tokens (no `Authorization` header, nothing in web storage).
+- Unsafe calls pass an `idempotencyKey` created once per logical submit (`withIdempotency`);
+  never generate a new key per retry.
+- Show `ApiError.message` or a generic message, never raw bodies, `details` or stack traces;
+  check errors with `isApiError`.
+- Query keys come from `createQueryKeys({ tenantId, principalId })`; `createAcl` only hides or
+  disables UI and the server stays authoritative.
+- CSV exports use `toCsv`/`safeCsvCell`; brand styling overrides `--papita-*` roles after
+  `tokens.css`.

@@ -1,0 +1,91 @@
+name: Set up Node and pnpm
+description: >-
+  Install Node from .node-version (falling back to .nvmrc), a pinned and sha256-verified corepack,
+  the pnpm version pinned by package.json `packageManager`, restore the pnpm store from cache and run
+  `pnpm install --frozen-lockfile`.
+inputs:
+  working-directory:
+    description: Directory containing package.json and pnpm-lock.yaml, relative to the workspace
+    required: false
+    default: "."
+  node-version-file:
+    description: Node version file, relative to working-directory (falls back to .nvmrc)
+    required: false
+    default: .node-version
+outputs:
+  node-version:
+    description: Node version installed
+    value: ${{ steps.node.outputs.node-version }}
+  pnpm-version:
+    description: pnpm version from packageManager
+    value: ${{ steps.inputs.outputs.pnpm-version }}
+runs:
+  using: composite
+  steps:
+    - name: Validate inputs
+      id: inputs
+      shell: bash
+      env:
+        WORKING_DIRECTORY: ${{ inputs.working-directory }}
+        NODE_VERSION_FILE: ${{ inputs.node-version-file }}
+      run: |
+        fail() { echo "::error::setup-node-pnpm: $1"; exit 1; }
+        relative_path() { [[ "$1" =~ ^[A-Za-z0-9._/-]+$ && "$1" != /* && "/$1/" != */../* ]]; }
+        relative_path "$WORKING_DIRECTORY" || fail "working-directory must be a relative path without .."
+        relative_path "$NODE_VERSION_FILE" || fail "node-version-file must be a relative path without .."
+        [ -f "$WORKING_DIRECTORY/package.json" ] || fail "no package.json in working-directory"
+        [ -f "$WORKING_DIRECTORY/pnpm-lock.yaml" ] || fail "no pnpm-lock.yaml in working-directory"
+
+        version_file="$WORKING_DIRECTORY/$NODE_VERSION_FILE"
+        if [ ! -f "$version_file" ]; then version_file="$WORKING_DIRECTORY/.nvmrc"; fi
+        [ -f "$version_file" ] || fail "neither $NODE_VERSION_FILE nor .nvmrc exists in working-directory"
+
+        manager="$(jq -r '.packageManager // ""' "$WORKING_DIRECTORY/package.json")"
+        [[ "$manager" =~ ^pnpm@([0-9]+\.[0-9]+\.[0-9]+)(\+sha(224|256|384|512)\.[0-9a-f]+)?$ ]] ||
+          fail "package.json packageManager must pin pnpm@X.Y.Z"
+        {
+          echo "node-version-file=$version_file"
+          echo "pnpm-version=${BASH_REMATCH[1]}"
+        } >>"$GITHUB_OUTPUT"
+
+    - name: Set up Node
+      id: node
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version-file: ${{ steps.inputs.outputs.node-version-file }}
+
+    # Node 25+ no longer bundles corepack.
+    - name: Enable pnpm through corepack
+      id: pnpm
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        COREPACK_URL: https://registry.npmjs.org/corepack/-/corepack-0.36.0.tgz
+        COREPACK_SHA256: 9128cfe26aee0c99f4fc68c15c6b8b12309a68be0de2c012cdfea2a463cb722f
+        PNPM_VERSION: ${{ steps.inputs.outputs.pnpm-version }}
+      run: |
+        tarball="$RUNNER_TEMP/${COREPACK_URL##*/}"
+        curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSL --retry 3 -o "$tarball" "$COREPACK_URL"
+        echo "$COREPACK_SHA256  $tarball" | sha256sum --strict --quiet -c -
+        npm install --global --ignore-scripts --no-audit --no-fund "$tarball"
+        echo "COREPACK_ENABLE_DOWNLOAD_PROMPT=0" >>"$GITHUB_ENV"
+        export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+        corepack enable pnpm
+        actual="$(pnpm --version)"
+        if [ "$actual" != "$PNPM_VERSION" ]; then
+          echo "::error::setup-node-pnpm: pnpm $actual does not match packageManager $PNPM_VERSION"
+          exit 1
+        fi
+        echo "store-path=$(pnpm store path --silent)" >>"$GITHUB_OUTPUT"
+
+    - name: Restore the pnpm store
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.pnpm.outputs.store-path }}
+        key: papita-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.pnpm-version }}-${{ hashFiles(format('{0}/pnpm-lock.yaml', inputs.working-directory)) }}
+        restore-keys: papita-pnpm-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.pnpm-version }}-
+
+    - name: Install dependencies
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: pnpm install --frozen-lockfile

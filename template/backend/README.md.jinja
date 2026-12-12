@@ -1,0 +1,15 @@
+# {{ project_name }} backend
+
+FastAPI service on `papita-platform` {{ framework_version }}, laid out in four layers
+(`domain`, `application`, `infrastructure`, `presentation`); `tests/test_architecture.py`
+keeps the imports pointing inward.
+
+```bash
+poetry install --with dev
+poetry run pytest
+poetry run ruff check . && poetry run ruff format --check . && poetry run mypy
+```
+
+The container runs `{{ project_slug }} api`{% if use_postgres %} or `{{ project_slug }} migrate`{% endif %}.
+After changing dependencies, run `poetry lock` and `../scripts/export-requirements.sh`; the
+image installs only from the exported, hash-pinned requirements.

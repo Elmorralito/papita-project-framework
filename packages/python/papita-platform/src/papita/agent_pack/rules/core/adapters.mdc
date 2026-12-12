@@ -1,0 +1,24 @@
+---
+description: Where agent configuration lives and how it is regenerated
+alwaysApply: true
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Agent configuration layout
+
+- `.cursor/` is canonical. Claude Code reaches it through `CLAUDE.md` (imports
+  `.cursor/CLAUDE.md`) and `.claude/skills/*` symlinks; Codex through an `AGENTS.md`
+  symlink. Never edit through the symlinks or create copies.
+- Managed files are written by `papita agents sync` and hashed in `agents.lock.json`:
+  `.cursor/rules/papita/**`, the framework skills in `.cursor/skills/`,
+  `.cursor/hooks/papita_hooks.py` and `.cursor/CLAUDE.md`. The framework's entries in
+  `.cursor/hooks.json` and `.claude/settings.json` are merged; other entries are kept.
+  Local edits to managed files are reported as drift and overwritten on the next sync.
+- Project-owned files: `.cursor/AGENTS.md`, `.cursor/rules/project/**`,
+  `.cursor/skills/<project-skill>/`, `.papita/project.toml`.
+- Vendor packs (for example `impeccable`) are installed from a pinned upstream release
+  with their LICENSE; never copy them by hand or edit them in place. `papita agents sync`
+  keeps their hook entries.
+- After changing `.papita/project.toml`, run `papita agents sync` and commit the
+  result together. `papita agents verify` runs in CI and at session start.

@@ -1,0 +1,128 @@
+# Example app CI (copy to .github/workflows/ci.yml in the app repository). Branch protection
+# needs one required check, "CI gate"; the release workflow requires the same check.
+# Replace every <placeholder> and the pinned framework SHA. See README.md for the setup.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secret-scan:
+    name: Secrets
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-secret-scan.yml@0000000000000000000000000000000000000000 # vX.Y.Z: replace with the release commit SHA
+    permissions:
+      contents: read
+
+  actions-lint:
+    name: Actions
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-actions-lint.yml@0000000000000000000000000000000000000000 # vX.Y.Z: replace with the release commit SHA
+    permissions:
+      contents: read
+
+  branch-sync:
+    name: Branch
+    if: github.event_name == 'pull_request'
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-branch-sync.yml@0000000000000000000000000000000000000000 # vX.Y.Z: replace with the release commit SHA
+    permissions:
+      contents: read
+    with:
+      skip-actors: dependabot[bot]
+
+  trivy:
+    name: Trivy
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-trivy.yml@0000000000000000000000000000000000000000 # vX.Y.Z: replace with the release commit SHA
+    permissions:
+      contents: read
+      actions: read # nested SARIF upload job; unused while upload-sarif is false
+      security-events: write # nested SARIF upload job; unused while upload-sarif is false
+    with:
+      scan-type: fs
+
+  backend-quality:
+    name: Backend
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-quality.yml@0000000000000000000000000000000000000000 # vX.Y.Z: replace with the release commit SHA
+    permissions:
+      contents: read
+    with:
+      working-directory: backend
+      install-args: --no-interaction --with dev
+      interrogate: true
+
+  backend-tests:
+    name: Backend
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-tests.yml@0000000000000000000000000000000000000000 # vX.Y.Z: replace with the release commit SHA
+    permissions:
+      contents: read
+    with:
+      working-directory: backend
+      install-args: --no-interaction --with dev
+      coverage: true
+      postgres: true
+      # Digest-pinned; resolve with `docker buildx imagetools inspect postgres:<version>`.
+      postgres-image: docker.io/library/postgres:<version>@sha256:<digest>
+      database-url-env: <APP>_TEST_DATABASE_URL
+
+  frontend-quality:
+    name: Frontend
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-node-quality.yml@0000000000000000000000000000000000000000 # vX.Y.Z: replace with the release commit SHA
+    permissions:
+      contents: read
+    with:
+      working-directory: frontend
+
+  helm-check:
+    name: Helm
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-helm-check.yml@0000000000000000000000000000000000000000 # vX.Y.Z: replace with the release commit SHA
+    permissions:
+      contents: read
+    with:
+      charts: deploy/chart
+      values: |
+        values.yaml
+        values.yaml,values.preprod.yaml,values.preprod.image.yaml
+        values.yaml,values.prod.yaml,values.prod.image.yaml
+
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs:
+      - secret-scan
+      - actions-lint
+      - branch-sync
+      - trivy
+      - backend-quality
+      - backend-tests
+      - frontend-quality
+      - helm-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check every job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          pr_only=" branch-sync "
+          failed=0
+          while IFS=$'\t' read -r job result; do
+            if [ "$result" = success ]; then
+              echo "$job: success"
+            elif [ "$result" = skipped ] && [ "$EVENT_NAME" != pull_request ] && [[ "$pr_only" == *" $job "* ]]; then
+              echo "$job: skipped (pull requests only)"
+            else
+              echo "::error::$job: $result"
+              failed=1
+            fi
+          done < <(jq -r 'to_entries[] | [.key, .value.result] | @tsv' <<<"$NEEDS")
+          exit "$failed"

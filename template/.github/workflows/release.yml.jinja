@@ -1,0 +1,122 @@
+{%- set fw = "Elmorralito/papita-project-framework/.github/workflows" -%}
+{%- set pin = framework_commit ~ " # v" ~ framework_version -%}
+{%- set web = frontend_profile != "none" -%}
+{%- set digests = "${{ fromJSON(needs.publish.outputs.digests)" -%}
+{%- set version = "${{ needs.release.outputs.version }}" -%}
+# Release chain: tag -> build, scan and push images -> preprod -> smoke -> prod (required
+# reviewers) -> smoke. One-time setup: see the framework's examples/github-workflows/README.md.
+name: release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only compute the next version and notes; tag nothing
+        type: boolean
+        default: true
+      prerelease:
+        description: Cut X.Y.Z-<channel>.N instead of X.Y.Z
+        type: boolean
+        default: false
+      channel:
+        description: Pre-release channel (used only with prerelease)
+        type: choice
+        options: [rc, beta, alpha]
+        default: rc
+
+permissions: {}
+
+# One delivery at a time; a later push waits instead of racing an approval that is still pending.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: release
+    uses: {{ fw }}/reusable-release.yml@{{ pin }}
+    permissions:
+      contents: write
+      actions: read
+      checks: read
+      statuses: read
+      pull-requests: read
+    with:
+{%- raw %}
+      dry-run: ${{ inputs.dry-run == true }}
+      prerelease: ${{ inputs.prerelease == true }}
+      channel: ${{ inputs.channel || 'rc' }}
+      required-checks: |
+        CI gate
+      app-client-id: ${{ vars.GITOPS_APP_CLIENT_ID }}
+    secrets:
+      app-private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+{%- endraw %}
+
+  publish:
+    name: publish
+    needs: release
+    if: needs.release.outputs.released == 'true'
+    uses: {{ fw }}/reusable-container-publish.yml@{{ pin }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    with:
+{%- raw %}
+      ref: refs/tags/${{ needs.release.outputs.tag }}
+      version: ${{ needs.release.outputs.version }}
+{%- endraw %}
+      images: >-
+        [
+          {"name": "{{ project_slug }}-api", "context": ".", "dockerfile": "backend/Dockerfile",
+           "smoke": true, "smoke-args": ["--version"]}{% if web %},
+          {"name": "{{ project_slug }}-web", "context": "frontend"}{% endif %}
+        ]
+{%- for env in ["preprod", "prod"] %}
+
+  promote-{{ env }}:
+    name: promote {{ env }}
+    needs: [release, publish{% if env == "prod" %}, smoke-preprod{% endif %}]
+    uses: {{ fw }}/reusable-gitops-promote.yml@{{ pin }}
+    permissions:
+      contents: write
+      pull-requests: write
+    with:
+      environment: {{ env }}
+      env-branch: release/{{ env }}
+      source-ref: {% raw %}${{ needs.release.outputs.tag }}{% endraw %}
+      pins-file: deploy/chart/values.{{ env }}.image.yaml
+      pins: |
+        components.api.image={{ version }}@{{ digests }}['{{ project_slug }}-api'] }}
+{%- if web %}
+        components.web.image={{ version }}@{{ digests }}['{{ project_slug }}-web'] }}
+{%- endif %}
+      record-on-main: {% if env == "prod" %}pull-request{% else %}none{% endif %}
+      app-client-id: {% raw %}${{ vars.GITOPS_APP_CLIENT_ID }}{% endraw %}
+    secrets:
+      app-private-key: {% raw %}${{ secrets.GITOPS_APP_PRIVATE_KEY }}{% endraw %}
+
+  sync-{{ env }}:
+    name: sync {{ env }}
+    needs: promote-{{ env }}
+    uses: {{ fw }}/reusable-argocd-sync.yml@{{ pin }}
+    permissions: {}
+    with:
+      environment: {{ env }}
+      app: {{ project_slug }}-{{ env }}
+      expected-revision: {% raw %}${{ needs.promote-{% endraw %}{{ env }}{% raw %}.outputs.revision }}{% endraw %}
+      runs-on: '["self-hosted", "<runner-label>"]'
+
+  smoke-{{ env }}:
+    name: smoke {{ env }}
+    needs: sync-{{ env }}
+    uses: {{ fw }}/reusable-http-smoke.yml@{{ pin }}
+    permissions: {}
+    with:
+      urls: {% raw %}${{ vars.{% endraw %}{{ env | upper }}{% raw %}_SMOKE_URLS }}{% endraw %}
+      runs-on: '["self-hosted", "<runner-label>"]'
+{%- endfor %}

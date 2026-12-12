@@ -1,0 +1,7 @@
+* @Elmorralito
+
+# Security-sensitive paths: CI and its pinned tools, Helm charts, agent hooks and the CLI.
+/.github/ @Elmorralito
+/charts/ @Elmorralito
+/packages/python/papita-platform/src/papita/agent_pack/hooks/ @Elmorralito
+/packages/python/papita-platform/src/papita/cli/ @Elmorralito

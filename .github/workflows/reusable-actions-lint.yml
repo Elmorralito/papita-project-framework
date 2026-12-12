@@ -1,0 +1,72 @@
+# GitHub Actions lint: actionlint (with shellcheck on run: blocks) and zizmor (offline, medium and
+# above) over .github/workflows and .github/actions. Any finding fails the job.
+name: reusable-actions-lint
+
+on:
+  workflow_call:
+    inputs:
+      zizmor-config:
+        description: zizmor config, relative to the repository root (empty uses zizmor's own discovery)
+        type: string
+        default: ""
+      runs-on:
+        description: Runner label
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  lint:
+    name: Actions lint
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Validate inputs
+        env:
+          ZIZMOR_CONFIG_FILE: ${{ inputs.zizmor-config }}
+        run: |
+          if [ -n "$ZIZMOR_CONFIG_FILE" ] && { [[ ! "$ZIZMOR_CONFIG_FILE" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$ZIZMOR_CONFIG_FILE" == /* ]] || [[ "/$ZIZMOR_CONFIG_FILE/" == */../* ]]; }; then
+            echo "::error::zizmor-config must be a relative path without .."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      - uses: ./.papita-framework/.github/actions/install-tool
+        with:
+          tools: actionlint zizmor
+
+      - name: Run actionlint
+        run: |
+          if ! command -v shellcheck >/dev/null 2>&1; then
+            echo "::notice::shellcheck is not installed on this runner; actionlint skips run: block checks"
+          fi
+          actionlint -color
+
+      - name: Run zizmor
+        env:
+          ZIZMOR_CONFIG_FILE: ${{ inputs.zizmor-config }}
+        run: |
+          targets=()
+          for dir in .github/workflows .github/actions; do
+            if [ -d "$dir" ]; then targets+=("$dir"); fi
+          done
+          if [ "${#targets[@]}" -eq 0 ]; then
+            echo "::notice::no .github/workflows or .github/actions; nothing to audit"
+            exit 0
+          fi
+          args=(--offline --min-severity=medium --format=github)
+          if [ -n "$ZIZMOR_CONFIG_FILE" ]; then args+=(--config "$ZIZMOR_CONFIG_FILE"); fi
+          zizmor "${args[@]}" "${targets[@]}"

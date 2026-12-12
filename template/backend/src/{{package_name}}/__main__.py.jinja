@@ -1,0 +1,63 @@
+"""Container entrypoint: ``{{ project_slug }} api`` | {% if use_postgres %}``migrate`` | {% endif %}``--version``."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+
+from {{ package_name }} import __version__
+
+
+def _api() -> int:
+    """Serve the API with uvicorn until the process is stopped."""
+    import uvicorn  # noqa: PLC0415 - only the API command needs the server
+
+    from {{ package_name }}.settings import get_settings  # noqa: PLC0415
+
+    settings = get_settings()
+    uvicorn.run(
+        "{{ package_name }}.presentation.app:build_app",
+        factory=True,
+        host=settings.host,
+        port=settings.port,
+        proxy_headers=False,  # the platform middleware resolves client IPs from trusted proxies only
+        server_header=False,
+        access_log=False,  # requests are logged by the platform middleware with redaction
+        log_config=None,
+    )
+    return 0
+{%- if use_postgres %}
+
+
+def _migrate() -> int:
+    """Apply every pending Alembic migration (the pre-deploy Job runs this)."""
+    from alembic import command  # noqa: PLC0415
+    from alembic.config import Config  # noqa: PLC0415
+
+    config = Config()
+    config.set_main_option("script_location", "{{ package_name }}:migrations")
+    command.upgrade(config, "head")
+    return 0
+{%- endif %}
+
+
+COMMANDS = {
+    "api": _api,
+{%- if use_postgres %}
+    "migrate": _migrate,
+{%- endif %}
+}
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    """Run one command and return its exit status."""
+    parser = argparse.ArgumentParser(prog="{{ project_slug }}")
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    parser.add_argument("command", choices=sorted(COMMANDS))
+    args = parser.parse_args(argv)
+    return COMMANDS[args.command]()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

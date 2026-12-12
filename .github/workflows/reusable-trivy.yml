@@ -1,0 +1,176 @@
+# Trivy filesystem or image scan, gated on its exit code. SARIF upload is opt-in and runs in a
+# separate job, because code scanning may not be available on the repository's plan.
+#
+# GitHub validates nested job permissions before any job runs, so callers must grant
+# `security-events: write` and `actions: read` even when upload-sarif is false; only the upload job
+# uses them.
+name: reusable-trivy
+
+on:
+  workflow_call:
+    inputs:
+      scan-type:
+        description: fs (scan the repository) or image (scan a container image)
+        type: string
+        default: fs
+      target:
+        description: >-
+          fs: a relative directory (default `.`). image: a reference with a tag or digest
+          (`registry/name:tag`, `registry/name@sha256:...`); `latest` is rejected.
+        type: string
+        default: "."
+      scanners:
+        description: Comma-separated scanners (vuln, misconfig, secret, license)
+        type: string
+        default: vuln,misconfig,secret
+      severity:
+        description: Comma-separated severities that fail the scan
+        type: string
+        default: HIGH,CRITICAL
+      ignore-unfixed:
+        description: Ignore vulnerabilities without a released fix
+        type: boolean
+        default: true
+      skip-dirs:
+        description: Newline list of relative directories to skip in fs scans (.papita-framework is always skipped)
+        type: string
+        default: ""
+      upload-sarif:
+        description: Also upload the results to GitHub code scanning
+        type: boolean
+        default: false
+      runs-on:
+        description: Runner label
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  scan:
+    name: Trivy ${{ inputs.scan-type }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.inputs.outputs.artifact }}
+    steps:
+      - name: Validate inputs
+        id: inputs
+        env:
+          SCAN_TYPE: ${{ inputs.scan-type }}
+          TARGET: ${{ inputs.target }}
+          SCANNERS: ${{ inputs.scanners }}
+          SEVERITY: ${{ inputs.severity }}
+          SKIP_DIRS: ${{ inputs.skip-dirs }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          relative_path() { [[ "$1" =~ ^[A-Za-z0-9._/-]+$ && "$1" != /* && "/$1/" != */../* ]]; }
+          case "$SCAN_TYPE" in
+            fs) relative_path "$TARGET" || fail "target must be a relative directory without .." ;;
+            image)
+              [[ "$TARGET" =~ ^[a-z0-9]+([._-][a-z0-9]+)*(:[0-9]+)?(/[a-z0-9]+([._-][a-z0-9]+)*)*(:[A-Za-z0-9_][A-Za-z0-9._-]{0,127})?(@sha256:[a-f0-9]{64})?$ ]] ||
+                fail "target is not a valid image reference"
+              [[ "${TARGET##*/}" == *[:@]* ]] || fail "image target needs a tag or a digest"
+              [[ "$TARGET" != *:latest && "$TARGET" != *:latest@* ]] || fail "image target must not use the latest tag"
+              ;;
+            *) fail "scan-type must be fs or image" ;;
+          esac
+          [[ "$SCANNERS" =~ ^(vuln|misconfig|secret|license)(,(vuln|misconfig|secret|license))*$ ]] ||
+            fail "scanners must be a comma-separated subset of vuln, misconfig, secret, license"
+          [[ "$SEVERITY" =~ ^(UNKNOWN|LOW|MEDIUM|HIGH|CRITICAL)(,(UNKNOWN|LOW|MEDIUM|HIGH|CRITICAL))*$ ]] ||
+            fail "severity must be a comma-separated subset of UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL"
+          while read -r dir; do
+            if [ -n "$dir" ]; then relative_path "$dir" || fail "skip-dirs entries must be relative paths without .."; fi
+          done <<<"$SKIP_DIRS"
+          {
+            echo "artifact=trivy-sarif-$SCAN_TYPE-$(printf '%s' "$TARGET" | sha256sum | cut -c1-12)-$RUN_ATTEMPT"
+            echo "date=$(date -u +%F)"
+          } >>"$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      - uses: ./.papita-framework/.github/actions/install-tool
+        with:
+          tools: trivy
+
+      - name: Restore the Trivy database
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/trivy-cache
+          key: papita-trivy-${{ runner.os }}-${{ runner.arch }}-${{ steps.inputs.outputs.date }}
+          restore-keys: papita-trivy-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Build the Trivy arguments
+        env:
+          SCAN_TYPE: ${{ inputs.scan-type }}
+          SCANNERS: ${{ inputs.scanners }}
+          SEVERITY: ${{ inputs.severity }}
+          IGNORE_UNFIXED: ${{ inputs.ignore-unfixed }}
+          SKIP_DIRS: ${{ inputs.skip-dirs }}
+        run: |
+          args=("$SCAN_TYPE" --scanners "$SCANNERS" --severity "$SEVERITY" --no-progress --cache-dir "$RUNNER_TEMP/trivy-cache")
+          if [ "$IGNORE_UNFIXED" = true ]; then args+=(--ignore-unfixed); fi
+          if [ "$SCAN_TYPE" = fs ]; then
+            args+=(--skip-dirs .papita-framework)
+            while read -r dir; do
+              if [ -n "$dir" ]; then args+=(--skip-dirs "$dir"); fi
+            done <<<"$SKIP_DIRS"
+          fi
+          printf '%s\n' "${args[@]}" >"$RUNNER_TEMP/trivy-args"
+
+      - name: Write SARIF
+        if: inputs.upload-sarif
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          mapfile -t args <"$RUNNER_TEMP/trivy-args"
+          trivy "${args[@]}" --format sarif --output "$RUNNER_TEMP/trivy.sarif" --exit-code 0 -- "$TARGET"
+
+      - name: Upload SARIF artifact
+        if: inputs.upload-sarif
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.inputs.outputs.artifact }}
+          path: ${{ runner.temp }}/trivy.sarif
+          retention-days: 1
+          if-no-files-found: error
+
+      - name: Scan
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          mapfile -t args <"$RUNNER_TEMP/trivy-args"
+          trivy "${args[@]}" --exit-code 1 -- "$TARGET"
+
+  upload-sarif:
+    name: Upload Trivy SARIF
+    needs: scan
+    if: ${{ !cancelled() && inputs.upload-sarif && needs.scan.outputs.artifact != '' }}
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read # code scanning reads the workflow run on private repositories
+      security-events: write # upload the SARIF report
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.scan.outputs.artifact }}
+          path: ${{ runner.temp }}/sarif
+
+      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          sarif_file: ${{ runner.temp }}/sarif/trivy.sarif
+          category: trivy-${{ inputs.scan-type }}

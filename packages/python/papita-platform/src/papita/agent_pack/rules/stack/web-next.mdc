@@ -1,0 +1,22 @@
+---
+description: Next.js BFF profile (@papita/next-bff)
+globs: "web/**,frontend/**,apps/web/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Next.js BFF
+
+- The browser talks only to the BFF; the BFF holds the session in a `__Host-` cookie
+  (`Secure`, `HttpOnly`, `SameSite=Strict`) and calls the API with a server-side token.
+- Proxy through `@papita/next-bff`'s handler: allowlisted path prefixes, normalized
+  paths (no `..`, no encoded slashes), repeated query keys preserved, upstream status and
+  binary bodies passed through, hop-by-hop headers stripped.
+- CSP is set in `proxy.ts` with a per-request nonce and `strict-dynamic`; never add
+  `unsafe-inline` or `unsafe-eval` to `script-src`.
+- API types come from `openapi-typescript` output; regenerate instead of hand-editing,
+  and keep the drift check green.
+- Server-only modules (`server-only` import) for anything that touches tokens or env.
+- No domain logic in components; data fetching through the shared query client.
+- Accessibility and UX review with the impeccable pack when it is installed.

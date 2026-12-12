@@ -1,0 +1,145 @@
+{%- set web = frontend_profile != "none" -%}
+# Base values shared by every environment. Overlays: values.dev.yaml (lab, guarded deploy),
+# values.preprod.yaml and values.prod.yaml (GitOps), each with a values.<env>.image.yaml of
+# image pins that the release workflow rewrites. Everything not set here comes from the
+# papita-app-lib defaults (see its README in the framework repository).
+#
+# Secrets never go in values files. The ExternalSecret "app-runtime" provides the backend's
+# {{ env_prefix }}SESSION_SECRET{% if use_postgres %}, {{ env_prefix }}DATABASE_URL{% endif %}{% if use_redis %}, {{ env_prefix }}REDIS_URL{% endif %} from your secret store.
+environment: dev
+
+app:
+  clientId: {{ client_id }}
+  partOf: {{ project_slug }}
+  clientLabelKey: papita.io/client
+
+image:
+  registry: ghcr.io
+  owner: {{ owner | lower }}
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: ghcr-pull
+
+hooks:
+  style: helm
+
+components:
+  api:
+    image:
+      name: {{ project_slug }}-api
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    args: [api]
+    port: 8000
+    probes:
+      startup: /health/live
+      readiness: /health/ready
+      liveness: /health/live
+    metrics:
+      enabled: true
+      port: 9100
+      path: /metrics
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 512Mi }
+    config:
+      {{ env_prefix }}LOG_LEVEL: INFO
+      {{ env_prefix }}LOG_JSON: "true"
+      # The backend knows local, ci, preprod and prod; the lab runs unhardened, like local.
+      {{ env_prefix }}ENVIRONMENT: local
+    envFromSecrets: [app-runtime]
+    networkPolicy:
+      ingressFrom: [{% if web %}web, {% endif %}ingress]
+      egress: [dns{% if use_postgres %}, database{% endif %}{% if use_redis %}, redis{% endif %}]
+{%- if web %}
+
+  web:
+    image:
+      name: {{ project_slug }}-web
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    port: 8080
+    probes:
+      startup: /healthz
+      readiness: /healthz
+      liveness: /healthz
+    resources:
+      requests: { cpu: 25m, memory: {% if frontend_profile == "next-bff" %}128Mi{% else %}64Mi{% endif %} }
+      limits: { memory: {% if frontend_profile == "next-bff" %}384Mi{% else %}128Mi{% endif %} }
+{%- if frontend_profile == "next-bff" %}
+    config:
+      # Server-side only: the browser reaches the API through the BFF route.
+      UPSTREAM_API_ORIGIN: http://{{ project_slug }}-api:8000
+    # Next.js writes its image and fetch caches here; the root filesystem stays read-only.
+    extraVolumes:
+      - name: next-cache
+        emptyDir: { sizeLimit: 256Mi }
+    extraVolumeMounts:
+      - name: next-cache
+        mountPath: /app/.next/cache
+{%- endif %}
+    networkPolicy:
+      ingressFrom: [ingress]
+      # {% if frontend_profile == "next-bff" %}The BFF route calls the API server-side.{% else %}nginx proxies same-origin /api to the API.{% endif %}
+      egress: [dns, api]
+{%- endif %}
+{%- if use_postgres %}
+
+jobs:
+  migrate:
+    component: api
+    args: [migrate]
+    hook: pre
+{%- endif %}
+
+externalSecrets:
+  enabled: true
+  store:
+    name: secret-store   # replace with your ClusterSecretStore name
+    kind: ClusterSecretStore
+  refreshInterval: 1h
+  secrets:
+    app-runtime:
+      remoteKey: /<org>/<cluster>/{{ project_slug }}/dev/runtime
+{%- if use_postgres %}
+      # The pre-sync migrate Job loads it, so it must exist before the hooks run.
+      asHook: true
+{%- endif %}
+{%- if use_postgres or use_redis %}
+
+# Datastores run outside the cluster; egress is limited to these addresses.
+datastores:
+{%- if use_postgres %}
+  postgres:
+    externalCidr: 192.0.2.10/32
+{%- endif %}
+{%- if use_redis %}
+  redis:
+    externalCidr: 192.0.2.11/32
+{%- endif %}
+{%- endif %}
+
+networkPolicy:
+  enabled: true
+  apiServerCidrs: [192.0.2.1/32]
+
+ingress:
+  enabled: true
+  className: nginx
+  host: {{ project_slug }}.example.internal
+  component: {% if web %}web{% else %}api{% endif %}
+  paths:
+    - path: /api
+      component: api
+    - path: /health
+      component: api
+{%- if web %}
+    - path: /
+      component: web
+{%- endif %}
+  allowedSourceRanges: [192.0.2.0/24]
+
+metricsScrape:
+  enabled: true
+  scraperServiceAccount:
+    name: prometheus-scraper
+    namespace: monitoring

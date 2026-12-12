@@ -1,0 +1,51 @@
+{
+  "name": "@papita/next-bff",
+  "version": "0.1.0",
+  "description": "Hardened BFF proxy, session cookies, CSRF, safe redirects, sealed cookies, PKCE and CSP for Next.js.",
+  "type": "module",
+  "sideEffects": false,
+  "license": "MIT",
+  "author": "Elmorralito",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Elmorralito/papita-project-framework.git",
+    "directory": "packages/ts/next-bff"
+  },
+  "bugs": {
+    "url": "https://github.com/Elmorralito/papita-project-framework/issues"
+  },
+  "engines": {
+    "node": ">=22.12"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\"",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "prepare": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "peerDependencies": {
+    "next": ">=16"
+  },
+  "peerDependenciesMeta": {
+    "next": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/node": "26.6.11",
+    "typescript": "7.0.2"
+  }
+}

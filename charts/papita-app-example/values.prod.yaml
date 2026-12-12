@@ -1,0 +1,58 @@
+# Production overlay: helm template -f values.yaml -f values.prod.yaml
+# Production renders fail on security opt-outs unless security.allowInsecure=true.
+environment: prod
+
+hooks:
+  style: argocd
+
+components:
+  api:
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 75
+    topologySpread:
+      enabled: true
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 768Mi }
+    config:
+      LOG_LEVEL: warning
+    networkPolicy:
+      ingressFrom: [web, ingress, gateway]
+  web:
+    replicas: 2
+    topologySpread:
+      enabled: true
+  worker:
+    replicas: 2
+
+externalSecrets:
+  secrets:
+    app-runtime:
+      remoteKey: /<org>/<cluster>/example/prod/runtime
+
+ingress:
+  host: example.example.internal
+
+# Public edge through the shared Gateway. The origin-verify value comes from a pre-created Secret
+# (placeholder name below; the value is never committed). The Secret is read with `lookup` during
+# helm install/upgrade; renders that cannot read it (helm template, Argo CD) withhold the HTTPRoute
+# (fail closed) and NOTES says so. Under Argo CD, pick one of:
+#   - have a config management plugin inject publicRoute.originVerify.value from your secret store at
+#     render time (never in values files or Application parameters, which live in git); or
+#   - enforce the header at the Gateway and set originVerify.required: false. That publishes the route
+#     without its own header match, which is a production opt-out: it also needs
+#     security.allowInsecure: true, and NOTES lists it.
+publicRoute:
+  enabled: true
+  hostnames: [example.example.com]
+  paths:
+    - path: /api
+      component: api
+    - path: /
+      component: web
+  originVerify:
+    required: true
+    existingSecret: example-origin-verify

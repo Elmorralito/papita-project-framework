@@ -1,0 +1,30 @@
+---
+description: Helm chart and cluster deployment rules
+globs: "deploy/**,charts/**,**/values*.yaml"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Helm and the target cluster
+
+- App charts depend on the `papita-app-lib` library chart; override values, do not fork
+  its templates.
+- Hardened defaults stay on: non-root, read-only root filesystem, dropped capabilities,
+  `seccompProfile: RuntimeDefault`, CPU/memory requests and a memory limit, probes, and a PDB
+  whenever replicas > 1.
+- Secrets via `ExternalSecret` from the secret store named in values (`ClusterSecretStore` by
+  default); a pre-created `existingSecret` is the fallback. Values files hold parameter
+  *paths*, never values.
+- Cluster specifics (ingress class, public Gateway, storage class, secret store,
+  orchestrator) come from values overlays; never hard-code them in templates. Public
+  routes need the namespace opt-in label and the origin-verify header; publishing without
+  the chart's header match (`originVerify.required: false`) is a production opt-out.
+- Operator RBAC grants that expose Secrets (`access.rbac.allow*`, including
+  `allowDeploymentPatch`) are opt-outs and need human approval in production.
+- If the cluster's CNI does not enforce NetworkPolicy, policies are defense in depth, not
+  isolation; say so in reviews and keep the isolation probe in verification.
+- Render and validate locally before any PR: `helm lint --strict` + `helm template`, plus
+  kubeconform and checkov when they are installed (not yet run by the framework's CI).
+- Never run `helm install|upgrade` or `kubectl apply` yourself; use the
+  `guarded-deploy` skill, which asks the human first.

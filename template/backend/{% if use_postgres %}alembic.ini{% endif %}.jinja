@@ -1,0 +1,33 @@
+# For `poetry run alembic revision -m "..."` during development. The database URL comes from
+# {{ env_prefix }}DATABASE_URL (see migrations/env.py); the container runs `{{ project_slug }} migrate`.
+[alembic]
+script_location = {{ package_name }}:migrations
+prepend_sys_path = src
+file_template = %%(rev)s_%%(slug)s
+
+[loggers]
+keys = root,alembic
+
+[handlers]
+keys = console
+
+[formatters]
+keys = generic
+
+[logger_root]
+level = WARNING
+handlers = console
+
+[logger_alembic]
+level = INFO
+handlers =
+qualname = alembic
+
+[handler_console]
+class = StreamHandler
+args = (sys.stderr,)
+level = NOTSET
+formatter = generic
+
+[formatter_generic]
+format = %(levelname)-5.5s [%(name)s] %(message)s

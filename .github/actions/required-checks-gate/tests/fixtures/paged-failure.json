@@ -1,0 +1,67 @@
+{
+ "rollup-first": {
+  "data": {
+   "repository": {
+    "object": {
+     "statusCheckRollup": {
+      "contexts": {
+       "pageInfo": {
+        "hasNextPage": true,
+        "endCursor": "c1"
+       },
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "CI gate",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "NEUTRAL"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "docs",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED"
+        },
+        {
+         "__typename": "StatusContext",
+         "context": "ci/legacy",
+         "state": "SUCCESS"
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ },
+ "rollup-c1": {
+  "data": {
+   "repository": {
+    "object": {
+     "statusCheckRollup": {
+      "contexts": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "e2e",
+         "status": "COMPLETED",
+         "conclusion": "TIMED_OUT"
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}

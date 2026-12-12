@@ -1,0 +1,12 @@
+# managed by papita gitops pin
+components:
+  api:
+    image:
+      tag: "0.0.0"
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+{%- if frontend_profile != "none" %}
+  web:
+    image:
+      tag: "0.0.0"
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+{%- endif %}

@@ -1,0 +1,45 @@
+---
+description: Human-in-the-loop guardrails for every agent session in a Papita app
+alwaysApply: true
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Guardrails
+
+AI drives the work; humans own decisions that are destructive, irreversible or touch
+shared environments.
+
+## Ask the human first (stop and wait for an explicit "yes" in this conversation)
+
+- `git commit`, `git push`, tags, releases, merging or closing PRs/issues
+- any deploy, `helm install|upgrade|uninstall|rollback`, `kubectl apply|delete|patch|edit|scale`,
+  Argo CD sync, `terraform apply|destroy`
+- any MCP tool classed WRITE or DESTRUCTIVE (power, restart, delete, firewall apply)
+- database migrations against anything other than a local throwaway database
+- deleting or rewriting files outside the task's scope
+- editing `.github/workflows/`, `deploy/`, `.papita/`, `.cursor/hooks.json`, `agents.lock.json`
+
+A previous approval does not carry over to a new action. `--yes` style flags are only
+allowed when the human asked for that exact action in the current turn.
+
+## Never
+
+- read, print or summarize `.env*` (except `.env.example`), `mcp.json`, kubeconfigs,
+  `*.tfvars`, `*.tfstate`, private keys, tokens or cookies
+- put real IPs, hostnames, tailnet names, emails, account ids, tenant names, usernames or
+  local machine paths (`/Users/<name>`, `/home/<name>`, `C:\Users\<name>`) in files, commits,
+  PR text or logs; use placeholders (`192.0.2.10`, `app.example.com`, `<owner>`) and
+  repo-relative or `~/` paths
+- bypass a guard (unsetting `CI`, `--no-verify`, disabling hooks, `secrets: inherit`)
+- let a model output finalize a business action; AI results are advisory and need a
+  human or rule-based confirmation (`papita.ai.AdvisoryResult`)
+
+## Always
+
+- keep diffs minimal and in scope; no drive-by refactors or renames
+- keep architecture tests, `papita doctor secrets` and `papita doctor project` green
+- verify before claiming success: name the command you ran and its result
+- for infrastructure: plan → show the plan → human approval → apply exactly that plan →
+  verify → confirm or roll back
+- when blocked or unsure, ask instead of guessing

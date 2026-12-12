@@ -1,0 +1,19 @@
+# Pre-production overlay: helm template -f values.yaml -f values.preprod.yaml
+environment: preprod
+
+hooks:
+  style: argocd
+
+externalSecrets:
+  secrets:
+    app-runtime:
+      remoteKey: /<org>/<cluster>/example/preprod/runtime
+
+ingress:
+  host: example-preprod.example.internal
+
+access:
+  rbac:
+    enabled: true
+    operators: [example-operators]
+    viewers: [example-viewers]

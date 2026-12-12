@@ -1,0 +1,19 @@
+# Pre-production overlay: -f values.yaml -f values.preprod.yaml -f values.preprod.image.yaml
+environment: preprod
+
+hooks:
+  style: argocd
+
+components:
+  api:
+    config:
+      {{ env_prefix }}ENVIRONMENT: preprod
+      {{ env_prefix }}ALLOWED_HOSTS: '["{{ project_slug }}-preprod.example.internal"]'
+
+externalSecrets:
+  secrets:
+    app-runtime:
+      remoteKey: /<org>/<cluster>/{{ project_slug }}/preprod/runtime
+
+ingress:
+  host: {{ project_slug }}-preprod.example.internal

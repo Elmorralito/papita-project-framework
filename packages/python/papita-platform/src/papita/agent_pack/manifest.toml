@@ -1,0 +1,137 @@
+# Catalogue of the agent pack shipped with papita-platform.
+# `papita agents sync` renders the selected entries into a consumer repo.
+schema = 1
+
+[core]
+rules = ["guardrails", "secrets-hygiene", "adapters", "architecture", "conventions"]
+skills = ["papita-framework", "pr-description", "create-issue", "plan-issue", "guarded-deploy"]
+# Skills that earlier releases shipped: sync may still delete their unmodified files from a
+# consumer repo (and the matching `.claude/skills/<skill>` link). Never reuse a retired name.
+retired_skills = []
+
+# Stack packs: language and tooling rules. `detect` lists repo-relative paths whose presence
+# enables the pack when `stack = "auto"`: exact paths, or globs such as `*/alembic/env.py` for
+# nested copies (a bare file name matches only at the repo root). `node_dependency` checks any
+# package.json.
+[stack.python]
+detect = ["pyproject.toml", "*/pyproject.toml"]
+
+[stack.migrations]
+detect = [
+  "alembic.ini", "*/alembic.ini",
+  "alembic/env.py", "*/alembic/env.py",
+  "migrations/env.py", "*/migrations/env.py",
+]
+
+[stack.testing]
+always = true
+
+[stack.helm]
+detect = ["Chart.yaml", "*/Chart.yaml"]
+
+[stack.web-next]
+node_dependency = "next"
+
+[stack.web-vite]
+node_dependency = "vite"
+
+# Framework components: one rule and one guide each. Detection when `components = "auto"`:
+# `python_module` matches `import papita.<x>`, `from papita.<x>` and `from papita import <x>, ...`
+# (also parenthesized), `node_package` matches a
+# package.json dependency, `file_contains` matches "<glob>:<text>" in tracked files.
+[components.core]
+title = "papita.core"
+summary = "Settings guards, error envelope and registry, context, redacting logs, cursors, search"
+always = true
+
+[components.web]
+title = "papita.web"
+summary = "FastAPI app factory, security middleware, envelope handlers, health, metrics"
+python_module = "web"
+
+[components.data]
+title = "papita.data"
+summary = "SQLAlchemy base and mixins, RLS tenancy, unit of work, migrations, idempotency, outbox"
+python_module = "data"
+
+[components.auth]
+title = "papita.auth"
+summary = "Purpose-scoped tokens, OIDC verification, API tokens, passwords, live-grant RBAC"
+python_module = "auth"
+
+[components.redis]
+title = "papita.redis"
+summary = "Key builder, versioned cache, rate limiter, idempotency store, fail-closed sessions"
+python_module = "redis"
+
+[components.crypto]
+title = "papita.crypto"
+summary = "HKDF-derived Fernet key ring with rotation for secrets at rest"
+python_module = "crypto"
+
+[components.plugins]
+title = "papita.plugins"
+summary = "Entry-point plugin registry with allowlists, ingestion runner, redacted dead letters"
+python_module = "plugins"
+
+[components.ai]
+title = "papita.ai"
+summary = "Model adapters, retry policy, SSRF guard, advisory results, sidecar auth"
+python_module = "ai"
+
+[components.jobs]
+title = "papita.jobs"
+summary = "Polling worker, outbox relay runner, orchestrator adapter"
+python_module = "jobs"
+
+[components.mcp]
+title = "papita.mcp"
+summary = "MCP tool classes, envelopes, plans, human approval, hash-chained audit log"
+python_module = "mcp"
+
+[components.testing]
+title = "papita.testing"
+summary = "Architecture, RLS-coverage and route-policy assertions; pytest fixtures"
+python_module = "testing"
+
+[components.cli]
+title = "papita CLI"
+summary = "doctor secrets/project, hub-snippets, gitops pin/check-commit, versions, release, agents"
+always = true
+
+[components.release]
+title = "Versioning and releases"
+summary = "One SemVer line, Conventional Commits, papita release, the release workflow"
+always = true
+
+[components.ci]
+title = "CI workflows"
+summary = "Workflow hygiene: SHA pins, least privilege, no untrusted expressions, scanners"
+file_contains = [".github/workflows/*.yml:uses:", ".github/workflows/*.yaml:uses:"]
+
+[components.web-core]
+title = "@papita/web-core"
+summary = "API client, typed errors, idempotency keys, query keys, i18n, safe CSV, tokens"
+node_package = "@papita/web-core"
+
+[components.next-bff]
+title = "@papita/next-bff"
+summary = "Hardened BFF proxy, session cookies, CSRF, safe redirects, sealed cookies, CSP"
+node_package = "@papita/next-bff"
+
+[components.ui]
+title = "@papita/ui"
+summary = "Accessible token-driven React primitives"
+node_package = "@papita/ui"
+
+[components.design]
+title = "Design and UX (Impeccable-aligned)"
+summary = "Impeccable standard pack aligned to framework tokens, primitives, CSP and UX heuristics"
+node_package = ["@papita/ui", "@papita/web-core", "react", "vue", "svelte"]
+files = ["DESIGN.md", "PRODUCT.md", ".cursor/skills/impeccable/SKILL.md"]
+skills = ["ui-heuristics"]
+
+[components.helm]
+title = "papita-app-lib chart"
+summary = "Hardened-by-default Helm library chart, values contract, render checks"
+file_contains = ["Chart.yaml:papita-app-lib", "**/Chart.yaml:papita-app-lib"]

@@ -1,0 +1,32 @@
+{
+ "rollup-first": {
+  "data": {
+   "repository": {
+    "object": {
+     "statusCheckRollup": {
+      "contexts": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "CI gate",
+         "status": "COMPLETED",
+         "conclusion": "SKIPPED"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}

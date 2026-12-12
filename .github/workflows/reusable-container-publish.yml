@@ -1,0 +1,413 @@
+# Build, scan, smoke-test and tag container images. Each image is pushed by digest only; the
+# digest that Trivy scanned and the smoke test ran is the one that receives the version tags, and
+# it is what callers pin. `latest` is never pushed.
+name: reusable-container-publish
+
+on:
+  workflow_call:
+    inputs:
+      ref:
+        description: Git ref to build (usually the release tag); defaults to the triggering ref
+        type: string
+        default: ""
+      version:
+        description: Strict SemVer without a leading v (for example 1.4.0 or 1.4.0-rc.1)
+        type: string
+        required: true
+      images:
+        description: >-
+          JSON array of {name, context, dockerfile?, target?, build-args?, smoke?, smoke-args?}.
+          build-args is a newline list of KEY=VALUE (recorded in provenance: never secrets);
+          smoke-args is a JSON array of strings that overrides the smoke-args input
+        type: string
+        required: true
+      registry:
+        description: Registry host; anything but ghcr.io needs the registry-* secrets
+        type: string
+        default: ghcr.io
+      namespace:
+        description: Repository namespace under the registry; defaults to the caller's owner, lower-cased
+        type: string
+        default: ""
+      platforms:
+        description: Comma-separated build platforms
+        type: string
+        default: linux/amd64
+      minor-tag:
+        description: Also tag X.Y (stable versions only)
+        type: boolean
+        default: true
+      trivy-severity:
+        description: Severities that fail the scan
+        type: string
+        default: HIGH,CRITICAL
+      smoke-args:
+        description: >-
+          Newline list, one argv element per line, run as
+          `docker run --rm --network none --read-only <image@digest> <args...>` for images with smoke true
+        type: string
+        default: ""
+      attest:
+        description: >-
+          Push a signed GitHub build-provenance attestation per image (public repositories, or
+          private ones on GitHub Enterprise Cloud)
+        type: boolean
+        default: true
+    secrets:
+      registry-username:
+        description: Registry user, required when registry is not ghcr.io
+        required: false
+      registry-password:
+        description: Registry password or token, required when registry is not ghcr.io
+        required: false
+    outputs:
+      digests:
+        description: JSON object image name → sha256 digest
+        value: ${{ jobs.collect.outputs.digests }}
+      pins:
+        description: Newline list of `name=<version>@<digest>`
+        value: ${{ jobs.collect.outputs.pins }}
+
+permissions: {}
+
+jobs:
+  validate:
+    name: Validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      images: ${{ steps.check.outputs.images }}
+      repository-prefix: ${{ steps.check.outputs.repository-prefix }}
+      minor: ${{ steps.check.outputs.minor }}
+      ref: ${{ steps.check.outputs.ref }}
+    steps:
+      - name: Validate inputs
+        id: check
+        env:
+          REF_INPUT: ${{ inputs.ref }}
+          DEFAULT_REF: ${{ github.ref }}
+          VERSION: ${{ inputs.version }}
+          IMAGES: ${{ inputs.images }}
+          REGISTRY: ${{ inputs.registry }}
+          NAMESPACE: ${{ inputs.namespace }}
+          OWNER: ${{ github.repository_owner }}
+          PLATFORMS: ${{ inputs.platforms }}
+          MINOR_TAG: ${{ inputs.minor-tag }}
+          SEVERITY: ${{ inputs.trivy-severity }}
+          SMOKE_ARGS: ${{ inputs.smoke-args }}
+        shell: python3 {0}
+        run: |
+          import json, os, re, sys
+
+          def fail(message):
+              print(f"::error::{message}")
+              sys.exit(1)
+
+          env = os.environ
+          ref = env["REF_INPUT"] or env["DEFAULT_REF"]
+          if not re.fullmatch(r"(refs/(heads|tags)/)?[A-Za-z0-9][A-Za-z0-9._/-]{0,199}|[0-9a-f]{40}|[0-9a-f]{64}", ref) or ".." in ref:
+              fail("ref must be a branch, a tag or a full commit SHA")
+          version = env["VERSION"]
+          semver = re.fullmatch(r"(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?", version)
+          if not semver:
+              fail("version must be strict SemVer without a leading v")
+          registry = env["REGISTRY"]
+          if not re.fullmatch(r"[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:[0-9]{1,5})?", registry):
+              fail("invalid registry host")
+          namespace = env["NAMESPACE"] or env["OWNER"].lower()
+          if not re.fullmatch(r"[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*){0,3}", namespace):
+              fail("invalid namespace")
+          if not re.fullmatch(r"[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?(,[a-z0-9]+/[a-z0-9]+(/[a-z0-9]+)?)*", env["PLATFORMS"]):
+              fail("platforms must be a comma-separated list like linux/amd64,linux/arm64")
+          if not re.fullmatch(r"(UNKNOWN|LOW|MEDIUM|HIGH|CRITICAL)(,(UNKNOWN|LOW|MEDIUM|HIGH|CRITICAL))*", env["SEVERITY"]):
+              fail("trivy-severity must be a comma list of UNKNOWN, LOW, MEDIUM, HIGH, CRITICAL")
+          smoke_default = [line for line in env["SMOKE_ARGS"].splitlines() if line]
+
+          def relative_path(value, what):
+              if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9._/-]{1,200}", value):
+                  fail(f"{what} must be a relative path")
+              if value.startswith("/") or ".." in value.split("/"):
+                  fail(f"{what} must stay inside the repository")
+              return value
+
+          try:
+              images = json.loads(env["IMAGES"])
+          except json.JSONDecodeError as exc:
+              fail(f"images is not valid JSON: {exc}")
+          if not isinstance(images, list) or not images:
+              fail("images must be a non-empty JSON array")
+          allowed = {"name", "context", "dockerfile", "target", "build-args", "smoke", "smoke-args"}
+          normalized, names = [], set()
+          for item in images:
+              if not isinstance(item, dict) or set(item) - allowed:
+                  fail(f"each image is an object with keys {sorted(allowed)}")
+              name = item.get("name")
+              if not isinstance(name, str) or not re.fullmatch(r"[a-z0-9][a-z0-9._-]{0,127}", name):
+                  fail("image name must match ^[a-z0-9][a-z0-9._-]{0,127}$")
+              if name in names:
+                  fail(f"duplicate image name {name}")
+              names.add(name)
+              context = relative_path(item.get("context"), f"{name}: context")
+              dockerfile = relative_path(item.get("dockerfile", f"{context.rstrip('/')}/Dockerfile"), f"{name}: dockerfile")
+              target = item.get("target", "")
+              if not isinstance(target, str) or not re.fullmatch(r"([A-Za-z0-9][A-Za-z0-9._-]{0,127})?", target):
+                  fail(f"{name}: invalid target")
+              build_args = item.get("build-args", "")
+              if not isinstance(build_args, str):
+                  fail(f"{name}: build-args is a newline list of KEY=VALUE")
+              for line in build_args.splitlines():
+                  if line and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}=[^\x00-\x1f\x7f]{0,500}", line):
+                      fail(f"{name}: build-args lines must be KEY=VALUE with a valid KEY")
+              smoke = item.get("smoke", False)
+              if not isinstance(smoke, bool):
+                  fail(f"{name}: smoke must be a boolean")
+              smoke_args = item.get("smoke-args", smoke_default)
+              if not isinstance(smoke_args, list) or not all(isinstance(a, str) and a and "\n" not in a for a in smoke_args):
+                  fail(f"{name}: smoke-args must be a JSON array of single-line strings")
+              if smoke and not smoke_args:
+                  fail(f"{name}: smoke is on but no smoke-args were given (a server entrypoint would never exit)")
+              normalized.append({
+                  "name": name,
+                  "context": context,
+                  "dockerfile": dockerfile,
+                  "target": target,
+                  "build-args": build_args,
+                  "smoke": smoke,
+                  "smoke-args": json.dumps(smoke_args),
+              })
+          major, minor, _, pre = semver.groups()
+          with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"images={json.dumps(normalized, separators=(',', ':'))}\n")
+              out.write(f"repository-prefix={registry}/{namespace}\n")
+              out.write(f"minor={f'{major}.{minor}' if env['MINOR_TAG'] == 'true' and not pre else ''}\n")
+              out.write(f"ref={ref}\n")
+
+  build:
+    name: Build ${{ matrix.image.name }}
+    needs: validate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write # push the image by digest, then tag it
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.validate.outputs.images) }}
+    concurrency:
+      group: container-publish-${{ matrix.image.name }}
+      cancel-in-progress: false
+    env:
+      REPOSITORY: ${{ needs.validate.outputs.repository-prefix }}/${{ matrix.image.name }}
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.validate.outputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      - name: Resolve the source commit
+        id: source
+        run: echo "revision=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - uses: ./.papita-framework/.github/actions/install-tool
+        with:
+          tools: trivy
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GHCR
+        if: inputs.registry == 'ghcr.io'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Log in to the registry
+        if: inputs.registry != 'ghcr.io'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.registry-username }}
+          password: ${{ secrets.registry-password }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ${{ matrix.image.context }}
+          file: ${{ matrix.image.dockerfile }}
+          target: ${{ matrix.image.target }}
+          build-args: ${{ matrix.image.build-args }}
+          platforms: ${{ inputs.platforms }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ steps.source.outputs.revision }}
+            org.opencontainers.image.version=${{ inputs.version }}
+          outputs: type=image,name=${{ env.REPOSITORY }},push-by-digest=true,name-canonical=true,push=true
+          provenance: mode=max
+          sbom: true
+
+      - name: Check the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          if [[ ! "$DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::The build did not report a sha256 digest."
+            exit 1
+          fi
+
+      - name: Scan the pushed digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          PLATFORMS: ${{ inputs.platforms }}
+          SEVERITY: ${{ inputs.trivy-severity }}
+        run: |
+          IFS=, read -r -a platforms <<< "$PLATFORMS"
+          for platform in "${platforms[@]}"; do
+            trivy image --no-progress --exit-code 1 --severity "$SEVERITY" --platform "$platform" "$REPOSITORY@$DIGEST"
+          done
+
+      - name: Smoke-test the pushed digest
+        if: matrix.image.smoke
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          SMOKE_ARGS: ${{ matrix.image.smoke-args }}
+        run: |
+          mapfile -t args < <(jq -r '.[]' <<< "$SMOKE_ARGS")
+          docker pull "$REPOSITORY@$DIGEST"
+          timeout 300 docker run --rm --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges "$REPOSITORY@$DIGEST" "${args[@]}"
+
+      # Version tags are immutable: re-running a release may rebuild a different digest, which must
+      # not silently replace what an environment already pins.
+      - name: Tag the scanned digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          MINOR: ${{ needs.validate.outputs.minor }}
+        run: |
+          inspect_digest() {
+            docker buildx imagetools inspect "$1" --format '{{json .Manifest}}' | jq -r .digest
+          }
+          if existing="$(inspect_digest "$REPOSITORY:$VERSION" 2>/dev/null)" && [ -n "$existing" ]; then
+            if [ "$existing" != "$DIGEST" ]; then
+              echo "::error::$REPOSITORY:$VERSION already points at $existing; version tags are never moved."
+              exit 1
+            fi
+          fi
+          tags=(-t "$REPOSITORY:$VERSION")
+          if [ -n "$MINOR" ]; then tags+=(-t "$REPOSITORY:$MINOR"); fi
+          docker buildx imagetools create "${tags[@]}" "$REPOSITORY@$DIGEST"
+          tagged="$(inspect_digest "$REPOSITORY:$VERSION")"
+          if [ "$tagged" != "$DIGEST" ]; then
+            echo "::error::$REPOSITORY:$VERSION resolves to $tagged, not the scanned $DIGEST."
+            exit 1
+          fi
+          echo "Tagged $REPOSITORY:$VERSION${MINOR:+ and :$MINOR} at $DIGEST" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record the digest
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+          NAME: ${{ matrix.image.name }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digest"
+          printf '%s' "$DIGEST" > "$RUNNER_TEMP/digest/$NAME"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: digest-${{ matrix.image.name }}
+          path: ${{ runner.temp }}/digest/${{ matrix.image.name }}
+          if-no-files-found: error
+          retention-days: 1
+
+  collect:
+    name: Collect digests
+    needs: [validate, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    outputs:
+      digests: ${{ steps.collect.outputs.digests }}
+      pins: ${{ steps.collect.outputs.pins }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+
+      - name: Build the outputs
+        id: collect
+        env:
+          IMAGES: ${{ needs.validate.outputs.images }}
+          VERSION: ${{ inputs.version }}
+          DIGEST_DIR: ${{ runner.temp }}/digests
+        shell: python3 {0}
+        run: |
+          import json, os, re, secrets, sys
+          from pathlib import Path
+
+          names = [image["name"] for image in json.loads(os.environ["IMAGES"])]
+          digests = {}
+          for name in names:
+              path = Path(os.environ["DIGEST_DIR"]) / name
+              digest = path.read_text(encoding="utf-8").strip() if path.is_file() else ""
+              if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+                  print(f"::error::No valid digest for {name}")
+                  sys.exit(1)
+              digests[name] = digest
+          version = os.environ["VERSION"]
+          pins = "\n".join(f"{name}={version}@{digest}" for name, digest in digests.items())
+          delimiter = f"pins_{secrets.token_hex(12)}"
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
+              out.write(f"digests={json.dumps(digests, separators=(',', ':'))}\n")
+              out.write(f"pins<<{delimiter}\n{pins}\n{delimiter}\n")
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              summary.write("| Image | Digest |\n|---|---|\n")
+              summary.writelines(f"| `{name}` | `{digest}` |\n" for name, digest in digests.items())
+
+  attest:
+    name: Attest ${{ matrix.image.name }}
+    needs: [validate, collect]
+    if: inputs.attest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      id-token: write # sign the attestation with the workflow's OIDC identity
+      attestations: write # store the attestation on the repository
+      packages: write # push the attestation next to the image
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.validate.outputs.images) }}
+    steps:
+      - name: Log in to GHCR
+        if: inputs.registry == 'ghcr.io'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Log in to the registry
+        if: inputs.registry != 'ghcr.io'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ inputs.registry }}
+          username: ${{ secrets.registry-username }}
+          password: ${{ secrets.registry-password }}
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ needs.validate.outputs.repository-prefix }}/${{ matrix.image.name }}
+          subject-digest: ${{ fromJSON(needs.collect.outputs.digests)[matrix.image.name] }}
+          push-to-registry: true

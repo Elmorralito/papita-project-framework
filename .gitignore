@@ -15,6 +15,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!template/**/lib/
 lib64/
 parts/
 sdist/
@@ -221,3 +222,23 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Local scratch (tool venvs, throwaway credentials)
+.tmp/
+
+# Framework checkout made by the reusable workflows
+.papita-framework/
+
+# Node / pnpm
+node_modules/
+packages/ts/*/dist/
+*.tsbuildinfo
+
+# Helm (vendored file:// dependencies; the in-repo example's lock goes stale on every lockstep bump)
+charts/*/charts/
+charts/papita-app-example/Chart.lock
+
+# Editor and OS files (never commit local environment settings)
+.vscode/
+.idea/
+.DS_Store

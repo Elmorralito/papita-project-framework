@@ -1,0 +1,142 @@
+# Framework CI: calls the same reusable workflows that consumer repositories pin, through local
+# references. Branch protection needs only one required check: "CI gate".
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  secret-scan:
+    name: Secrets
+    uses: ./.github/workflows/reusable-secret-scan.yml
+    permissions:
+      contents: read
+
+  actions-lint:
+    name: Actions
+    uses: ./.github/workflows/reusable-actions-lint.yml
+    permissions:
+      contents: read
+
+  branch-sync:
+    name: Branch
+    if: github.event_name == 'pull_request'
+    uses: ./.github/workflows/reusable-branch-sync.yml
+    permissions:
+      contents: read
+    with:
+      skip-actors: dependabot[bot]
+
+  trivy:
+    name: Trivy
+    uses: ./.github/workflows/reusable-trivy.yml
+    permissions:
+      contents: read
+      actions: read # nested SARIF upload job; unused while upload-sarif is false
+      security-events: write # nested SARIF upload job; unused while upload-sarif is false
+    with:
+      scan-type: fs
+
+  python-quality:
+    name: Python
+    uses: ./.github/workflows/reusable-python-quality.yml
+    permissions:
+      contents: read
+    with:
+      working-directory: packages/python/papita-platform
+      install-args: --no-interaction --all-extras --with dev
+      interrogate: true
+
+  python-tests:
+    name: Python
+    uses: ./.github/workflows/reusable-python-tests.yml
+    permissions:
+      contents: read
+    with:
+      working-directory: packages/python/papita-platform
+      install-args: --no-interaction --all-extras --with dev
+      coverage: true
+      postgres: true
+      postgres-image: docker.io/library/postgres:16-alpine@sha256:38fc304aa5b136f221507ef048367b45c83eb46f171b72bb944de128966a79d6
+
+  node-quality:
+    name: Node
+    uses: ./.github/workflows/reusable-node-quality.yml
+    permissions:
+      contents: read
+
+  helm-check:
+    name: Helm
+    uses: ./.github/workflows/reusable-helm-check.yml
+    permissions:
+      contents: read
+    with:
+      charts: charts/papita-app-example
+      values: |
+        values.yaml
+        values.yaml,values.preprod.yaml
+        values.yaml,values.prod.yaml
+
+  chart-render-check:
+    name: Helm library render checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/install-tool
+        with:
+          tools: helm
+
+      # render-check.sh needs mikefarah yq v4, which the GitHub-hosted Ubuntu image ships.
+      - name: Run render checks
+        run: bash charts/papita-app-lib/tests/render-check.sh
+
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs:
+      - secret-scan
+      - actions-lint
+      - branch-sync
+      - trivy
+      - python-quality
+      - python-tests
+      - node-quality
+      - helm-check
+      - chart-render-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check every job
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          pr_only=" branch-sync "
+          failed=0
+          while IFS=$'\t' read -r job result; do
+            if [ "$result" = success ]; then
+              echo "$job: success"
+            elif [ "$result" = skipped ] && [ "$EVENT_NAME" != pull_request ] && [[ "$pr_only" == *" $job "* ]]; then
+              echo "$job: skipped (pull requests only)"
+            else
+              echo "::error::$job: $result"
+              failed=1
+            fi
+          done < <(jq -r 'to_entries[] | [.key, .value.result] | @tsv' <<<"$NEEDS")
+          exit "$failed"

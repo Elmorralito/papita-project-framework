@@ -1,0 +1,18 @@
+---
+description: Vite SPA profile (@papita/web-core)
+globs: "web/**,frontend/**,apps/web/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Vite SPA
+
+- Served by an unprivileged static server (for example `nginx-unprivileged`) with a strict
+  CSP (no inline script), `no-store` on `index.html` and immutable caching for hashed assets.
+- Auth uses the API's cookie session with CSRF protection; never store tokens in
+  `localStorage` or `sessionStorage`.
+- `fetch` goes through `@papita/web-core`'s client (envelope error parsing with the
+  response correlation id; you supply idempotency keys for unsafe methods).
+- Only `VITE_*` variables reach the bundle and they are public; never put secrets there.
+- API types come from `openapi-typescript`; keep the drift check green.

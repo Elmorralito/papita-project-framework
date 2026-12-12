@@ -1,0 +1,21 @@
+---
+description: Use when encrypting, decrypting or rotating secrets at rest with the papita.crypto key ring
+globs: "**/crypto/**,**/secrets/**,**/encryption/**,**/*crypt*.py"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita.crypto
+
+Guide: `.cursor/skills/papita-framework/references/crypto.md`.
+
+- Build rings with `KeyRing.from_secrets(primary, *previous, info=b"<app>:<purpose>:v1")`;
+  one `info` per purpose, and `info`/`salt` never change for existing data.
+- Secrets are `SecretStr` settings (>= 32 chars, distinct); never literals, never
+  `Fernet.generate_key()` at startup.
+- Rotate in order: new secret as `previous`, then promote to `primary`, then `rotate()`
+  every row, then remove the old secret.
+- Catch `DecryptionError` in the use case and raise a domain error; never log plaintext,
+  ciphertext or secrets.
+- Not for passwords (use `Argon2PasswordHasher`) or lookups (ciphertext is randomized).

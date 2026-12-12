@@ -1,0 +1,167 @@
+# Cut a framework release: one `vX.Y.Z` tag covers every Python, TypeScript and Helm package.
+# Run it from the Actions tab. The default is a dry run that only shows the next version and
+# notes. A release needs the `CI gate` check green on the commit, and tagging waits for a
+# reviewer on the `release` environment.
+name: release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry-run:
+        description: Only compute the next version and notes; tag nothing
+        type: boolean
+        default: true
+      prerelease:
+        description: Cut X.Y.Z-<channel>.N instead of X.Y.Z
+        type: boolean
+        default: false
+      channel:
+        description: Pre-release channel (used only with prerelease)
+        type: choice
+        options: [rc, beta, alpha]
+        default: rc
+
+permissions: {}
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  PYTHONPATH: packages/python/papita-platform/src
+  PYTHONDONTWRITEBYTECODE: "1"
+
+jobs:
+  plan:
+    name: Plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      checks: read # required-checks-gate reads check runs
+      statuses: read # required-checks-gate reads commit statuses
+      pull-requests: read # required-checks-gate queries the commit's pull requests
+    outputs:
+      release: ${{ steps.plan.outputs.release }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+      - name: Require main
+        if: github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::Releases are cut from main only."
+          exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Check that all manifests share one version
+        run: python3 -m papita.cli.main versions check
+
+      - name: Plan the release
+        id: plan
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+          CHANNEL: ${{ inputs.channel }}
+        run: |
+          args=(--notes-file "$RUNNER_TEMP/notes.md")
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease --channel "$CHANNEL"); fi
+          python3 -m papita.cli.main release plan "${args[@]}" | tee -a "$GITHUB_OUTPUT"
+
+      # This workflow's own jobs (this run and earlier dry runs on the same commit) are not CI.
+      - name: Require a green CI gate on this commit
+        if: steps.plan.outputs.release == 'true'
+        uses: ./.github/actions/required-checks-gate
+        with:
+          sha: ${{ github.sha }}
+          mode: commit
+          required-checks: CI gate
+          ignore-checks: |
+            Plan
+            Tag and release
+          token: ${{ github.token }}
+
+      - name: Summary
+        env:
+          RELEASE: ${{ steps.plan.outputs.release }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          PREVIOUS: ${{ steps.plan.outputs.previous }}
+        run: |
+          if [ "$RELEASE" != "true" ]; then
+            echo "No feat, fix, perf or breaking commits since ${PREVIOUS:-the first commit}; nothing to release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          {
+            echo "## Next release: $TAG (previous: ${PREVIOUS:-none})"
+            echo
+            cat "$RUNNER_TEMP/notes.md"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  release:
+    name: Tag and release
+    needs: plan
+    if: needs.plan.outputs.release == 'true' && !inputs.dry-run
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Configure required reviewers on this environment so a human approves every tag.
+    environment: release
+    permissions:
+      contents: write # push the release commit and tag, create the GitHub release
+    steps:
+      # Optional: a GitHub App on the branch and tag rulesets' bypass list lets the release
+      # commit land on a protected main. Without it the job uses GITHUB_TOKEN.
+      - name: Create GitHub App token
+        id: app
+        if: vars.RELEASE_APP_CLIENT_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.RELEASE_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          permission-contents: write
+
+      # Credentials persist only in this job, which pushes and uploads no artifacts.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          token: ${{ steps.app.outputs.token || github.token }}
+          persist-credentials: true
+
+      - name: Configure git identity
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Create the release commit and tag
+        id: prepare
+        env:
+          PRERELEASE: ${{ inputs.prerelease }}
+          CHANNEL: ${{ inputs.channel }}
+          PLANNED_TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          args=(--notes-file "$RUNNER_TEMP/notes.md")
+          if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease --channel "$CHANNEL"); fi
+          python3 -m papita.cli.main release prepare "${args[@]}" | tee "$RUNNER_TEMP/release.env"
+          tag="$(sed -n 's/^tag=//p' "$RUNNER_TEMP/release.env")"
+          if [ "$tag" != "$PLANNED_TAG" ]; then
+            echo "::error::Planned $PLANNED_TAG but prepared $tag; re-run the plan."
+            exit 1
+          fi
+          python3 -m papita.cli.main versions check --expect "$tag"
+          cat "$RUNNER_TEMP/release.env" >> "$GITHUB_OUTPUT"
+
+      # Atomic: if main moved since the run started, neither the commit nor the tag lands.
+      - name: Push the release commit and tag
+        env:
+          TAG: ${{ steps.prepare.outputs.tag }}
+        run: git push --atomic origin "HEAD:refs/heads/main" "refs/tags/$TAG"
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
+          TAG: ${{ steps.prepare.outputs.tag }}
+          PRERELEASE: ${{ steps.prepare.outputs.prerelease }}
+        run: |
+          flags=(--latest)
+          if [ "$PRERELEASE" = "true" ]; then flags=(--prerelease --latest=false); fi
+          gh release create "$TAG" --verify-tag --title "$TAG" --notes-file "$RUNNER_TEMP/notes.md" "${flags[@]}"

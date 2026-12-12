@@ -1,0 +1,23 @@
+# ADR-0001: Monorepo with hybrid delivery
+
+**Status:** Accepted
+
+**Implementation status:** partial. The versioned packages exist. The reusable workflows, composite actions, Copier template, `examples/` and `reusable-template-drift` are planned ([overview](../architecture/overview.md#roadmap-and-status)).
+
+## Context
+
+Apps started from a shared copy of a template drift apart in CI, linters, Helm charts and agent configuration, because copy-paste reuse has no update path. Packages alone would not carry repository plumbing such as pre-commit, CODEOWNERS and agent files.
+
+## Decision
+
+The framework lives in a single repository and ships three things:
+
+1. Versioned packages (Python, TypeScript and a Helm library chart).
+2. Reusable `workflow_call` workflows and composite actions.
+3. A Copier template that generates an app repository and can update it later with `copier update`. The generated repo pins the framework version.
+
+## Consequences
+
+- One pull request can change a package, the template that uses it and the generated example together. `reusable-template-drift` keeps the example in sync.
+- Apps receive updates through dependency bumps, plus `copier update` for plumbing.
+- Template code remains editable in each app; `copier update` performs a three-way merge.

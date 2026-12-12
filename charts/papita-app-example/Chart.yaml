@@ -1,0 +1,20 @@
+apiVersion: v2
+name: papita-app-example
+description: >-
+  Example application chart built on the papita-app-lib library chart: an API, a web frontend,
+  a background worker, a nightly CronJob and a pre-sync migration Job, all hardened by default.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+dependencies:
+  - name: papita-app-lib
+    # A range, not an exact pin: release stamping rewrites only the top-level versions, so the
+    # in-repo library must keep matching across lockstep bumps (pre-releases included).
+    version: ">=0.1.0-0"
+    repository: file://../papita-app-lib
+home: https://github.com/Elmorralito/papita-project-framework
+sources:
+  - https://github.com/Elmorralito/papita-project-framework
+maintainers:
+  - name: Elmorralito
+    url: https://github.com/Elmorralito

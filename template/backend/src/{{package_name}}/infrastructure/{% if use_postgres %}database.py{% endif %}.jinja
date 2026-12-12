@@ -1,0 +1,9 @@
+"""Database wiring: tenancy configuration shared by sessions, migrations and tests."""
+
+from __future__ import annotations
+
+from papita.data import TenancyConfig, TenancyMode
+
+TENANCY = TenancyConfig(mode=TenancyMode.{{ "MULTI" if tenancy == "multi" else "SINGLE_OWNER" }})
+"""Every tenant-owned table gets ``enable_tenant_rls`` in its migration and is listed in the
+``assert_rls_coverage`` test."""

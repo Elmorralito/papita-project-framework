@@ -1,0 +1,111 @@
+/*
+  @papita/web-core design token roles.
+  Neutral defaults only: apps override these custom properties from their own design system,
+  e.g. `:root { --papita-accent: …; }` loaded after this file.
+*/
+:root {
+  color-scheme: light dark;
+
+  /* Color roles */
+  --papita-ground: #f4f5f7;
+  --papita-surface: #ffffff;
+  --papita-surface-sunken: #eceef1;
+  --papita-ink: #16181d;
+  --papita-ink-muted: #4a505c;
+  --papita-accent: #2f5bd3;
+  --papita-accent-ink: #ffffff;
+  --papita-ok: #1f6f43;
+  --papita-ok-soft: #e3f2e8;
+  --papita-warn: #7a5300;
+  --papita-warn-soft: #fbf0d9;
+  --papita-block: #b3261e;
+  --papita-block-ink: #ffffff;
+  --papita-block-soft: #fbe5e3;
+  --papita-info: #1d5a8a;
+  --papita-info-soft: #e2eef8;
+  --papita-line: #c9cdd4;
+  --papita-line-strong: #8d939e;
+  --papita-focus: #2f5bd3;
+  --papita-backdrop: rgb(16 18 22 / 0.55);
+
+  /* Shape */
+  --papita-radius-sm: 4px;
+  --papita-radius: 6px;
+  --papita-radius-lg: 10px;
+  --papita-radius-full: 999px;
+  --papita-focus-width: 2px;
+  --papita-focus-offset: 2px;
+
+  /* Elevation */
+  --papita-shadow-sm: 0 1px 2px rgb(16 18 22 / 0.08);
+  --papita-shadow: 0 2px 4px rgb(16 18 22 / 0.06), 0 8px 24px -12px rgb(16 18 22 / 0.2);
+  --papita-shadow-lg: 0 4px 8px rgb(16 18 22 / 0.08), 0 24px 48px -16px rgb(16 18 22 / 0.3);
+
+  /* Spacing scale (4px base) */
+  --papita-space-0: 0;
+  --papita-space-1: 0.25rem;
+  --papita-space-2: 0.5rem;
+  --papita-space-3: 0.75rem;
+  --papita-space-4: 1rem;
+  --papita-space-5: 1.5rem;
+  --papita-space-6: 2rem;
+  --papita-space-7: 3rem;
+
+  /* Target sizes (WCAG 2.2 AA minimum is 24px; 44px is the comfortable default) */
+  --papita-target-min: 1.5rem;
+  --papita-target: 2.75rem;
+
+  /* Typography (system font stacks; no web font download) */
+  --papita-font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans",
+    sans-serif;
+  --papita-font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --papita-font-size-sm: 0.875rem;
+  --papita-font-size: 1rem;
+  --papita-font-size-lg: 1.25rem;
+  --papita-line-height: 1.5;
+
+  /* Motion */
+  --papita-duration-fast: 120ms;
+  --papita-duration: 200ms;
+  --papita-duration-slow: 320ms;
+  --papita-easing: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Layering */
+  --papita-z-overlay: 1000;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --papita-ground: #121418;
+    --papita-surface: #1b1e24;
+    --papita-surface-sunken: #15171c;
+    --papita-ink: #eceef2;
+    --papita-ink-muted: #a8aeba;
+    --papita-accent: #8aa8ff;
+    --papita-accent-ink: #0d1530;
+    --papita-ok: #7fd3a0;
+    --papita-ok-soft: #18301f;
+    --papita-warn: #f0c46c;
+    --papita-warn-soft: #33280f;
+    --papita-block: #ff9a8f;
+    --papita-block-ink: #2b0906;
+    --papita-block-soft: #3a1714;
+    --papita-info: #8cc4f0;
+    --papita-info-soft: #132a3d;
+    --papita-line: #3a3f49;
+    --papita-line-strong: #5c6370;
+    --papita-focus: #8aa8ff;
+    --papita-backdrop: rgb(0 0 0 / 0.65);
+    --papita-shadow-sm: 0 1px 2px rgb(0 0 0 / 0.4);
+    --papita-shadow: 0 2px 4px rgb(0 0 0 / 0.3), 0 8px 24px -12px rgb(0 0 0 / 0.6);
+    --papita-shadow-lg: 0 4px 8px rgb(0 0 0 / 0.35), 0 24px 48px -16px rgb(0 0 0 / 0.7);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --papita-duration-fast: 0ms;
+    --papita-duration: 0ms;
+    --papita-duration-slow: 0ms;
+  }
+}

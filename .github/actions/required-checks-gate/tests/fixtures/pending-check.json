@@ -1,0 +1,37 @@
+{
+ "rollup-first": {
+  "data": {
+   "repository": {
+    "object": {
+     "statusCheckRollup": {
+      "contexts": {
+       "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+       },
+       "nodes": [
+        {
+         "__typename": "CheckRun",
+         "name": "lint",
+         "status": "COMPLETED",
+         "conclusion": "SUCCESS"
+        },
+        {
+         "__typename": "CheckRun",
+         "name": "tests",
+         "status": "IN_PROGRESS",
+         "conclusion": null
+        },
+        {
+         "__typename": "StatusContext",
+         "context": "ci/legacy",
+         "state": "PENDING"
+        }
+       ]
+      }
+     }
+    }
+   }
+  }
+ }
+}

@@ -1,0 +1,67 @@
+{%- set extras = ["fastapi", "metrics"] + (["sqlalchemy", "postgres"] if use_postgres else []) + (["redis"] if use_redis else []) -%}
+[project]
+name = "{{ project_slug }}-backend"
+version = "0.1.0"
+description = "{{ description }}"
+readme = "README.md"
+requires-python = ">={{ python_version }},<4"
+dependencies = [
+{%- if framework_root %}
+    "papita-platform[{{ extras | join(',') }}]",
+{%- else %}
+    "papita-platform[{{ extras | join(',') }}] @ git+https://github.com/Elmorralito/papita-project-framework.git@v{{ framework_version }}#subdirectory=packages/python/papita-platform",
+{%- endif %}
+    "uvicorn>=0.32,<1",
+]
+
+[project.scripts]
+{{ project_slug }} = "{{ package_name }}.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "httpx>=0.28",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "interrogate>=1.7",
+]
+{%- if framework_root %}
+
+[tool.poetry.dependencies]
+papita-platform = { path = "../{{ framework_root }}/packages/python/papita-platform", develop = true, extras = [{% for extra in extras %}"{{ extra }}"{% if not loop.last %}, {% endif %}{% endfor %}] }
+{%- endif %}
+
+[tool.poetry]
+packages = [{ include = "{{ package_name }}", from = "src" }]
+
+[build-system]
+requires = ["poetry-core>=2.0,<3"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PL"]
+ignore = ["PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004"]
+
+[tool.mypy]
+strict = true
+python_version = "{{ python_version }}"
+mypy_path = "src"
+packages = ["{{ package_name }}"]
+
+[tool.interrogate]
+fail-under = 90
+ignore-init-method = true
+ignore-nested-functions = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"

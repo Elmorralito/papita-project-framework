@@ -1,0 +1,177 @@
+{%- set fw = "Elmorralito/papita-project-framework/.github" -%}
+{%- set pin = framework_commit ~ " # v" ~ framework_version -%}
+{%- set web = frontend_profile != "none" -%}
+# CI for {{ project_name }}. Branch protection needs one required check, "CI gate"; the release
+# workflow requires the same check.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  merge_group:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ci-{% raw %}${{ github.ref }}{% endraw %}
+  cancel-in-progress: {% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}
+
+jobs:
+  secret-scan:
+    name: Secrets
+    uses: {{ fw }}/workflows/reusable-secret-scan.yml@{{ pin }}
+    permissions:
+      contents: read
+
+  actions-lint:
+    name: Actions
+    uses: {{ fw }}/workflows/reusable-actions-lint.yml@{{ pin }}
+    permissions:
+      contents: read
+
+  branch-sync:
+    name: Branch
+    if: github.event_name == 'pull_request'
+    uses: {{ fw }}/workflows/reusable-branch-sync.yml@{{ pin }}
+    permissions:
+      contents: read
+    with:
+      skip-actors: dependabot[bot]
+
+  trivy:
+    name: Trivy
+    uses: {{ fw }}/workflows/reusable-trivy.yml@{{ pin }}
+    permissions:
+      contents: read
+      actions: read # nested SARIF upload job; unused while upload-sarif is false
+      security-events: write # nested SARIF upload job; unused while upload-sarif is false
+    with:
+      scan-type: fs
+
+  backend-quality:
+    name: Backend
+    uses: {{ fw }}/workflows/reusable-python-quality.yml@{{ pin }}
+    permissions:
+      contents: read
+    with:
+      working-directory: backend
+      install-args: --no-interaction --with dev
+      interrogate: true
+
+  backend-tests:
+    name: Backend
+    uses: {{ fw }}/workflows/reusable-python-tests.yml@{{ pin }}
+    permissions:
+      contents: read
+    with:
+      working-directory: backend
+      install-args: --no-interaction --with dev
+      coverage: true
+{%- if use_postgres %}
+      postgres: true
+      postgres-image: docker.io/library/postgres:17-alpine@sha256:69bacad2d537e24ac7f3e54cf875c3f0c2e8a985a40db3f63d27ab777748cd67
+      database-url-env: {{ env_prefix }}TEST_DATABASE_URL
+{%- endif %}
+
+  requirements:
+    name: Requirements
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: {{ fw }}/actions/setup-python-poetry@{{ pin }}
+        with:
+          working-directory: backend
+          install-args: --no-interaction --only main --no-root
+      - name: Image requirements match poetry.lock
+        run: |
+          poetry self add poetry-plugin-export==1.10.2
+          scripts/export-requirements.sh --check
+
+  dockerfiles:
+    name: Dockerfiles
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: hadolint
+        run: |
+          for dockerfile in backend/Dockerfile{% if web %} frontend/Dockerfile{% endif %}; do
+            echo "::group::$dockerfile"
+            docker run --rm -i --network none \
+              docker.io/hadolint/hadolint:v2.14.0@sha256:27086352fd5e1907ea2b934eb1023f217c5ae087992eb59fde121dce9c9ff21e \
+              hadolint - < "$dockerfile"
+            echo "::endgroup::"
+          done
+{%- if web %}
+
+  frontend-quality:
+    name: Frontend
+    uses: {{ fw }}/workflows/reusable-node-quality.yml@{{ pin }}
+    permissions:
+      contents: read
+    with:
+      working-directory: frontend
+{%- endif %}
+
+  helm-check:
+    name: Helm
+    uses: {{ fw }}/workflows/reusable-helm-check.yml@{{ pin }}
+    permissions:
+      contents: read
+    with:
+      charts: deploy/chart
+      values: |
+        values.yaml
+        values.yaml,values.dev.yaml
+        values.yaml,values.preprod.yaml,values.preprod.image.yaml
+        values.yaml,values.prod.yaml,values.prod.image.yaml
+
+  ci-gate:
+    name: CI gate
+    if: always()
+    needs:
+      - secret-scan
+      - actions-lint
+      - branch-sync
+      - trivy
+      - backend-quality
+      - backend-tests
+      - requirements
+      - dockerfiles
+{%- if web %}
+      - frontend-quality
+{%- endif %}
+      - helm-check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Check every job
+        env:
+          NEEDS: {% raw %}${{ toJSON(needs) }}{% endraw %}
+          EVENT_NAME: {% raw %}${{ github.event_name }}{% endraw %}
+        run: |
+          pr_only=" branch-sync "
+          failed=0
+          while IFS=$'\t' read -r job result; do
+            if [ "$result" = success ]; then
+              echo "$job: success"
+            elif [ "$result" = skipped ] && [ "$EVENT_NAME" != pull_request ] && [[ "$pr_only" == *" $job "* ]]; then
+              echo "$job: skipped (pull requests only)"
+            else
+              echo "::error::$job: $result"
+              failed=1
+            fi
+          done < <(jq -r 'to_entries[] | [.key, .value.result] | @tsv' <<<"$NEEDS")
+          exit "$failed"
