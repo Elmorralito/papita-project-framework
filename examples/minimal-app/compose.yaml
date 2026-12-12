@@ -1,0 +1,32 @@
+# Local development stack: docker compose up --build (or make up).
+# Every port binds to 127.0.0.1. Passwords and secrets come from .env (cp .env.example .env);
+# compose refuses to start while one is missing.
+name: minimal-app
+
+x-hardening: &hardening
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  tmpfs: [/tmp]
+
+x-backend: &backend
+  <<: *hardening
+  build:
+    context: .
+    dockerfile: backend/Dockerfile
+  image: minimal-app-api:dev
+  environment:
+    MINIMAL_APP_ENVIRONMENT: local
+    MINIMAL_APP_LOG_JSON: "false"
+    MINIMAL_APP_SESSION_SECRET: ${APP_SESSION_SECRET:?set APP_SESSION_SECRET in .env}
+
+services:
+
+  api:
+    <<: *backend
+    command: [api]
+    ports: ["127.0.0.1:8000:8000"]
+    networks:
+      default:
+        # The frontend reaches the API by its Kubernetes Service name in both places.
+        aliases: [minimal-app-api]

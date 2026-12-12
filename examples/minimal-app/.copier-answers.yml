@@ -1,0 +1,15 @@
+# Written by Copier; change answers with `copier update`, not by hand.
+_src_path: gh:Elmorralito/papita-project-framework
+client_id: minimal-app
+description: Minimal App service
+env_prefix: MINIMAL_APP_
+framework_commit: '0000000000000000000000000000000000000000'
+framework_version: 0.1.0
+frontend_profile: none
+owner: example-org
+package_name: minimal_app
+project_name: Minimal App
+project_slug: minimal-app
+python_version: '3.14'
+use_postgres: false
+use_redis: false

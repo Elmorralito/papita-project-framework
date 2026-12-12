@@ -1,0 +1,106 @@
+# Manual deploy: pin an environment to an existing release tag, resync it, or roll it back to an
+# older tag. Images are never rebuilt; the digests behind the tag's immutable version tags are pinned.
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Environment to deploy
+        type: choice
+        options: [preprod, prod]
+      tag:
+        description: Release tag to deploy (vX.Y.Z)
+        type: string
+        required: true
+
+permissions: {}
+
+# Not the release group: a rollback must not queue behind a release waiting for approval. The
+# promote job's own concurrency still serialises every move of release/<env>.
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+jobs:
+  resolve:
+    name: Resolve digests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: read # read the image manifests behind the version tags
+    outputs:
+      pins: ${{ steps.resolve.outputs.pins }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Resolve the digest of every image
+        id: resolve
+        env:
+          TAG: ${{ inputs.tag }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::tag must be vX.Y.Z"
+            exit 1
+          fi
+          version="${TAG#v}"
+          # <values path of the image mapping>=<image name in the registry>
+          images=(
+            "components.api.image=minimal-app-api"
+          )
+          pins=""
+          for entry in "${images[@]}"; do
+            path="${entry%%=*}"
+            ref="ghcr.io/${OWNER,,}/${entry#*=}:$version"
+            digest="$(docker buildx imagetools inspect "$ref" --format '{{json .Manifest}}' | jq -r .digest)"
+            if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+              echo "::error::No digest for $ref"
+              exit 1
+            fi
+            pins+="$path=$version@$digest"$'\n'
+          done
+          delimiter="pins_$(od -An -N12 -tx1 /dev/urandom | tr -d ' \n')"
+          printf 'pins<<%s\n%s%s\n' "$delimiter" "$pins" "$delimiter" >> "$GITHUB_OUTPUT"
+
+  promote:
+    name: promote
+    needs: resolve
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@0000000000000000000000000000000000000000 # v0.1.0
+    permissions:
+      contents: write
+      pull-requests: write
+    with:
+      environment: ${{ inputs.environment }}
+      env-branch: release/${{ inputs.environment }}
+      source-ref: ${{ inputs.tag }}
+      pins-file: deploy/chart/values.${{ inputs.environment }}.image.yaml
+      pins: ${{ needs.resolve.outputs.pins }}
+      record-on-main: ${{ inputs.environment == 'prod' && 'pull-request' || 'none' }}
+      app-client-id: ${{ vars.GITOPS_APP_CLIENT_ID }}
+    secrets:
+      app-private-key: ${{ secrets.GITOPS_APP_PRIVATE_KEY }}
+
+  sync:
+    name: sync
+    needs: promote
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@0000000000000000000000000000000000000000 # v0.1.0
+    permissions: {}
+    with:
+      environment: ${{ inputs.environment }}
+      app: minimal-app-${{ inputs.environment }}
+      expected-revision: ${{ needs.promote.outputs.revision }}
+      runs-on: '["self-hosted", "<runner-label>"]'
+
+  smoke:
+    name: smoke
+    needs: sync
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@0000000000000000000000000000000000000000 # v0.1.0
+    permissions: {}
+    with:
+      urls: ${{ inputs.environment == 'prod' && vars.PROD_SMOKE_URLS || vars.PREPROD_SMOKE_URLS }}
+      runs-on: '["self-hosted", "<runner-label>"]'
