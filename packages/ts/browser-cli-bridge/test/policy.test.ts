@@ -151,12 +151,12 @@ describe("CLI_TABLE claude entry", () => {
 describe("buildChildEnv", () => {
   const parent = {
     PATH: "/usr/bin",
-    HOME: "/home/u",
+    HOME: "/srv/papita-test",
     LANG: "en_US.UTF-8",
     TERM: "xterm",
-    CLAUDE_CONFIG_DIR: "/home/u/.claude",
+    CLAUDE_CONFIG_DIR: "/srv/papita-test/.claude",
     ANTHROPIC_API_KEY: "test-placeholder-value",
-    AWS_SECRET_ACCESS_KEY: "should-never-leak",
+    AWS_SECRET_ACCESS_KEY: "test-placeholder-value",
     NODE_OPTIONS: "--require /tmp/evil.js",
   };
 

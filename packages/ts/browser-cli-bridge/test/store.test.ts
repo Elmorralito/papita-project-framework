@@ -8,11 +8,11 @@ import { CONFIG_FILE, CONSENT_FILE, grantConsent, hasActiveConsent, loadConfig, 
 
 describe("resolveConfigDir", () => {
   it("prefers PAPITA_CLI_BRIDGE_HOME", () => {
-    expect(resolveConfigDir({ PAPITA_CLI_BRIDGE_HOME: "/opt/bridge" }, "/home/u")).toBe("/opt/bridge");
+    expect(resolveConfigDir({ PAPITA_CLI_BRIDGE_HOME: "/opt/bridge" }, "/srv/papita-test")).toBe("/opt/bridge");
   });
 
   it("falls back to ~/.config/papita-cli-bridge", () => {
-    expect(resolveConfigDir({}, "/home/u")).toBe(join("/home/u", ".config", "papita-cli-bridge"));
+    expect(resolveConfigDir({}, "/srv/papita-test")).toBe(join("/srv/papita-test", ".config", "papita-cli-bridge"));
   });
 });
 
