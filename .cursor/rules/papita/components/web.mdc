@@ -1,0 +1,20 @@
+---
+description: Use when building FastAPI apps, routers, middleware, health or metrics with papita.web
+globs: "**/main.py,**/app.py,**/routers/**,**/presentation/**,**/api/**/*.py"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita.web
+
+Guide: `.cursor/skills/papita-framework/references/web.md`.
+
+- Build the app with `create_app(...)`; never duplicate its middleware (correlation id, body
+  limit, security headers, trusted hosts, CORS, cookie CSRF, metrics).
+- Unsafe routes (POST/PUT/PATCH/DELETE) depend on `IdempotencyKey`; exemptions go in the
+  route-policy test's `allow` set with a reason.
+- Routers: validate, authorize, map schemas, call one use case. No SQL, transactions or
+  business rules; no `HTTPException` from use cases.
+- Client IPs come from `ClientIp`; CORS origins are explicit; cookie auth requires
+  `CsrfConfig`; metrics never on the public port.

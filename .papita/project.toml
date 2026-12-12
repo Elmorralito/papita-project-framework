@@ -1,0 +1,20 @@
+# Papita project settings (project-owned; commit this file).
+
+[agents]
+# Harnesses to render for: "cursor", "claude", "codex".
+harnesses = ["cursor", "claude"]
+# "auto" detects framework components from imports, package.json and charts.
+components = "auto"
+extra_components = []
+exclude_components = []
+# "auto" detects stack packs (python, migrations, testing, helm, web-next, web-vite).
+stack = "auto"
+
+[agents.mcp]
+# Read-only MCP tools to allow without asking, as glob patterns (others ask a human).
+allow_tools = []
+
+[issues]
+# Used by the create-issue and plan-issue skills.
+prefix = "APP"
+domains = ["api", "web", "infra", "docs"]

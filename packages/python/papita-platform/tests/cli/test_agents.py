@@ -603,3 +603,86 @@ def test_verify_reports_weakened_framework_hooks(repo: Path, rel: str, edit: obj
     assert any(rel in p and event in p and "differ" in p for p in agents.verify(repo))
     agents.sync(repo)
     assert agents.verify(repo) == []
+
+
+# ------------------------------------------------------------------ subagents and MCP template
+
+
+def _frontmatter(text: str) -> dict[str, str]:
+    lines = text.split("\n")
+    assert lines[0] == "---"
+    end = lines.index("---", 1)
+    return dict(line.split(": ", 1) for line in lines[1:end])
+
+
+def test_subagents_render_read_only_for_each_harness(repo: Path) -> None:
+    agents.init(repo)
+    for name in ("papita-reviewer", "papita-guardrail-check"):
+        cursor = (repo / f".cursor/agents/{name}.md").read_text(encoding="utf-8")
+        claude = (repo / f".claude/agents/{name}.md").read_text(encoding="utf-8")
+        cursor_meta = _frontmatter(cursor)
+        assert cursor_meta["name"] == name and cursor_meta["readonly"] == "true"
+        assert cursor_meta["model"] == "inherit" and cursor_meta["is_background"] == "false"
+        claude_meta = _frontmatter(claude)
+        assert claude_meta["name"] == name and claude_meta["tools"] == "Read, Grep, Glob"
+        assert cursor_meta["description"].startswith('"')
+        assert claude_meta["description"] == cursor_meta["description"]
+        assert "<!-- managed by `papita agents sync`" in cursor
+        body = agents.pack_root().joinpath("agents", f"{name}.md").read_text(encoding="utf-8")
+        assert cursor.rstrip().endswith(body.rstrip())
+    assert agents.verify(repo) == []
+
+
+def test_subagents_follow_the_enabled_harnesses(repo: Path) -> None:
+    _write(repo, agents.PROJECT_FILE, '[agents]\nharnesses = ["cursor"]\n')
+    agents.sync(repo)
+    assert (repo / ".cursor/agents/papita-reviewer.md").is_file()
+    assert not (repo / ".claude/agents").exists()
+    _write(repo, agents.PROJECT_FILE, '[agents]\nharnesses = ["codex"]\n')
+    result = agents.sync(repo)
+    assert ".cursor/agents/papita-reviewer.md" in result.removed
+    assert not (repo / ".cursor/agents/papita-reviewer.md").exists()
+
+
+def test_subagent_edits_are_reported_and_restored(repo: Path) -> None:
+    agents.init(repo)
+    target = repo / ".claude/agents/papita-reviewer.md"
+    target.write_text("tools: Read, Bash\n", encoding="utf-8")
+    assert any("papita-reviewer.md: modified" in p for p in agents.verify(repo))
+    agents.sync(repo)
+    assert "Bash" not in target.read_text(encoding="utf-8")
+    assert agents.verify(repo) == []
+
+
+def test_subagent_catalogue_refuses_write_or_shell_tools(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    manifest = agents.load_manifest()
+    manifest["subagents"]["papita-reviewer"]["tools"] = ["Read", "Bash"]
+    monkeypatch.setattr(agents, "load_manifest", lambda: manifest)
+    with pytest.raises(agents.AgentsError, match="may only use the tools"):
+        agents.sync(repo)
+    assert not (repo / agents.LOCK_FILE).exists()
+
+
+def test_every_subagent_ships_a_body_and_read_only_tools() -> None:
+    manifest = agents.load_manifest()
+    for name in manifest["core"]["subagents"]:
+        assert agents.pack_root().joinpath("agents", f"{name}.md").is_file(), name
+        assert name.startswith(agents.SUBAGENT_PREFIX), name
+        assert set(manifest["subagents"][name]["tools"]) <= agents.SUBAGENT_TOOLS, name
+
+
+def test_papita_paths_never_claim_vendor_subagents(tmp_path: Path) -> None:
+    with pytest.raises(agents.AgentsError, match="outside the paths papita manages"):
+        agents.check_rel_path(tmp_path, ".cursor/agents/impeccable-documenter.md", agents.managed_prefixes())
+
+
+def test_mcp_template_is_rendered_only_with_the_mcp_component(repo: Path) -> None:
+    agents.init(repo)
+    template = repo / ".papita/templates/mcp/server.template.json"
+    assert not template.exists()
+    _write(repo, "src/demo/tools/server.py", "from papita.mcp.server import register_tools\n")
+    agents.sync(repo)
+    text = template.read_text(encoding="utf-8")
+    server = json.loads(text)["mcpServers"]["papita-app"]
+    assert server["env"] == {} and "${" not in text
+    assert agents.verify(repo) == []

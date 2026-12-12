@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "papita-app": {
+      "command": "python3",
+      "args": ["-m", "your_app.mcp_server"],
+      "env": {}
+    }
+  }
+}

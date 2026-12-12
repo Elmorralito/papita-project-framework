@@ -32,6 +32,13 @@ HARNESSES = ("cursor", "claude", "codex")
 HOOK_SCRIPT = ".cursor/hooks/papita_hooks.py"
 CLAUDE_ADAPTER = ".cursor/CLAUDE.md"
 CLAUDE_SKILLS = ".claude/skills"
+# Subagent folders per harness (Codex has none). Files are named ``papita-*`` so they never clash
+# with a vendor pack's subagents, such as the ``impeccable-*`` ones.
+SUBAGENT_DIRS = {"cursor": ".cursor/agents", "claude": ".claude/agents"}
+SUBAGENT_PREFIX = "papita-"
+# Subagents may only read and search: the catalogue cannot grant edit or shell tools.
+SUBAGENT_TOOLS = frozenset({"Read", "Grep", "Glob"})
+MCP_TEMPLATE_DIR = ".papita/templates/mcp/"
 _HOOK_MARK = "papita_hooks.py"
 _PY_IMPORT = re.compile(r"^\s*(?:from|import)\s+papita\.([a-z_]+)", re.MULTILINE)
 _PY_FROM_IMPORT = re.compile(r"^\s*from\s+papita\s+import\s+(\([^)]*\)|[^\n#]*)", re.MULTILINE)
@@ -273,6 +280,36 @@ def _component_index(manifest: Mapping[str, Any], components: Sequence[str]) -> 
     return "\n".join(rows)
 
 
+def _subagent_spec(manifest: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    """The catalogue entry of a subagent, refused unless it is described and read-only."""
+    spec = manifest.get("subagents", {}).get(name)
+    if not isinstance(spec, dict) or not isinstance(spec.get("description"), str) or not spec["description"]:
+        raise AgentsError(f"subagent {name} needs a description in the manifest")
+    tools = spec.get("tools")
+    allowed = isinstance(tools, list) and all(
+        isinstance(tool, str) and tool in SUBAGENT_TOOLS for tool in tools
+    )
+    if not allowed:
+        raise AgentsError(f"subagent {name} may only use the tools {sorted(SUBAGENT_TOOLS)}")
+    return spec
+
+
+def _subagent_file(name: str, spec: Mapping[str, Any], body: str, harness: str) -> str:
+    """One subagent file: harness frontmatter from the catalogue, then the pack's body."""
+    head = [
+        "---",
+        f"name: {name}",
+        f"description: {json.dumps(spec['description'])}",
+        "model: inherit",
+    ]
+    if harness == "cursor":
+        head += ["readonly: true", "is_background: false"]
+    else:
+        head.append(f"tools: {', '.join(spec['tools'])}")
+    head += ["---", "", "<!-- managed by `papita agents sync`; change the pack, not this file -->", ""]
+    return "\n".join(head) + "\n" + body.rstrip() + "\n"
+
+
 def render_files(manifest: Mapping[str, Any], selection: Selection) -> dict[str, bytes]:
     """Managed files (path relative to the repo root → content) for the selection."""
     pack = pack_root()
@@ -297,6 +334,15 @@ def render_files(manifest: Mapping[str, Any], selection: Selection) -> dict[str,
                 index = _component_index(manifest, selection.components)
                 data = data.decode().replace("{{component_index}}", index).encode()
             out[f".cursor/skills/{skill}/{rel}"] = data
+    for name in manifest["core"].get("subagents", []):
+        spec = _subagent_spec(manifest, name)
+        body = pack.joinpath("agents", f"{name}.md").read_text(encoding="utf-8")
+        for harness, folder in SUBAGENT_DIRS.items():
+            if harness in selection.harnesses:
+                out[f"{folder}/{name}.md"] = _subagent_file(name, spec, body, harness).encode()
+    if "mcp" in selection.components:
+        template = pack.joinpath("templates", "mcp", "server.template.json")
+        out[f"{MCP_TEMPLATE_DIR}server.template.json"] = template.read_bytes()
     out[HOOK_SCRIPT] = pack.joinpath("hooks", "papita_hooks.py").read_bytes()
     out[CLAUDE_ADAPTER] = _claude_adapter(manifest, selection).encode()
     return out
@@ -473,7 +519,13 @@ def managed_prefixes() -> tuple[str, ...]:
     """Directory prefixes the framework may write or delete under (rules, current and retired skills)."""
     skills = {item.name for item in pack_root().joinpath("skills").iterdir() if item.is_dir()}
     skills.update(retired_skills())
-    return (".cursor/rules/papita/", *(f".cursor/skills/{skill}/" for skill in sorted(skills)))
+    subagent_prefixes = tuple(f"{folder}/{SUBAGENT_PREFIX}" for folder in SUBAGENT_DIRS.values())
+    return (
+        ".cursor/rules/papita/",
+        *subagent_prefixes,
+        MCP_TEMPLATE_DIR,
+        *(f".cursor/skills/{skill}/" for skill in sorted(skills)),
+    )
 
 
 MANAGED_FILES = (HOOK_SCRIPT, CLAUDE_ADAPTER)

@@ -26,6 +26,8 @@ papita agents remove impeccable
 | **Component rules** | The binding invariants of each framework component | `.cursor/rules/papita/components/<component>.mdc` (globs + description) |
 | **Component guides** | How to use each component: quick start, key APIs, invariants, extension points, verification, common mistakes | `.cursor/skills/papita-framework/references/<component>.md`, indexed by the `papita-framework` skill |
 | **Workflow skills** | `pr-description`, `create-issue`, `plan-issue`, `guarded-deploy`; `ui-heuristics` with the `design` component | `.cursor/skills/<skill>/SKILL.md` |
+| **Subagents** | `papita-reviewer` (checks a change against the rules and component invariants) and `papita-guardrail-check` (secrets, local paths, gated actions, guard edits). Both are read-only: read and search tools only, so they report and never edit or run commands | `.cursor/agents/papita-*.md` (readonly) and `.claude/agents/papita-*.md` (tools: Read, Grep, Glob) for the enabled harnesses |
+| **MCP template** | One server entry with no secrets, for the Cursor or Claude Code MCP config. Edit the copy in the harness config; reference credentials as environment variables | `.papita/templates/mcp/server.template.json` when the `mcp` component is on |
 | **Hooks** | Enforce the guardrails before tools run; add follow-up context after edits | `.cursor/hooks/papita_hooks.py` + `.cursor/hooks.json` / `.claude/settings.json` |
 
 Only the components a repo uses are installed. With `components = "auto"`, `sync` detects them
@@ -69,7 +71,9 @@ environments that gate releases and deploys.
 ## Ownership and drift
 
 - **Managed** (hashed in `agents.lock.json`, overwritten by `sync`): `.cursor/rules/papita/**`,
-  the framework skills, `.cursor/hooks/papita_hooks.py`, `.cursor/CLAUDE.md`.
+  the framework skills, `.cursor/agents/papita-*.md`, `.claude/agents/papita-*.md`,
+  `.papita/templates/mcp/`, `.cursor/hooks/papita_hooks.py`, `.cursor/CLAUDE.md`. Vendor subagents
+  (`impeccable-*`) share the folders but are outside these prefixes, so `sync` never touches them.
 - **Merged**: the framework's entries in `.cursor/hooks.json` and `.claude/settings.json`;
   other entries (vendor packs, project hooks) are preserved. In Claude Code groups the
   framework's hooks are filtered one by one, so a project hook that shares a group survives.

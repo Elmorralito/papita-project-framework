@@ -89,6 +89,20 @@ grant = approve_cli(plan, secret=settings.approval_secret)  # retype the digest 
 print(json.dumps(grant.to_dict()))
 ```
 
+## Register the server with a harness
+
+With the `mcp` component on, `papita agents sync` renders
+`.papita/templates/mcp/server.template.json`: one server entry, no secrets. Copy it into the harness
+config and edit the copy there:
+
+- Cursor: `.cursor/mcp.json`. Interpolate a variable as `${env:NAME}`.
+- Claude Code: `.mcp.json` at the repository root. Interpolate a variable as `${NAME}`.
+
+Set `command` and `args` to start your server module, and pass credentials through `env` as
+references to environment variables, never as literal values. The read guard blocks reads of files
+named `mcp.json`, so Cursor's `.cursor/mcp.json` cannot be read back by an agent; edit it in the
+editor or regenerate it from the template instead.
+
 ## Key APIs
 
 | Name | Purpose |
@@ -155,3 +169,4 @@ python -c "from papita.mcp import verify_chain; verify_chain('<audit.jsonl>', ra
 - Scripting approvals (piped input, patched `isatty`) outside tests.
 - `InMemoryNonceStore` with several replicas: a grant can be replayed in another process.
 - Returning error dicts by hand instead of raising; plain exceptions become `INTERNAL_ERROR`.
+- Putting a token literal into `.cursor/mcp.json` or `.mcp.json`; reference an environment variable.

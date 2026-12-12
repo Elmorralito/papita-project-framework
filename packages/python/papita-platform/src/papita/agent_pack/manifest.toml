@@ -5,9 +5,22 @@ schema = 1
 [core]
 rules = ["guardrails", "secrets-hygiene", "adapters", "architecture", "conventions"]
 skills = ["papita-framework", "pr-description", "create-issue", "plan-issue", "guarded-deploy"]
+subagents = ["papita-reviewer", "papita-guardrail-check"]
 # Skills that earlier releases shipped: sync may still delete their unmodified files from a
 # consumer repo (and the matching `.claude/skills/<skill>` link). Never reuse a retired name.
 retired_skills = []
+
+# Read-only subagents, rendered for each enabled harness: `.cursor/agents/<name>.md` (Cursor,
+# `readonly: true`) and `.claude/agents/<name>.md` (Claude Code, `tools` below). Codex has none.
+# The body is `agent_pack/agents/<name>.md`. `tools` may only name read and search tools, so a
+# subagent can report but never edit files or run commands.
+[subagents.papita-reviewer]
+description = "Read-only reviewer for a change in a papita repo. Checks it against the framework rules, component invariants, layering and tests, and returns ordered findings."
+tools = ["Read", "Grep", "Glob"]
+
+[subagents.papita-guardrail-check]
+description = "Read-only check of a change against the papita guardrails: secrets and personal data, local paths, human-gated actions, guard edits and destructive MCP tools. Reports; never edits or runs commands."
+tools = ["Read", "Grep", "Glob"]
 
 # Stack packs: language and tooling rules. `detect` lists repo-relative paths whose presence
 # enables the pack when `stack = "auto"`: exact paths, or globs such as `*/alembic/env.py` for

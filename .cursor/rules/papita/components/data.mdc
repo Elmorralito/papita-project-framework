@@ -1,0 +1,20 @@
+---
+description: Use when writing SQLAlchemy models, repositories, migrations, tenancy, idempotency or outbox code with papita.data
+globs: "**/models/**,**/infrastructure/**,**/repositories/**,**/alembic/**,**/migrations/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita.data
+
+Guide: `.cursor/skills/papita-framework/references/data.md`.
+
+- Tenant data only through `TenantSessionFactory.tenant_session(tenant_id)`;
+  `unscoped_session(reason=...)` only for migrations, the outbox relay and audited jobs.
+- New tenant table: in the same revision `grant(...)` and `enable_tenant_rls(table)`;
+  `assert_rls_coverage` must stay green. Audit/ledger tables: `make_append_only(table)`.
+- Crash-safe side effects go through `OutboxWriter.add(...)` in the domain transaction;
+  publishers are idempotent on the event id.
+- PostgreSQL only; never edit a merged migration; never run migrations against a shared
+  database without human approval.

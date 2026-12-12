@@ -1,0 +1,59 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.cursor/hooks/papita_hooks.py session-start --harness claude --root \"$CLAUDE_PROJECT_DIR\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.cursor/hooks/papita_hooks.py read-guard --harness claude --root \"$CLAUDE_PROJECT_DIR\"",
+            "timeout": 5
+          }
+        ],
+        "matcher": "Read|Grep|Glob|NotebookRead"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.cursor/hooks/papita_hooks.py shell-gate --harness claude --root \"$CLAUDE_PROJECT_DIR\"",
+            "timeout": 5
+          }
+        ],
+        "matcher": "Bash"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.cursor/hooks/papita_hooks.py mcp-gate --harness claude --root \"$CLAUDE_PROJECT_DIR\"",
+            "timeout": 5
+          }
+        ],
+        "matcher": "mcp__.*"
+      }
+    ],
+    "PostToolUse": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$CLAUDE_PROJECT_DIR\"/.cursor/hooks/papita_hooks.py post-edit --harness claude --root \"$CLAUDE_PROJECT_DIR\"",
+            "timeout": 10
+          }
+        ],
+        "matcher": "Write|Edit|MultiEdit|NotebookEdit"
+      }
+    ]
+  }
+}
