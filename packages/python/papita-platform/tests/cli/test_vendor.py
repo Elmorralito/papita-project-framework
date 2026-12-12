@@ -5,6 +5,7 @@ import io
 import json
 import os
 import re
+import shutil
 import stat
 import zipfile
 from pathlib import Path
@@ -233,7 +234,9 @@ def test_remove_restores_previous_state(repo: Path) -> None:
     _install(repo, _zip())
     vendor.remove(repo, "impeccable")
     assert not (repo / ".cursor/skills/impeccable").exists()
-    assert not (repo / ".cursor/agents").exists()
+    # The folder is shared with papita's own subagents, which must survive the removal.
+    assert not list((repo / ".cursor/agents").glob("impeccable-*"))
+    assert (repo / ".cursor/agents/papita-reviewer.md").is_file()
     cursor = json.loads((repo / ".cursor/hooks.json").read_text(encoding="utf-8"))["hooks"]
     assert not any(MARKER in json.dumps(e) for entries in cursor.values() for e in entries)
     assert any(agents.HOOK_SCRIPT in json.dumps(e) for e in cursor["beforeReadFile"])
@@ -414,7 +417,7 @@ def test_remove_strips_only_vendor_hooks_inside_shared_claude_groups(repo: Path)
 
 def test_untracked_subagent_file_needs_replace(repo: Path) -> None:
     manual = repo / ".cursor/agents/impeccable-documenter.md"
-    manual.parent.mkdir(parents=True)
+    manual.parent.mkdir(parents=True, exist_ok=True)
     manual.write_text("hand written", encoding="utf-8")
     with pytest.raises(agents.AgentsError, match="--replace"):
         _install(repo, _zip())
@@ -444,6 +447,9 @@ def test_symlinked_destination_directory_is_refused(
     repo: Path, tmp_path_factory: pytest.TempPathFactory, rel: str
 ) -> None:
     outside = tmp_path_factory.mktemp("outside")
+    if (repo / rel).is_dir():
+        # ``init`` already created the folder; replace it with the symlink under test.
+        shutil.rmtree(repo / rel)
     (repo / rel).parent.mkdir(parents=True, exist_ok=True)
     (repo / rel).symlink_to(outside, target_is_directory=True)
     with pytest.raises(agents.AgentsError, match=r"symlink|refusing"):

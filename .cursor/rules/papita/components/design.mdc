@@ -1,0 +1,22 @@
+---
+description: Use when designing, building or reviewing UI (components, styles, copy, DESIGN.md, PRODUCT.md) or using the Impeccable pack
+globs: "**/*.tsx,**/*.jsx,**/*.css,**/*.scss,**/DESIGN.md,**/PRODUCT.md"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Design and UX
+
+Guide: `.cursor/skills/papita-framework/references/design.md` · checklist: `ui-heuristics` skill.
+
+- Authority order: guardrails and security → WCAG 2.2 AA → DESIGN.md/PRODUCT.md and the human
+  brief → `@papita/ui` and `--papita-*` tokens → Impeccable taste defaults.
+- Style with tokens and primitives; no hard-coded colors, spacing or fonts, no forked primitives.
+- Keep the CSP intact: no inline scripts, no `'unsafe-inline'`/`'unsafe-eval'` in `script-src`,
+  no third-party fonts, scripts or embeds without an explicit CSP change and review.
+- Every data view handles loading, empty, error, permission-denied and rate-limited states;
+  unsafe actions prevent double submit and send idempotency keys.
+- AI-generated content is labelled and needs an explicit human accept; never auto-applied.
+- Impeccable is installed only with `papita agents install impeccable` (human approval) and never
+  edited in place; detector findings are fixed, ignores are narrow and justified.

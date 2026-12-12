@@ -1,0 +1,34 @@
+---
+description: Hexagonal layering and platform contracts that keep Papita apps consistent
+alwaysApply: true
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Architecture
+
+## Layers (inward-only imports, enforced by `papita.testing.assert_layer_imports`)
+
+| Layer | Owns | May import |
+|---|---|---|
+| `domain` | entities, value objects, domain errors, ports (Protocols) | stdlib, `papita.core` |
+| `application` | use cases, transactions boundaries, DTOs | `domain` |
+| `infrastructure` | SQLAlchemy repos, Redis, HTTP clients, outbox publishers | `application`, `domain`, `papita.data`, `papita.redis` |
+| `presentation` | FastAPI routers, request/response schemas, dependencies | `application`, `papita.web` |
+
+- Routers validate, authorize, map schemas and call a use case. No business rules,
+  queries or transactions in routers.
+- Domain errors subclass `PlatformError` or are registered in the app's `ErrorRegistry`;
+  never raise `HTTPException` from domain or application code.
+
+## Platform contracts
+
+- Every unsafe route (`POST/PUT/PATCH/DELETE`) depends on `IdempotencyKey` unless it is
+  listed as exempt in the route-policy test.
+- Every table with `tenant_id` has RLS enabled, forced and a policy
+  (`papita.data.migrations.enable_tenant_rls(table)` in the migration); the RLS-coverage test enforces it.
+- Tenant data is only accessed through `TenantSessionFactory.tenant_session()`;
+  `unscoped_session(reason=...)` is for migrations and audited jobs.
+- Side effects that must survive a crash go through the outbox in the same transaction.
+- Errors use the envelope `{"error": {"error_code", "message", "details", "correlation_id"}}`.
+- The frontend never re-implements domain rules; it calls the API (or its BFF).

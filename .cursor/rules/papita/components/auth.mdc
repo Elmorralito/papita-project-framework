@@ -1,0 +1,22 @@
+---
+description: Use when writing login, tokens, OIDC, API tokens, passwords or permission checks with papita.auth
+globs: "**/auth/**,**/security/**,**/dependencies/**,**/permissions/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita.auth
+
+Guide: `.cursor/skills/papita-framework/references/auth.md`.
+
+- One `KeySpec` per token purpose (own audience and key); verify with the purpose it was
+  issued for, and hand route code only the `Principal` from `to_principal(...)`.
+- Authorize with `Authorizer.require/can` on every request (live grants, the resource's
+  `scope_id`); never trust role claims or cache grants. Scopes only narrow.
+- Rotate keys new-as-`previous_*` first, then promote, then drop the old key after the
+  purpose `ttl`. HS256 secrets come from `SecretStr` settings, never literals.
+- OIDC ID tokens are verified with the stored `nonce` and `states_match` for `state`, then
+  exchanged for the app's own tokens; they are never used as sessions.
+- Always run `hasher.verify(password, None)` for unknown accounts; compare tokens only via
+  `api_tokens.verify` / `states_match`; never log tokens, passwords or error `reason`s.

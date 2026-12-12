@@ -1,0 +1,27 @@
+---
+description: Use when writing app charts, values overlays or templates on the papita-app-lib Helm library chart
+globs: "deploy/**,charts/**,**/values*.yaml"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita-app-lib chart
+
+Guide: `.cursor/skills/papita-framework/references/helm.md`.
+
+- Render with `{{ include "papita.all" . }}` and describe workloads under `components` /
+  `jobs`; never fork the library templates or hand-write workloads beside it.
+- Hardening defaults stay on; opt-outs are per component (`securityContext`,
+  `podSecurityContext`, `automountServiceAccountToken`, AppArmor, SELinux, sysctls,
+  `procMount`, non-`ClusterIP` Services) or explicit release flags (empty
+  `ingress.allowedSourceRanges`, `access.rbac.allow*`), announced in NOTES, and production
+  needs `security.allowInsecure: true` with human approval. `hostPath` volumes fail everywhere.
+- Jobs use `hook: pre` or `post`; a `pre` Job's secrets must be hook ExternalSecrets
+  (`asHook: true`) or `existingSecret`s.
+- Images pinned by `image.digest` (never `latest` or empty); every component sets
+  `requests.cpu`, `requests.memory` and `limits.memory`.
+- Secrets only through `externalSecrets.secrets.<name>` remote key paths from the named
+  `externalSecrets.store`; never commit secret values or `publicRoute.originVerify.value`.
+- `/metrics` never on ingress or HTTPRoute; validate with `helm lint` + `helm template`
+  before a PR and never run `helm install|upgrade` yourself.
