@@ -7,7 +7,7 @@ sync, Trivy, Python quality and tests, Node quality, Helm check), the delivery w
 container publish, GitOps promote, Argo CD sync, HTTP smoke), their composite actions, the
 framework's own `ci.yml` and an example caller set are in the repository; see the
 [catalogue](../architecture/ci.md). Still planned: `reusable-codeql`, `reusable-supply-chain`,
-`reusable-web-e2e`, `reusable-iac-scan`, `reusable-shell-security`, `reusable-template-drift`,
+`reusable-web-e2e`, `reusable-iac-scan`, `reusable-shell-security`,
 `reusable-gitops-validate` (Argo CD manifests in the GitOps repository) and IaC workflows.
 
 ## Decision

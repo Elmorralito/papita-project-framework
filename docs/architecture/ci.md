@@ -34,7 +34,7 @@ is described in [releasing.md](../releasing.md). Decision record: [ADR-0010](../
 | `reusable-web-e2e` | Planned | Compose + Playwright + axe |
 | `reusable-iac-scan` | Planned | checkov, hadolint |
 | `reusable-shell-security` | Planned | ShellCheck + Semgrep shell rules |
-| `reusable-template-drift` | Planned | Regenerate `examples/` from the template and fail on diff |
+| `reusable-template-drift` | Available | Regenerate `examples/minimal-app` from the template and fail on diff |
 | `reusable-gitops-validate` | Planned | Validate Argo CD manifests in the GitOps repository |
 | IaC (Terraform/OpenTofu) workflows | Planned | plan/apply with policy checks |
 
@@ -72,6 +72,7 @@ All have job permission `contents: read` and no secrets.
 | `reusable-python-tests` | the Python setup inputs, `pytest-args`, `coverage` (false), `coverage-artifact-name` (`coverage-xml`), `postgres` (false), `postgres-image`, `database-url-env` (`PAPITA_TEST_DATABASE_URL`), `database-url-scheme` (`postgresql+psycopg`), `redis` (false), `redis-image`, `redis-url-env` (`PAPITA_TEST_REDIS_URL`) | Service images must be digest-pinned. The Postgres password is random per run, masked, and passed to Docker only through the environment; containers bind to `127.0.0.1`. Coverage runs `coverage run -m pytest` and enforces the project's `fail_under`. Uploads `coverage.xml` as an artifact; no third-party upload. 30 min. |
 | `reusable-node-quality` | `working-directory`, `node-version-file` (`.node-version`), `scripts` (`build`, `typecheck`, `test`, one per line), `audit` (true) | pnpm from `packageManager` through a SHA-256-pinned corepack. 20 min. |
 | `reusable-helm-check` | `charts` (required), `values` (`values.yaml`), `kubernetes-version` (1.33.0), `strict` (true), `ignore-missing-schemas` (false), `release-name` (`ci`), `namespace` (`ci`) | Each line of `values` is one overlay set (comma-separated, applied in order); every chart is checked with every set. `file://` and `oci://` dependencies work. 15 min. |
+| `reusable-template-drift` | `runs-on` (`ubuntu-24.04`) | Framework repository only. Runs `scripts/check-template-drift.sh`: it renders `template/` with the answers in that script and fails on any difference from `examples/minimal-app`, or when the template's chart schema is not byte-identical to the library example's. copier comes from `scripts/template-drift.requirements.txt`, installed with hashes. 10 min. |
 
 Composite actions: `install-tool` (pinned, checksum-verified tools), `required-checks-gate`
 (exact-commit check gate, see below), `setup-python-poetry` (Poetry in its own venv, cache keyed

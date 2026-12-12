@@ -4,9 +4,9 @@ A platform framework for AI-driven, human-oriented applications that run on Kube
 
 1. **Versioned packages** that apps import.
 2. **Reusable GitHub workflows and composite actions** that apps call.
-3. **A Copier project template** that generates and later upgrades an app repo wired to both (planned).
+3. **A Copier project template** that generates and later upgrades an app repo wired to both.
 
-The packages, the Helm library chart, the agent layer and the reusable workflows exist today; see [Roadmap and status](#roadmap-and-status) for what is still planned.
+The packages, the Helm library chart, the agent layer, the reusable workflows and the Copier template exist today; see [Roadmap and status](#roadmap-and-status) for what is still planned.
 
 ## Repository layout
 
@@ -43,9 +43,9 @@ papita-project-framework/
 │   ├── workflows/ci.yml            # the framework's own CI, which calls the reusable workflows (dogfood)
 │   ├── actions/*                   # composite actions: install-tool, required-checks-gate, setup-python-poetry, setup-node-pnpm
 │   └── dependabot.yml, CODEOWNERS
-├── template/                       # (planned) Copier template → app repo (backend, frontend profile, chart, CI callers, agent layer)
+├── template/                       # Copier template → app repo (backend, frontend profile, chart, Compose, deploy scripts, CI callers)
 ├── examples/github-workflows/      # caller set to copy into an app repo: ci.yml, release.yml, deploy.yml
-├── examples/minimal-app/           # (planned) generated from template/; CI regenerates it and fails on drift
+├── examples/minimal-app/           # generated from template/; CI regenerates it and fails on drift
 └── docs/                           # architecture/, adr/, guides/, adopting.md, releasing.md, UPGRADING.md
 ```
 
@@ -65,7 +65,7 @@ papita-project-framework/
 | Idempotency | `IdempotencyStore` port | Postgres when the effect is a DB write (same transaction); Redis for external effects |
 | Error codes | `ErrorRegistry.register(exc, http_status, code)` | one registration per domain error type |
 | RBAC | `PermissionCatalog`, `ScopeResolver` | hierarchical scopes (org → site → location) or flat tenant scope |
-| Frontend | Copier `frontend_profile: next-bff \| vite-spa \| none` (template planned) | BFF for server-held sessions; SPA for simpler apps |
+| Frontend | Copier `frontend_profile: next-bff \| vite-spa \| none` | BFF for server-held sessions; SPA for simpler apps |
 | Plugins | entry-point groups via `PluginRegistry(group=...)` | ingestors, parsers, notification sinks |
 | Helm | component dicts in values + overlays `values.<env>.yaml` | api, web, any number of workers |
 | Agents | rule packs, skills and vendor packs enabled in `.papita/project.toml` | stack packs per language; optional design pack |
@@ -80,7 +80,7 @@ There is one SemVer line for the whole monorepo (tags `vX.Y.Z`, ADR-0012), cut b
 | TypeScript | git dependency with `path:` pinned to the tag (pnpm), with npm-registry publishing as a later option |
 | Helm | Today: a `file://` dependency on `charts/papita-app-lib` from a checkout at the tag, or a locally built `helm package` archive. Planned: `oci://ghcr.io/elmorralito/charts/papita-app-lib` at the same version (not published yet) |
 | Workflows | `uses: Elmorralito/papita-project-framework/.github/workflows/reusable-<name>.yml@<sha>  # vX.Y.Z` |
-| Template | Planned: `copier copy gh:Elmorralito/papita-project-framework --vcs-ref vX.Y.Z`; `copier update` to upgrade |
+| Template | `copier copy --vcs-ref vX.Y.Z gh:Elmorralito/papita-project-framework <app-dir>`; `copier update --vcs-ref vX.Y.Z` to upgrade |
 
 ## Roadmap and status
 
@@ -96,10 +96,10 @@ There is one SemVer line for the whole monorepo (tags `vX.Y.Z`, ADR-0012), cut b
 | Gateway API private edge as an alternative to ingress-nginx for LAN access | Planned | ADR-0009, [platform.md](platform.md) |
 | Reusable quality and delivery workflows, composite actions, the framework's own `ci.yml`, example caller set | Available | [ci.md](ci.md), ADR-0010, `examples/github-workflows/` |
 | Reusable CodeQL, supply-chain, web E2E, IaC scan, shell security, GitOps validate and IaC workflows | Planned | [ci.md](ci.md#status) |
-| Copier template, `examples/minimal-app`, template drift check | Planned | ADR-0001, [adopting.md](../adopting.md) |
-| Container recipes, Compose, guarded local deploy script | Planned (template) | [platform.md](platform.md) |
+| Copier template, `examples/minimal-app`, template drift check | Available | ADR-0001, [adopting.md](../adopting.md), [examples](../../examples/README.md) |
+| Container recipes, Compose, guarded local deploy script (in the template) | Available; the framework's CI does not build the images or run Compose | [platform.md](platform.md) |
 | Dependabot and CODEOWNERS | Available (this repo) | `.github/` |
-| Pre-commit base, `.gitleaks.toml`, Dependabot and CODEOWNERS for apps | Planned (template) | [ci.md](ci.md), ADR-0013 |
+| Pre-commit base, Dependabot and CODEOWNERS for apps (in the template); `.gitleaks.toml` | Available; `.gitleaks.toml` planned | [ci.md](ci.md), ADR-0013 |
 | kubeconform on rendered charts in CI (`reusable-helm-check`); checkov | Available; checkov planned | [platform.md](platform.md) |
 | Browser-to-CLI bridge | Planned (opt-in module) | ADR-0014 |
 

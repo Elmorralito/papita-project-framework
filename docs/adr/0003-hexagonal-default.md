@@ -25,4 +25,4 @@ Wiring happens in feature-scoped provider modules (`presentation/providers/<feat
 
 ## Consequences
 
-- There is more upfront structure for tiny apps. An app can opt out with `copier` answer `architecture: simple`, which still keeps the domain-purity test.
+- There is more upfront structure for tiny apps. A simple layout, which would keep the domain-purity test, is not a `copier` answer yet: the template offers only the hexagonal layout.

@@ -1,5 +1,5 @@
 # Copier template for an app repository on the papita framework.
-#   copier copy --trust=false gh:Elmorralito/papita-project-framework --vcs-ref vX.Y.Z <dir>
+#   copier copy --vcs-ref vX.Y.Z gh:Elmorralito/papita-project-framework <dir>
 #   copier update            # later, inside the generated repository
 _min_copier_version: "9.4"
 _subdirectory: template
