@@ -10,7 +10,6 @@ from typing import Any, Literal
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
-from starlette.middleware.trustedhost import TrustedHostMiddleware
 from starlette.types import Receive, Scope, Send
 
 from papita.core.errors import ErrorRegistry
@@ -26,6 +25,7 @@ from papita.web.middleware import (
     MetricsMiddleware,
     SecurityHeadersConfig,
     SecurityHeadersMiddleware,
+    TrustedHostMiddleware,
 )
 
 logger = logging.getLogger("papita.web")

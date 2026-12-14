@@ -17,7 +17,7 @@ from papita.core.errors import ErrorRegistry, NotFoundError
 from papita.core.settings import PlatformSettings
 from papita.web import CsrfConfig, HealthRegistry, IdempotencyKey, TrustedProxies, create_app
 from papita.web.dependencies import ClientIp, client_ip
-from papita.web.middleware import MetricsMiddleware
+from papita.web.middleware import MetricsMiddleware, TrustedHostMiddleware
 
 # Built at runtime so secret scanners do not mistake test fixtures for credentials.
 IDEM_KEY = "-".join(["idem", "test", "0001"])
@@ -262,6 +262,51 @@ def test_trusted_host_in_preprod() -> None:
     res = c.get("/api/v1/items/a", headers={"host": "app.example.com"})
     assert res.status_code == 200
     assert "strict-transport-security" in res.headers
+
+
+def test_trusted_host_rejection_uses_the_error_envelope() -> None:
+    settings = PlatformSettings(environment="preprod", allowed_hosts=["app.example.com"])
+    c = build(settings=settings)
+    res = c.get("/api/v1/items/a", headers={"host": "evil.example.net"})
+    assert res.status_code == 400
+    assert res.headers["content-type"].startswith("application/json")
+    error = res.json()["error"]
+    assert error["error_code"] == "BAD_REQUEST"
+    assert error["message"] == "Invalid host header"
+    assert isinstance(error["correlation_id"], str) and error["correlation_id"]
+
+
+def test_trusted_host_rejects_a_malformed_wildcard() -> None:
+    async def app(scope: Any, receive: Any, send: Any) -> None:  # pragma: no cover - never reached
+        raise AssertionError
+
+    with pytest.raises(ValueError, match="Domain wildcard"):
+        TrustedHostMiddleware(app, allowed_hosts=["api.*.example.com"])
+
+
+def test_trusted_host_matches_exact_names_and_ports() -> None:
+    settings = PlatformSettings(environment="preprod", allowed_hosts=["app.example.com"])
+    c = build(settings=settings)
+    assert c.get("/api/v1/items/a", headers={"host": "APP.example.com:8443"}).status_code == 200
+    assert c.get("/api/v1/items/a", headers={"host": "evil.example.net:notaport"}).status_code == 400
+
+
+def test_trusted_host_wildcard_matches_subdomains_only() -> None:
+    async def ok(scope: Any, receive: Any, send: Any) -> None:
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b""})
+
+    client = TestClient(TrustedHostMiddleware(ok, allowed_hosts=["*.example.com"]))
+    assert client.get("/", headers={"host": "api.example.com"}).status_code == 200
+    assert client.get("/", headers={"host": "example.com"}).status_code == 400
+
+
+def test_bare_host_redirects_to_the_listed_www_form() -> None:
+    settings = PlatformSettings(environment="preprod", allowed_hosts=["www.app.example.com"])
+    c = build(settings=settings)
+    res = c.get("/api/v1/items/a", headers={"host": "app.example.com"}, follow_redirects=False)
+    assert res.status_code == 307
+    assert res.headers["location"].startswith("http://www.app.example.com/")
 
 
 def test_probes_pass_the_host_check_in_preprod() -> None:

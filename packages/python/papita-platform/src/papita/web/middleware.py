@@ -10,8 +10,9 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from starlette.datastructures import Headers, MutableHeaders
+from starlette.datastructures import URL, Headers, MutableHeaders
 from starlette.exceptions import HTTPException
+from starlette.responses import RedirectResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from papita.core import context
@@ -143,6 +144,92 @@ class SecurityHeadersConfig:
     referrer_policy: str = "strict-origin-when-cross-origin"
     permissions_policy: str = "camera=(), microphone=(), geolocation=(), payment=()"
     content_security_policy: str = "default-src 'none'; frame-ancestors 'none'"
+
+
+def _host_name(raw: str | None) -> str | None:
+    """Return the lower-cased host of a ``Host`` header without its port.
+
+    Returns ``None`` for a missing or malformed value, so the request fails closed.
+
+    Args:
+        raw: The raw ``Host`` header value, or ``None`` when absent.
+
+    Returns:
+        The host name, or ``None`` when the header cannot be parsed.
+    """
+    if not raw:
+        return None
+    if raw.startswith("["):
+        end = raw.find("]")
+        if end <= 1:
+            return None
+        rest = raw[end + 1 :]
+        if rest and not (rest.startswith(":") and rest[1:].isdigit()):
+            return None
+        return raw[1:end].lower()
+    host, _, port = raw.partition(":")
+    if ":" in port or (port and not port.isdigit()) or not host:
+        return None
+    return host.lower()
+
+
+class TrustedHostMiddleware:
+    """Allow only listed ``Host`` values; reject the rest in the platform envelope (G13).
+
+    Matches Starlette's ``TrustedHostMiddleware``: exact names, ``*.suffix`` wildcards, and a
+    ``www.`` redirect when the bare host is not listed. The difference is the rejection. Starlette
+    answers with a plain-text 400, which breaks the envelope rule; this answers with
+    ``BAD_REQUEST`` in the envelope. Websocket rejections close the socket with policy code 1008.
+
+    Args:
+        app: The downstream ASGI application.
+        allowed_hosts: Exact host names or ``*.suffix`` wildcards. ``*`` allows any host.
+        www_redirect: Redirect a bare host to its ``www.`` form when only that form is listed.
+
+    Raises:
+        ValueError: If a wildcard is not of the form ``*.example.com``.
+    """
+
+    def __init__(self, app: ASGIApp, *, allowed_hosts: Iterable[str], www_redirect: bool = True) -> None:
+        patterns = [pattern.lower() for pattern in allowed_hosts]
+        for pattern in patterns:
+            is_wildcard = pattern.startswith("*") and pattern != "*"
+            if "*" in pattern[1:] or (is_wildcard and not pattern.startswith("*.")):
+                raise ValueError("Domain wildcard patterns must be like '*.example.com'.")
+        self.app = app
+        self.allowed_hosts = patterns
+        self.allow_any = "*" in patterns
+        self.www_redirect = www_redirect
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if self.allow_any or scope["type"] not in ("http", "websocket"):
+            await self.app(scope, receive, send)
+            return
+
+        host = _host_name(Headers(scope=scope).get("host"))
+        if host is None:
+            await self._reject(scope, receive, send)
+            return
+
+        found_www_redirect = False
+        for pattern in self.allowed_hosts:
+            if host == pattern or (pattern.startswith("*") and host.endswith(pattern[1:])):
+                await self.app(scope, receive, send)
+                return
+            if f"www.{host}" == pattern:
+                found_www_redirect = True
+
+        if found_www_redirect and self.www_redirect and scope["type"] == "http":
+            url = URL(scope=scope)
+            await RedirectResponse(url=str(url.replace(netloc=f"www.{url.netloc}")))(scope, receive, send)
+            return
+        await self._reject(scope, receive, send)
+
+    async def _reject(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        await send_error(send, 400, "BAD_REQUEST", "Invalid host header")
 
 
 class SecurityHeadersMiddleware:
