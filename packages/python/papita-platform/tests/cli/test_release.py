@@ -81,6 +81,24 @@ def test_bump(version: str, level: str, expected: str) -> None:
     assert bump(version, level) == expected
 
 
+def test_release_stamps_copier_framework_version_in_the_release_commit(repo: Path) -> None:
+    (repo / "copier.yml").write_text(
+        'framework_version:\n  type: str\n  default: "0.0.0"\n\nframework_commit:\n  default: "0"\n',
+        encoding="utf-8",
+    )
+    _commit(repo, "feat(cli): add copier version stamp")
+    plan = prepare_release(repo, today=TODAY)
+    assert plan.version == "0.1.0"
+    assert (
+        (repo / "copier.yml")
+        .read_text(encoding="utf-8")
+        .startswith('framework_version:\n  type: str\n  default: "0.1.0"\n')
+    )
+    assert common_version(discover(repo)) == "0.1.0"
+    assert _git(repo, "status", "--porcelain").strip() == ""
+    assert "copier.yml" in _git(repo, "show", "--name-only", "--format=", "HEAD")
+
+
 def test_first_release_then_nothing_to_do(repo: Path) -> None:
     _commit(repo, "feat(cli): add versions command")
     _commit(repo, "fix: handle empty repos")

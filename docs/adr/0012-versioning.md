@@ -24,7 +24,7 @@ Releases are cut by `papita release`, a stdlib command that drives the `git` CLI
 
 - The next version comes from Conventional Commits since the last stable tag: `feat` bumps minor, `fix` and `perf` bump patch, `!` or a `BREAKING CHANGE:` footer bumps major. While the major version is 0, breaking changes bump minor.
 - Pre-releases are `X.Y.Z-rc.N` (or `alpha`, `beta`); Python manifests receive the PEP 440 form (`X.Y.ZrcN`).
-- `papita versions` discovers every `pyproject.toml`, `package.json` and `Chart.yaml` with a static version and stamps them all, so a new package joins the release line without configuration.
+- `papita versions` discovers every `pyproject.toml`, `package.json` and `Chart.yaml` with a static version and stamps them all, so a new package joins the release line without configuration. The root `copier.yml` is stamped too, but only its `framework_version` default; every other question stays as written.
 - The `release` workflow is dispatched by a maintainer, defaults to a dry run, and tags only after a reviewer approves the `release` environment ([releasing.md](../releasing.md)).
 
 Breaking changes require a major version bump and a migration note in `docs/UPGRADING.md`.

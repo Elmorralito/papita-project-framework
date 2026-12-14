@@ -90,7 +90,9 @@ Apps release with `reusable-release` instead of copying this workflow; the
 ## Adding a package
 
 Nothing to configure. Give the new `pyproject.toml`, `package.json` or `Chart.yaml` the
-current version (`versions check` prints it) and it joins the release line.
+current version (`versions check` prints it) and it joins the release line. The root
+`copier.yml` joins it through its `framework_version` default, so the template always
+depends on the release it ships with; its other questions are never touched.
 
 These paths are never stamped: `examples/`, `template/`, test fixtures, `node_modules` and
 virtualenvs, plus manifests without a static version (for example `dynamic = ["version"]`

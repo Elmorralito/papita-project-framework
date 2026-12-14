@@ -1,6 +1,6 @@
 ---
 description: Use when touching versions, CHANGELOG.md, tags, image pins or the release and deploy workflows
-globs: "**/CHANGELOG.md,**/pyproject.toml,**/package.json,**/Chart.yaml,**/values.*.image.yaml"
+globs: "**/CHANGELOG.md,**/pyproject.toml,**/package.json,**/Chart.yaml,**/copier.yml,**/values.*.image.yaml"
 alwaysApply: false
 ---
 

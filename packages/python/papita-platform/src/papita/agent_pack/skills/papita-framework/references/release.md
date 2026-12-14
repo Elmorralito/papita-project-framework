@@ -1,7 +1,8 @@
 # Versioning, releases and promotion
 
 One SemVer line for every package in the repo (`pyproject.toml`, `package.json`,
-`Chart.yaml`), one `vX.Y.Z` tag per release, cut by `papita release`.
+`Chart.yaml`, and the `framework_version` default in `copier.yml`), one `vX.Y.Z` tag per
+release, cut by `papita release`.
 
 ## How the version is chosen
 

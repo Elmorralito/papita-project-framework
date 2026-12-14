@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "papita_version": "0.0.0+unknown",
+  "papita_version": "0.1.0",
   "harnesses": [
     "cursor",
     "claude"
@@ -109,7 +109,7 @@
     },
     {
       "path": ".cursor/rules/papita/components/release.mdc",
-      "sha256": "d109fff5cfb1ceec206c120c3643f71d98bc2b125311624c6d0d56cf76fbeab4"
+      "sha256": "d0eb50ec3b63301e9982c24c40022577d494c483a7e38cae2d58cac128bd9acd"
     },
     {
       "path": ".cursor/rules/papita/components/testing.mdc",
@@ -225,7 +225,7 @@
     },
     {
       "path": ".cursor/skills/papita-framework/references/release.md",
-      "sha256": "a6e81ceeec460a1b9c33dffd8c85905b3e4628d49aa0602f6060d21f8c924cf9"
+      "sha256": "c933eca136df526133910a532f19488799e2923b9fdaaa176b40cb12af8f3934"
     },
     {
       "path": ".cursor/skills/papita-framework/references/testing.md",

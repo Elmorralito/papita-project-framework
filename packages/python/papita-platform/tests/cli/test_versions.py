@@ -80,6 +80,43 @@ def test_discover_skips_unversioned_and_excluded(repo: Path) -> None:
     assert common_version(discover(repo)) == "0.1.0"
 
 
+COPIER = """_subdirectory: template
+
+framework_version:
+  type: str
+  help: Framework release to depend on (SemVer, without the leading v)
+  default: "0.1.0"
+  validator: >-
+    {% if not (framework_version | regex_search('^\\d+\\.\\d+\\.\\d+$')) %}
+    Use a SemVer version such as 1.2.3.
+    {% endif %}
+
+framework_commit:
+  type: str
+  default: "0000000000000000000000000000000000000000"
+"""
+
+
+def test_copier_framework_version_is_a_manifest_and_only_its_default_moves(repo: Path) -> None:
+    copier = _write(repo, "copier.yml", COPIER)
+    assert ("copier", "0.1.0") in {(m.kind, m.version) for m in discover(repo)}
+    assert common_version(discover(repo)) == "0.1.0"
+    set_version(discover(repo), "1.2.0")
+    assert copier.read_text(encoding="utf-8") == COPIER.replace('default: "0.1.0"', 'default: "1.2.0"')
+    assert common_version(discover(repo)) == "1.2.0"
+
+
+def test_copier_without_framework_version_is_not_a_manifest(repo: Path) -> None:
+    _write(repo, "copier.yml", "_subdirectory: template\nproject_name:\n  type: str\n  default: demo\n")
+    assert all(m.kind != "copier" for m in discover(repo))
+
+
+def test_copier_version_mismatch_is_reported(repo: Path) -> None:
+    _write(repo, "copier.yml", COPIER.replace('default: "0.1.0"', 'default: "0.0.9"'))
+    with pytest.raises(VersionError, match="manifests disagree"):
+        common_version(discover(repo))
+
+
 def test_discover_skips_the_framework_checkout(repo: Path) -> None:
     framework = ".papita-framework/packages/python/papita-platform/pyproject.toml"
     _write(repo, framework, '[project]\nname = "papita-platform"\nversion = "9.9.9"\n')
