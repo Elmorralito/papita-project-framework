@@ -3,7 +3,9 @@
 Minimal App service
 
 Built on the [papita framework](https://github.com/Elmorralito/papita-project-framework)
-v0.1.0. Pull template changes with `copier update`.
+v0.1.0. Pull template changes with `copier update`: it updates the plumbing (CI,
+chart, Dockerfiles, hygiene files) and leaves the starter code (`backend/src`, `backend/tests`,
+`frontend/src`, `compose.yaml` and the READMEs) to you.
 
 ## Layout
 
@@ -44,8 +46,6 @@ make deploy-plan                    # what a lab deploy would change (read-only)
 
 - Replace the placeholders: `<org>`, `<cluster>` and the secret store in `deploy/chart/values*.yaml`,
   the hosts (`*.example.internal`), the CIDRs (`192.0.2.0/24`) and `<runner-label>` in the workflows.
-- Pin the framework workflows to the commit of v0.1.0 if `.github/workflows/`
-  still shows the all-zero SHA.
 - Do the one-time GitHub and Argo CD setup described in the framework's
   `examples/github-workflows/README.md`.
 - `papita doctor project --root .` and `papita doctor secrets --root .` are clean.

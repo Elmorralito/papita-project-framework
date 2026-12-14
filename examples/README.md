@@ -3,7 +3,8 @@
 ## minimal-app
 
 [`minimal-app/`](minimal-app/) is a rendered copy of the Copier template in [`template/`](../template/)
-for these answers: project name `Minimal App`, owner `example-org`, no PostgreSQL, no Redis, no frontend.
+for these answers: project name `Minimal App`, owner `example-org`, `strict` profile, no PostgreSQL, no Redis, no frontend.
+The other answer sets are not committed; `scripts/check-template-matrix.sh` renders and checks them in CI.
 It is the output of `copier copy`, minus the files the generated README tells you to create: there is
 no lockfile, the vendored chart is absent, and `backend/requirements/*.txt` hold only their header
 comment until `scripts/export-requirements.sh` writes the hashed pins after `poetry lock`.

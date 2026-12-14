@@ -11,5 +11,6 @@ package_name: minimal_app
 project_name: Minimal App
 project_slug: minimal-app
 python_version: '3.14'
+strictness: strict
 use_postgres: false
 use_redis: false

@@ -17,11 +17,15 @@ copier copy --vcs-ref vX.Y.Z gh:Elmorralito/papita-project-framework <app-dir>
 cd <app-dir>
 ```
 
-The template asks for the project name, owner, Python version, frontend profile
+The template asks for the project name, owner, the framework release and its commit SHA
+(`git ls-remote https://github.com/Elmorralito/papita-project-framework.git 'refs/tags/vX.Y.Z^{}'`),
+Python version, strictness (`strict` or `lite` quality gates), frontend profile
 (`next-bff`, `vite-spa` or none), PostgreSQL, tenancy and Redis. The generated repo already calls
 the reusable workflows and ships the Helm values skeleton. Its README lists the first steps, which
 include `papita agents init` for the agent layer and `papita doctor project` for the checks.
-Run `copier update --vcs-ref <new-tag>` to upgrade. A working example of the output is in
+Run `copier update --vcs-ref <new-tag>` to upgrade; it updates the plumbing and leaves the starter
+code (`backend/src`, `frontend/src`, `compose.yaml`, READMEs) to you, see
+[updating](guides/updating.md#the-copier-template). A working example of the output is in
 [`examples/minimal-app/`](../examples/minimal-app/).
 
 ## Existing app

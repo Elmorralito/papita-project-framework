@@ -24,9 +24,7 @@ git -c advice.detachedHead=false clone --quiet --depth 1 --filter=blob:none --sp
 git -C "${work_dir}/framework" sparse-checkout set charts/papita-app-lib
 
 commit=$(git -C "${work_dir}/framework" rev-parse HEAD)
-if [[ "${EXPECTED_COMMIT}" =~ ^0+$ ]]; then
-  echo "framework_commit is unset: v${VERSION} resolved to ${commit}; record it with copier update" >&2
-elif [[ "${commit}" != "${EXPECTED_COMMIT}" ]]; then
+if [[ "${commit}" != "${EXPECTED_COMMIT}" ]]; then
   echo "v${VERSION} resolved to ${commit}, expected ${EXPECTED_COMMIT}; refusing a moved tag" >&2
   exit 1
 fi

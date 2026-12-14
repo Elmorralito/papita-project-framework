@@ -39,6 +39,8 @@ mkdir -p "$root/.tmp"
 copier copy --defaults --quiet \
   --data project_name="Minimal App" \
   --data owner=example-org \
+  --data strictness=strict \
+  --data framework_commit=0000000000000000000000000000000000000000 \
   --data use_postgres=false \
   --data use_redis=false \
   --data frontend_profile=none \

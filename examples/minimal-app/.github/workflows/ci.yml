@@ -1,5 +1,5 @@
-# CI for Minimal App. Branch protection needs one required check, "CI gate"; the release
-# workflow requires the same check.
+# CI for Minimal App (strict profile). Branch protection needs one required check,
+# "CI gate"; the release workflow requires the same check.
 name: ci
 
 on:
