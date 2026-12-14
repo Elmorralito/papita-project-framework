@@ -7,6 +7,8 @@ from datetime import timedelta
 
 import pytest
 from cryptography.fernet import Fernet
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from pydantic import SecretStr
 
 import papita.crypto
@@ -14,6 +16,19 @@ from papita.crypto import DecryptionError, KeyRing
 from papita.crypto.keyring import MAX_TOKEN_LENGTH
 
 INFO = b"papita:test-purpose:v1"
+REFERENCE_SALT = b"papita-test-derivation-salt"
+REFERENCE_INFO = b"papita:test-derivation:v1"
+
+
+def _reference_fernet(secret: str, *, salt: bytes, info: bytes) -> Fernet:
+    """Derive the key the way an independent implementation of the contract would.
+
+    The contract: HKDF-SHA256 to 32 bytes over the UTF-8 secret, with the caller's salt and
+    info, base64url-encoded as a Fernet key. Written out here so the test does not reuse the
+    code under test.
+    """
+    raw = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=info).derive(secret.encode("utf-8"))
+    return Fernet(base64.urlsafe_b64encode(raw))
 
 
 def new_secret() -> str:
@@ -190,6 +205,44 @@ class TestConfiguration:
         ring = KeyRing.from_secrets(primary, new_secret(), info=INFO)
         assert repr(ring) == "KeyRing(keys=2)"
         assert primary not in repr(ring)
+
+
+class TestReferenceDerivation:
+    """Tokens must interoperate with an independent derivation of the same contract.
+
+    Stored ciphertext outlives code changes, so the salt, info and key format are frozen.
+    These tests fail if any of them drifts.
+    """
+
+    def test_ring_reads_tokens_from_an_independent_derivation(self, primary: str) -> None:
+        token = _reference_fernet(primary, salt=REFERENCE_SALT, info=REFERENCE_INFO).encrypt(b"stored")
+        ring = KeyRing.from_secrets(primary, info=REFERENCE_INFO, salt=REFERENCE_SALT)
+        assert ring.decrypt(token) == b"stored"
+
+    def test_independent_derivation_reads_tokens_from_the_ring(self, primary: str) -> None:
+        ring = KeyRing.from_secrets(primary, info=REFERENCE_INFO, salt=REFERENCE_SALT)
+        reference = _reference_fernet(primary, salt=REFERENCE_SALT, info=REFERENCE_INFO)
+        assert reference.decrypt(ring.encrypt(b"stored")) == b"stored"
+
+    def test_salt_and_info_are_part_of_the_contract(self, primary: str) -> None:
+        token = _reference_fernet(primary, salt=REFERENCE_SALT, info=REFERENCE_INFO).encrypt(b"stored")
+        wrong_salt = KeyRing.from_secrets(primary, info=REFERENCE_INFO, salt=b"another-salt-value")
+        wrong_info = KeyRing.from_secrets(primary, info=b"papita:other-purpose:v1", salt=REFERENCE_SALT)
+        with pytest.raises(DecryptionError):
+            wrong_salt.decrypt(token)
+        with pytest.raises(DecryptionError):
+            wrong_info.decrypt(token)
+
+    def test_previous_secret_reads_legacy_rows_and_rotation_moves_them(self, primary: str) -> None:
+        legacy_secret = new_secret()
+        legacy_token = _reference_fernet(legacy_secret, salt=REFERENCE_SALT, info=REFERENCE_INFO).encrypt(
+            b"legacy"
+        )
+        ring = KeyRing.from_secrets(primary, legacy_secret, info=REFERENCE_INFO, salt=REFERENCE_SALT)
+        assert ring.decrypt(legacy_token) == b"legacy"
+        rotated = ring.rotate(legacy_token)
+        primary_only = KeyRing.from_secrets(primary, info=REFERENCE_INFO, salt=REFERENCE_SALT)
+        assert primary_only.decrypt(rotated) == b"legacy"
 
 
 def test_public_api() -> None:
