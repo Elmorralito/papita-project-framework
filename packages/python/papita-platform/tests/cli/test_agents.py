@@ -686,3 +686,21 @@ def test_mcp_template_is_rendered_only_with_the_mcp_component(repo: Path) -> Non
     server = json.loads(text)["mcpServers"]["papita-app"]
     assert server["env"] == {} and "${" not in text
     assert agents.verify(repo) == []
+
+
+def test_verify_warns_but_passes_when_only_papita_version_differs(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    agents.init(repo)
+    lock_path = repo / agents.LOCK_FILE
+    lock = json.loads(lock_path.read_text(encoding="utf-8"))
+    lock["papita_version"] = "0.0.1-old"
+    lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8")
+
+    assert agents.verify(repo) == []
+    warning = agents.version_warning(repo)
+    assert warning is not None and "0.0.1-old" in warning
+    assert main(["agents", "verify", "--root", str(repo)]) == 0
+    captured = capsys.readouterr()
+    assert "agent pack OK" in captured.out
+    assert "warning:" in captured.err and "0.0.1-old" in captured.err

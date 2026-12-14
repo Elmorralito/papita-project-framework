@@ -929,12 +929,25 @@ def _verify(root: Path) -> list[str]:
     from papita.cli.vendor import verify_vendor  # noqa: PLC0415 - vendor imports this module
 
     problems.extend(verify_vendor(root))
-    if lock.get("papita_version") != __version__:
-        problems.append(
-            f"{LOCK_FILE}: synced with papita {lock.get('papita_version')}, installed {__version__}; "
-            "run `papita agents sync`"
-        )
     return problems
+
+
+def version_warning(root: Path) -> str | None:
+    """Return an advisory note when the lock was synced with a different papita version."""
+    lock_path = root / LOCK_FILE
+    if not lock_path.exists():
+        return None
+    try:
+        lock = _load_json(lock_path)
+    except AgentsError:
+        return None
+    recorded = lock.get("papita_version")
+    if recorded == __version__:
+        return None
+    return (
+        f"warning: {LOCK_FILE} was synced with papita {recorded}, installed {__version__}; "
+        "run `papita agents sync` when ready"
+    )
 
 
 def _hook_problems(rel: str, hooks: Mapping[str, list[Any]], expected: Mapping[str, list[Any]]) -> list[str]:

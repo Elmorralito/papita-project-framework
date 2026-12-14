@@ -10,7 +10,7 @@ guardrails, per-component guides and pre/post tool hooks.
 ```bash
 papita agents init      # first time: .papita/project.toml + .cursor/AGENTS.md, then sync
 papita agents sync      # after a framework upgrade or a project.toml change
-papita agents verify    # CI and session start: managed files unchanged, hooks present
+papita agents verify    # session start / local check: managed files unchanged, hooks present
 papita agents list      # what was detected and enabled, vendor pack versions
 papita agents install impeccable   # pinned third-party pack (human approval required)
 papita agents remove impeccable
