@@ -165,6 +165,18 @@ def _release(args: argparse.Namespace) -> int:
     return 0
 
 
+def _verify_agents(root: Path, *, quiet: bool) -> int:
+    problems = agents_cmd.verify(root)
+    for problem in problems:
+        print(f"papita agents: {problem}", file=sys.stderr)
+    warning = agents_cmd.version_warning(root)
+    if warning is not None:
+        print(f"papita agents: {warning}", file=sys.stderr)
+    if not problems and not quiet:
+        print("agent pack OK")
+    return 1 if problems else 0
+
+
 def _agents(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     try:
@@ -174,12 +186,7 @@ def _agents(args: argparse.Namespace) -> int:
             print("\n".join([*agents_cmd.describe(root), *describe_vendor(root)]))
             return 0
         if args.agents_command == "verify":
-            problems = agents_cmd.verify(root)
-            for problem in problems:
-                print(f"papita agents: {problem}", file=sys.stderr)
-            if not problems and not args.quiet:
-                print("agent pack OK")
-            return 1 if problems else 0
+            return _verify_agents(root, quiet=args.quiet)
         if args.agents_command == "init":
             result = agents_cmd.init(root, adopt=args.adopt)
         else:

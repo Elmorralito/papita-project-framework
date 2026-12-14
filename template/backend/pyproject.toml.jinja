@@ -1,4 +1,5 @@
 {%- set extras = ["fastapi", "metrics"] + (["sqlalchemy", "postgres"] if use_postgres else []) + (["redis"] if use_redis else []) -%}
+{%- set strict = strictness == "strict" -%}
 [project]
 name = "{{ project_slug }}-backend"
 version = "0.1.0"
@@ -24,7 +25,9 @@ dev = [
     "httpx>=0.28",
     "ruff>=0.8",
     "mypy>=1.13",
+{%- if strict %}
     "interrogate>=1.7",
+{%- endif %}
 ]
 {%- if framework_root %}
 
@@ -45,22 +48,28 @@ target-version = "py312"
 src = ["src", "tests"]
 
 [tool.ruff.lint]
+{%- if strict %}
 select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PL"]
 ignore = ["PLR2004"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101", "PLR2004"]
+{%- else %}
+select = ["E", "F", "W", "I", "B", "UP"]
+{%- endif %}
 
 [tool.mypy]
-strict = true
+strict = {{ "true" if strict else "false" }}
 python_version = "{{ python_version }}"
 mypy_path = "src"
 packages = ["{{ package_name }}"]
+{%- if strict %}
 
 [tool.interrogate]
 fail-under = 90
 ignore-init-method = true
 ignore-nested-functions = true
+{%- endif %}
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

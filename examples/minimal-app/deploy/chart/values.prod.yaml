@@ -1,0 +1,32 @@
+# Production overlay: -f values.yaml -f values.prod.yaml -f values.prod.image.yaml
+# Production renders fail on security opt-outs unless security.allowInsecure=true. For a public
+# edge through a shared Gateway, see publicRoute in the framework's example chart.
+environment: prod
+
+hooks:
+  style: argocd
+
+components:
+  api:
+    hpa:
+      enabled: true
+      minReplicas: 2
+      maxReplicas: 4
+      targetCPUUtilizationPercentage: 75
+    topologySpread:
+      enabled: true
+    resources:
+      requests: { cpu: 100m, memory: 256Mi }
+      limits: { memory: 768Mi }
+    config:
+      MINIMAL_APP_LOG_LEVEL: WARNING
+      MINIMAL_APP_ENVIRONMENT: prod
+      MINIMAL_APP_ALLOWED_HOSTS: '["minimal-app.example.internal"]'
+
+externalSecrets:
+  secrets:
+    app-runtime:
+      remoteKey: /<org>/<cluster>/minimal-app/prod/runtime
+
+ingress:
+  host: minimal-app.example.internal

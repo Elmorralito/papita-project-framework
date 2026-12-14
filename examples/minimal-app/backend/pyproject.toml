@@ -1,0 +1,60 @@
+[project]
+name = "minimal-app-backend"
+version = "0.1.0"
+description = "Minimal App service"
+readme = "README.md"
+requires-python = ">=3.14,<4"
+dependencies = [
+    "papita-platform[fastapi,metrics]",
+    "uvicorn>=0.32,<1",
+]
+
+[project.scripts]
+minimal-app = "minimal_app.__main__:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3",
+    "pytest-cov>=6.0",
+    "httpx>=0.28",
+    "ruff>=0.8",
+    "mypy>=1.13",
+    "interrogate>=1.7",
+]
+
+[tool.poetry.dependencies]
+papita-platform = { path = "../../../packages/python/papita-platform", develop = true, extras = ["fastapi", "metrics"] }
+
+[tool.poetry]
+packages = [{ include = "minimal_app", from = "src" }]
+
+[build-system]
+requires = ["poetry-core>=2.0,<3"]
+build-backend = "poetry.core.masonry.api"
+
+[tool.ruff]
+line-length = 110
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "SIM", "RUF", "PL"]
+ignore = ["PLR2004"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "PLR2004"]
+
+[tool.mypy]
+strict = true
+python_version = "3.14"
+mypy_path = "src"
+packages = ["minimal_app"]
+
+[tool.interrogate]
+fail-under = 90
+ignore-init-method = true
+ignore-nested-functions = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"

@@ -5,3 +5,7 @@
 /charts/ @Elmorralito
 /packages/python/papita-platform/src/papita/agent_pack/hooks/ @Elmorralito
 /packages/python/papita-platform/src/papita/cli/ @Elmorralito
+# Agent hooks and their wiring run on every agent action; the lock records what sync owns.
+/.cursor/hooks* @Elmorralito
+/.claude/settings.json @Elmorralito
+/agents.lock.json @Elmorralito

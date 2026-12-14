@@ -21,4 +21,5 @@ alwaysApply: true
   with their LICENSE; never copy them by hand or edit them in place. `papita agents sync`
   keeps their hook entries.
 - After changing `.papita/project.toml`, run `papita agents sync` and commit the
-  result together. `papita agents verify` runs in CI and at session start.
+  result together. `papita agents verify` runs at session start and can be run locally
+  before committing.

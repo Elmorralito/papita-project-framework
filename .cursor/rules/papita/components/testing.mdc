@@ -1,0 +1,18 @@
+---
+description: Use when writing or changing tests, especially platform contract tests with papita.testing
+globs: "**/tests/**,**/conftest.py"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# papita.testing
+
+Guide: `.cursor/skills/papita-framework/references/testing.md`.
+
+- Keep the three platform tests green: `assert_layer_imports`, `assert_rls_coverage`,
+  `assert_unsafe_routes_use_dependency`. Exemptions are explicit lists with reasons.
+- SQL, RLS and migrations run against real PostgreSQL (`postgres_url`, marker `postgres`).
+- Credential-shaped values are built at runtime; fixtures use `192.0.2.0/24` and
+  `example.com`.
+- Never weaken an assertion to make a test pass; run with `coverage run -m pytest`.

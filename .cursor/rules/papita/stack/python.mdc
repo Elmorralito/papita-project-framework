@@ -1,0 +1,23 @@
+---
+description: Python service conventions (FastAPI + papita-platform)
+globs: "**/*.py"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Python
+
+- Python 3.14 for apps, `>=3.12` for libraries. Poetry with a committed `poetry.lock`.
+- `ruff check`, `ruff format`, `mypy --strict` (pydantic plugin) must pass; no blanket
+  `# type: ignore` or `# noqa` without a rule code and reason.
+- Settings: subclass `PlatformSettings`, prefix `<APP>_`, no `.env` loading in code.
+- Build the app with `papita.web.create_app()`; do not add middleware that duplicates
+  correlation ids, CORS, CSRF, body limits or security headers.
+- Use `async def` routes only when every call inside is async; otherwise plain `def`
+  (FastAPI runs it in a thread pool). Never call blocking I/O inside `async def`.
+- Time is timezone-aware UTC (`datetime.now(UTC)`); money is `Decimal` or integer minor
+  units, never `float`.
+- Raise domain errors; let the envelope handlers render them.
+- Logging: `logger = logging.getLogger(__name__)`; structured `extra={...}`; no f-strings
+  that interpolate secrets or full payloads.

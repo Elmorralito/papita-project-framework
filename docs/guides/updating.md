@@ -134,8 +134,34 @@ To roll back, revert the upgrade pull request, or redeploy the previous app tag 
   the patch, re-apply the behaviour through an extension point, and open a framework issue if
   none fits. See [Extend and customise](extending.md).
 
-## Later: the Copier template (planned)
+## The Copier template
 
-Once the template ships, `copier update --vcs-ref vX.Y.Z` will also update the files the
-template generated (workflow callers, chart skeleton, hygiene files). Answer its conflicts with
-the same rule: keep your app code, take the framework's plumbing.
+`copier update --vcs-ref vX.Y.Z` also updates the **plumbing** the template generated: workflow
+callers, Dockerfiles, the chart skeleton and overlays, deploy scripts, pre-commit, CODEOWNERS,
+Dependabot and the other hygiene files. Answer its conflicts with the same rule: keep your app
+code, take the framework's plumbing.
+
+The **starter code** is written once and then belongs to the app, so `copier update` never
+touches it (`_skip_if_exists` in `copier.yml`):
+
+- `backend/src/**`, `backend/tests/**` and `backend/README.md`
+- `frontend/src/**`, `frontend/public/**` and `frontend/index.html`
+- `compose.yaml` and `README.md`
+
+Changes to these files in a release are not applied for you. Read the release notes and
+[UPGRADING.md](../UPGRADING.md), then compare your files with a fresh render of the target tag,
+for example with the answers recorded in `.copier-answers.yml`:
+
+```bash
+copier copy --vcs-ref vX.Y.Z --data-file .copier-answers.yml \
+  --data framework_commit=<sha> gh:Elmorralito/papita-project-framework /tmp/render
+diff -ru backend/src /tmp/render/backend/src
+```
+
+The answers are kept in `.copier-answers.yml` and include `strictness` (`strict` or `lite`).
+Changing it later with `copier update --data strictness=lite` adds or removes the optional CI
+jobs (Trivy, hadolint, requirements check, docstring coverage) and the extra lint rules; the
+starter code is not rewritten.
+
+`framework_commit` is required: resolve it as shown in [step 1](#1-resolve-the-release-commit) and
+pass it with `--data framework_commit=<sha>` whenever you move to a new tag.

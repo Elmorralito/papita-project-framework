@@ -16,7 +16,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-MANIFEST_NAMES = ("pyproject.toml", "package.json", "Chart.yaml")
+MANIFEST_NAMES = ("pyproject.toml", "package.json", "Chart.yaml", "copier.yml")
 DEFAULT_EXCLUDES = (
     "examples/*",
     "template/*",
@@ -36,6 +36,9 @@ _TOML_TABLE = re.compile(r"^\s*\[([^\[\]]+)\]\s*(?:#.*)?$")
 _TOML_VERSION = re.compile(r'^(\s*version\s*=\s*)(["\'])([^"\']*)\2')
 _JSON_VERSION = re.compile(r'^([ \t]*)"version"(\s*:\s*)"([^"]*)"', re.MULTILINE)
 _CHART_FIELD = re.compile(r"^(version|appVersion):(\s*)([\"']?)([^\"'\s#]*)\3", re.MULTILINE)
+_COPIER_HEAD = re.compile(r"^framework_version:[ \t]*(?:#.*)?$", re.MULTILINE)
+_COPIER_TOP_KEY = re.compile(r"^\S", re.MULTILINE)
+_COPIER_DEFAULT = re.compile(r"^([ \t]+default:[ \t]*)([\"']?)([^\"'\s#]+)\2", re.MULTILINE)
 _JSON_DEPENDENCY = re.compile(
     r'^([ \t]*"(?P<name>[^"]+)"\s*:\s*")(?P<op>[\^~]?)(?P<version>\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)"',
     re.MULTILINE,
@@ -51,7 +54,7 @@ class Manifest:
     """One version-carrying file."""
 
     path: Path
-    kind: str  # "python" | "node" | "helm"
+    kind: str  # "python" | "node" | "helm" | "copier"
     version: str
 
     def display(self, root: Path) -> str:
@@ -132,10 +135,30 @@ def _chart_version(path: Path) -> str | None:
     return None
 
 
+def _copier_block(text: str) -> tuple[int, int] | None:
+    """Span of the ``framework_version`` top-level block (its indented lines), or None."""
+    head = _COPIER_HEAD.search(text)
+    if head is None:
+        return None
+    following = _COPIER_TOP_KEY.search(text, head.end())
+    return head.end(), following.start() if following else len(text)
+
+
+def _copier_version(path: Path) -> str | None:
+    """Default of the copier ``framework_version`` question; other questions are ignored."""
+    text = path.read_text(encoding="utf-8")
+    span = _copier_block(text)
+    if span is None:
+        return None
+    match = _COPIER_DEFAULT.search(text, *span)
+    return match[3] if match else None
+
+
 _READERS = {
     "pyproject.toml": ("python", _pyproject_version),
     "package.json": ("node", _package_json_version),
     "Chart.yaml": ("helm", _chart_version),
+    "copier.yml": ("copier", _copier_version),
 }
 
 
@@ -204,7 +227,16 @@ def _set_chart(text: str, version: str) -> str:
     return updated
 
 
-_WRITERS = {"python": _set_pyproject, "node": _set_package_json, "helm": _set_chart}
+def _set_copier(text: str, version: str) -> str:
+    span = _copier_block(text)
+    match = _COPIER_DEFAULT.search(text, *span) if span else None
+    if match is None:
+        raise VersionError("no framework_version default")
+    start, end = match.span(3)
+    return f"{text[:start]}{version}{text[end:]}"
+
+
+_WRITERS = {"python": _set_pyproject, "node": _set_package_json, "helm": _set_chart, "copier": _set_copier}
 
 
 def _lockstep_names(manifests: Sequence[Manifest]) -> frozenset[str]:

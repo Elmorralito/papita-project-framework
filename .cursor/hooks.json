@@ -1,0 +1,39 @@
+{
+  "version": 1,
+  "hooks": {
+    "sessionStart": [
+      {
+        "command": "python3 .cursor/hooks/papita_hooks.py session-start --harness cursor",
+        "timeout": 10
+      }
+    ],
+    "beforeReadFile": [
+      {
+        "command": "python3 .cursor/hooks/papita_hooks.py read-guard --harness cursor",
+        "timeout": 5,
+        "failClosed": true
+      }
+    ],
+    "beforeShellExecution": [
+      {
+        "command": "python3 .cursor/hooks/papita_hooks.py shell-gate --harness cursor",
+        "timeout": 5,
+        "failClosed": true
+      }
+    ],
+    "beforeMCPExecution": [
+      {
+        "command": "python3 .cursor/hooks/papita_hooks.py mcp-gate --harness cursor",
+        "timeout": 5,
+        "failClosed": true
+      }
+    ],
+    "postToolUse": [
+      {
+        "command": "python3 .cursor/hooks/papita_hooks.py post-edit --harness cursor",
+        "timeout": 10,
+        "matcher": "Write|Edit|StrReplace|MultiEdit"
+      }
+    ]
+  }
+}

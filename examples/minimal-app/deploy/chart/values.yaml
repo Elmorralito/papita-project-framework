@@ -1,0 +1,84 @@
+# Base values shared by every environment. Overlays: values.dev.yaml (lab, guarded deploy),
+# values.preprod.yaml and values.prod.yaml (GitOps), each with a values.<env>.image.yaml of
+# image pins that the release workflow rewrites. Everything not set here comes from the
+# papita-app-lib defaults (see its README in the framework repository).
+#
+# Secrets never go in values files. The ExternalSecret "app-runtime" provides the backend's
+# MINIMAL_APP_SESSION_SECRET from your secret store.
+environment: dev
+
+app:
+  clientId: minimal-app
+  partOf: minimal-app
+  clientLabelKey: papita.io/client
+
+image:
+  registry: ghcr.io
+  owner: example-org
+  pullPolicy: IfNotPresent
+
+imagePullSecrets:
+  - name: ghcr-pull
+
+hooks:
+  style: helm
+
+components:
+  api:
+    image:
+      name: minimal-app-api
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    args: [api]
+    port: 8000
+    probes:
+      startup: /health/live
+      readiness: /health/ready
+      liveness: /health/live
+    metrics:
+      enabled: true
+      port: 9100
+      path: /metrics
+    resources:
+      requests: { cpu: 50m, memory: 128Mi }
+      limits: { memory: 512Mi }
+    config:
+      MINIMAL_APP_LOG_LEVEL: INFO
+      MINIMAL_APP_LOG_JSON: "true"
+      # The backend knows local, ci, preprod and prod; the lab runs unhardened, like local.
+      MINIMAL_APP_ENVIRONMENT: local
+    envFromSecrets: [app-runtime]
+    networkPolicy:
+      ingressFrom: [ingress]
+      egress: [dns]
+
+externalSecrets:
+  enabled: true
+  store:
+    name: secret-store   # replace with your ClusterSecretStore name
+    kind: ClusterSecretStore
+  refreshInterval: 1h
+  secrets:
+    app-runtime:
+      remoteKey: /<org>/<cluster>/minimal-app/dev/runtime
+
+networkPolicy:
+  enabled: true
+  apiServerCidrs: [192.0.2.1/32]
+
+ingress:
+  enabled: true
+  className: nginx
+  host: minimal-app.example.internal
+  component: api
+  paths:
+    - path: /api
+      component: api
+    - path: /health
+      component: api
+  allowedSourceRanges: [192.0.2.0/24]
+
+metricsScrape:
+  enabled: true
+  scraperServiceAccount:
+    name: prometheus-scraper
+    namespace: monitoring

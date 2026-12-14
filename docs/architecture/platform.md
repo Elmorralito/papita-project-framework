@@ -2,7 +2,7 @@
 
 ## Containers (template recipes)
 
-> **Status: planned.** The container recipes below ship with the Copier template, which is not built yet. They describe the target design; no Dockerfiles exist in the repository today.
+> **Status: available in the Copier template.** Every generated app gets these recipes. The framework repository has no Dockerfile of its own; the example app's backend Dockerfile is generated ([`examples/minimal-app/`](../../examples/minimal-app/)). The framework's CI does not build these images.
 
 - **Backend:**
   - Two-stage `python:3.14-slim`, pinned by digest.
@@ -17,7 +17,7 @@
 
 ## Compose (local development)
 
-> **Status: planned.** Part of the Copier template; no Compose files exist yet.
+> **Status: available in the Copier template** (`compose.yaml`, rendered into every generated app). The framework repository has no Compose file of its own.
 
 - Ports are published on `127.0.0.1` only.
 - Postgres uses SCRAM auth with a dev password from `.env`. It never uses `trust`.
@@ -96,9 +96,9 @@ access: { rbac: { enabled: false, operators: [], viewers: [], allowSecrets: fals
 - `environment` must be `local`, `dev`, `ci`, `test`, `staging`, `preprod`, `prod` or `production`; `prod` and `production` turn on the production gate, and any other value fails the render.
 - Every component image needs `image.digest` (preferred) or an explicit immutable tag, in every environment; an empty tag or `latest` fails the render. `values.<env>.image.yaml` holds the GitOps pins.
 - Ingress for `/metrics` is never rendered. The metrics port is only reachable through the API service proxy.
-- `charts/papita-app-example/values.schema.json` is a strict schema (unknown keys, `latest` and malformed digests are rejected) that app charts can copy. Generating it from the Copier template is planned.
+- `charts/papita-app-example/values.schema.json` is a strict schema (unknown keys, `latest` and malformed digests are rejected) that app charts can copy. The Copier template ships a copy, and the template drift job fails when the two are not byte-identical.
 - Every scalar the library writes into a manifest is quoted, and names, label keys and values, enums and quantities must match their Kubernetes format, so a value cannot inject YAML even when an app chart has no schema.
-- **Tests:** `charts/papita-app-lib/tests/render-check.sh` runs `helm lint --strict` and `helm template` for every overlay of the example chart, plus negative and positive cases. **Planned:** kubeconform in strict mode and checkov with no baseline in CI (the library itself must pass cleanly).
+- **Tests:** `charts/papita-app-lib/tests/render-check.sh` runs `helm lint --strict` and `helm template` for every overlay of the example chart, plus negative and positive cases. kubeconform in strict mode runs in CI through `reusable-helm-check`. **Planned:** checkov with no baseline in CI (the library itself must pass cleanly).
 
 ## Cluster contract
 
@@ -122,7 +122,7 @@ template fork.
 
 ### Artifacts the app repo owns
 
-- `.papita/helm.yaml` (`HelmDeployRequest`): the template (planned) generates it with placeholders; `client_id`, `namespace` and `release` must match the app registry in your GitOps repository, and `chart.path` must be under `deploy/`.
+- `.papita/helm.yaml` (`HelmDeployRequest`): the template generates it with placeholders; `client_id`, `namespace` and `release` must match the app registry in your GitOps repository, and `chart.path` must be under `deploy/`.
 - `.papita/iac.yaml` (`WorkloadRequest`): optional, used to request PVE guests.
 - `deploy/chart/values.<env>.image.yaml`: GitOps image pins, never `latest`.
 - Observability: JSON logs to stdout, `/metrics` through the API proxy, alert rules in `deploy/observability/rules/*.yml` (labels `severity` and `plane`), and a Grafana dashboard JSON whose datasource UID is a template variable.
@@ -149,7 +149,7 @@ template fork.
 
 ## Guarded local deploy
 
-> **Status: planned.** The script ships with the Copier template, which is not built yet.
+> **Status: available in the Copier template** (`deploy/scripts/papita-deploy.sh`, rendered into every generated app).
 
 `deploy/scripts/papita-deploy.sh` deploys to a non-production environment from a developer machine. It:
 
