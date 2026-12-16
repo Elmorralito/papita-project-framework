@@ -2,6 +2,8 @@ export const BRIDGE_CHANNEL = "papita-cli-bridge:v1";
 export const NATIVE_HOST_NAME = "com.papita.cli_bridge";
 export const STORAGE_KEY = "approvedOrigins";
 export const CONSENT_TTL_MS = 8 * 60 * 60 * 1000;
+/** After a denial, a page cannot reopen the consent window for the same (origin, cli) for this long. */
+export const DENIAL_COOLDOWN_MS = 60 * 1000;
 export const MAX_PROMPT_BYTES = 16 * 1024;
 export const REQUEST_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
 export const MODEL_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
@@ -117,6 +119,25 @@ function hasAnyConsentForOrigin(consents, origin, now) {
   );
 }
 
+/**
+ * Mirrors a consent change into the native host, which is the authority for `run`. Resolves
+ * `{ ok: false }` when the host refuses or cannot be reached, so the caller can keep local state
+ * unchanged.
+ */
+async function syncNativeConsent(deps, action, origin, cli) {
+  const payload = cli === undefined ? { action, origin } : { action, origin, cli };
+  try {
+    const response = await deps.sendNative({ ...payload, requestId: "consent-sync" });
+    return { ok: Boolean(response?.ok) };
+  } catch {
+    return { ok: false };
+  }
+}
+
+function consentSyncFailure() {
+  return { ok: false, error: { code: "CLI_FAILED", message: "The local CLI bridge could not update consent." } };
+}
+
 function isValidPromptValue(prompt) {
   if (typeof prompt !== "string" || prompt.trim() === "") return false;
   if (prompt.includes("\u0000")) return false;
@@ -144,19 +165,26 @@ export async function handleBridgeMessage(message, sender, deps) {
       const entry = deps.pendingConsents.get(consentId);
       if (!entry || typeof entry.resolve !== "function") return { ok: false };
       deps.pendingConsents.delete(consentId);
-      const granted = Boolean(message.granted);
-      if (granted) {
-        const current = pruneConsents(await deps.storageGet(), now);
-        current[consentStorageKey(entry.origin, entry.cli)] = {
-          origin: entry.origin,
-          cli: entry.cli,
-          granted: true,
-          grantedAt: now,
-          expiresAt: now + CONSENT_TTL_MS,
-        };
-        await deps.storageSet(current);
+      if (!message.granted) {
+        entry.resolve({ granted: false });
+        return { ok: true };
       }
-      entry.resolve({ granted });
+      // Approval only counts once the native host (the authority for `run`) has recorded it.
+      const synced = await syncNativeConsent(deps, "consent_grant", entry.origin, entry.cli);
+      if (!synced.ok) {
+        entry.resolve({ granted: false });
+        return { ok: true };
+      }
+      const current = pruneConsents(await deps.storageGet(), now);
+      current[consentStorageKey(entry.origin, entry.cli)] = {
+        origin: entry.origin,
+        cli: entry.cli,
+        granted: true,
+        grantedAt: now,
+        expiresAt: now + CONSENT_TTL_MS,
+      };
+      await deps.storageSet(current);
+      entry.resolve({ granted: true });
       return { ok: true };
     }
 
@@ -177,18 +205,18 @@ export async function handleBridgeMessage(message, sender, deps) {
 
     const current = pruneConsents(await deps.storageGet(), now);
     const parsedKey = typeof message.key === "string" ? parseConsentStorageKey(message.key) : null;
+    const targetOrigin = parsedKey ? parsedKey.origin : normalizeCanonicalOrigin(message.origin);
+    if (!targetOrigin) return { ok: true };
+    const synced = await syncNativeConsent(deps, "consent_revoke", targetOrigin, parsedKey?.cli);
+    if (!synced.ok) return consentSyncFailure();
     if (parsedKey) {
       delete current[parsedKey.key];
-      await deps.storageSet(current);
     } else {
-      const targetOrigin = normalizeCanonicalOrigin(message.origin);
-      if (targetOrigin) {
-        for (const [key, entry] of Object.entries(current)) {
-          if (entry.origin === targetOrigin) delete current[key];
-        }
-        await deps.storageSet(current);
+      for (const [key, entry] of Object.entries(current)) {
+        if (entry.origin === targetOrigin) delete current[key];
       }
     }
+    await deps.storageSet(current);
     return { ok: true };
   }
 
@@ -238,10 +266,16 @@ export async function handleBridgeMessage(message, sender, deps) {
     if (!isCliKey(cli)) {
       return { ok: false, error: { code: "BAD_REQUEST", message: "The request was not valid." } };
     }
-    if (hasConsentForOriginCli(consents, origin, cli, now) && !payload.forcePrompt) {
+    if (hasConsentForOriginCli(consents, origin, cli, now)) {
       return { ok: true, granted: true };
     }
     const inflightKey = consentStorageKey(origin, cli);
+    // Pages cannot reopen the consent window straight after a denial (no forcePrompt bypass).
+    const cooldownUntil = deps.denials?.get(inflightKey);
+    if (cooldownUntil !== undefined) {
+      if (deps.now() < cooldownUntil) return { ok: true, granted: false };
+      deps.denials?.delete(inflightKey);
+    }
     const existing = deps.inflightPrompts?.get(inflightKey);
     if (existing) {
       const pendingDecision = await existing;
@@ -251,7 +285,9 @@ export async function handleBridgeMessage(message, sender, deps) {
     deps.inflightPrompts?.set(inflightKey, promptPromise);
     try {
       const decision = await promptPromise;
-      return { ok: true, granted: Boolean(decision?.granted) };
+      const granted = Boolean(decision?.granted);
+      if (!granted) deps.denials?.set(inflightKey, deps.now() + DENIAL_COOLDOWN_MS);
+      return { ok: true, granted };
     } finally {
       deps.inflightPrompts?.delete(inflightKey);
     }
@@ -259,10 +295,12 @@ export async function handleBridgeMessage(message, sender, deps) {
 
   if (action === "revoke_permission") {
     const cli = payload.cli;
+    if (cli !== undefined && !isCliKey(cli)) {
+      return { ok: false, error: { code: "BAD_REQUEST", message: "The request was not valid." } };
+    }
+    const synced = await syncNativeConsent(deps, "consent_revoke", origin, cli);
+    if (!synced.ok) return consentSyncFailure();
     if (cli !== undefined) {
-      if (!isCliKey(cli)) {
-        return { ok: false, error: { code: "BAD_REQUEST", message: "The request was not valid." } };
-      }
       delete consents[consentStorageKey(origin, cli)];
     } else {
       for (const [key, entry] of Object.entries(consents)) {

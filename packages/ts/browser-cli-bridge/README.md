@@ -72,7 +72,7 @@ Health probe:
 
 Responses are `{ "requestId": "h-1", "ok": true, "clis": [{ "cli": "claude", "ready": true }, …] }`.
 
-The MV3 extension lives under `extension/` (`manifest.json`, `content.js`, `background.js`, `shared.js`, `consent.html`, `consent.js`, `popup.html`, `popup.js`). It enforces `sender.id === chrome.runtime.id`, derives `origin` solely from `sender.origin` / `sender.tab.url` (never from page or content-script message bodies), gates internal popup/consent actions on extension-owned senders, and stores 8-hour per-origin consent after explicit user risk acknowledgement.
+The MV3 extension lives under `extension/` (`manifest.json`, `content.js`, `background.js`, `shared.js`, `consent.html`, `consent.js`, `popup.html`, `popup.js`). It enforces `sender.id === chrome.runtime.id`, derives `origin` solely from `sender.origin` / `sender.tab.url` (never from page or content-script message bodies), gates internal popup/consent actions on extension-owned senders, and asks for explicit user risk acknowledgement. An approval is stored in the extension only after the native host records it with `consent_grant` (so the operator allowlist and `enabledClis` still apply); a revoke is applied to the host first. Page requests ignore any `forcePrompt` flag, and a denial starts a 60-second per-origin cooldown (in-memory, so it resets if the service worker restarts).
 
 ## Not included
 

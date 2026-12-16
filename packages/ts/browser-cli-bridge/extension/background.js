@@ -5,6 +5,11 @@ import { NATIVE_HOST_NAME, STORAGE_KEY, createNativePortTransport, handleBridgeM
 const pendingConsents = new Map();
 /** In-flight consent prompts deduplicated by origin|cli across async storage lookups. */
 const inflightPrompts = new Map();
+/**
+ * Denial cooldowns keyed by origin|cli. In-memory only: MV3 may restart the service worker, which resets
+ * the cooldown (the consent prompt itself still needs a user click, so this is a rate limit, not a lock).
+ */
+const denials = new Map();
 
 const { sendNative } = createNativePortTransport({
   connectNative: () => chrome.runtime.connectNative(NATIVE_HOST_NAME),
@@ -75,6 +80,7 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
     openConsentPrompt,
     pendingConsents,
     inflightPrompts,
+    denials,
   })
     .then(sendResponse)
     .catch(() => {

@@ -4,6 +4,7 @@ export const BRIDGE_CHANNEL: "papita-cli-bridge:v1";
 export const NATIVE_HOST_NAME: "com.papita.cli_bridge";
 export const STORAGE_KEY: "approvedOrigins";
 export const CONSENT_TTL_MS: number;
+export const DENIAL_COOLDOWN_MS: number;
 export const MAX_PROMPT_BYTES: number;
 export const REQUEST_ID_PATTERN: RegExp;
 export const MODEL_PATTERN: RegExp;
@@ -50,6 +51,8 @@ export interface BridgeMessageDeps {
   readonly openConsentPrompt: (origin: string, cli: CliName) => Promise<{ readonly granted: boolean }>;
   readonly pendingConsents: Map<string, PendingConsentEntry>;
   readonly inflightPrompts?: Map<string, Promise<{ readonly granted: boolean }>>;
+  /** Per (origin, cli) key: epoch ms until which page requests are refused after a denial. */
+  readonly denials?: Map<string, number>;
 }
 
 export interface NativePortLike {
