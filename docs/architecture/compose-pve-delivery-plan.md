@@ -12,6 +12,53 @@ Placeholder key:
 - `vm:CP`, `vm:W1`, `vm:W2`: the K8s control-plane and worker VMs.
 - `PIGGIES_PROD`, `PIGGIES_PREPROD`, `SMA_PROD`: Hatchet tenants and the guests or environments named after them.
 
+## Research state (2026-12-16)
+
+Nothing in this plan is implemented yet; every work item below is `pending`. The research behind it
+is in three states.
+
+### Verified (read-only)
+
+- **Cluster and NAS:** a read-only check through the Proxmox VE and TrueNAS MCP servers on
+  2026-12-16, re-verified about 21:50 UTC. Findings are in section 14.1: node membership and quorum,
+  HA resource state, guest disk placement, pool layout and disk health, scrub and SMART history,
+  NFS exports and clients, and the MCP tool gaps.
+- **Hatchet behaviour outside K8s:** checked against the Hatchet docs on 2026-12-16 (section 17.1):
+  addressing and token re-issue, the TLS default, cron skip semantics, worker heartbeats and drain,
+  the UTC startup guard, and tenant limits.
+- **Current lab tooling:** a review of papita-proxmox-lab (section 16.1). There is no committed
+  sleep/wake schedule, and the runbook's vote and router assumptions are out of date.
+
+### Decided
+
+- Push-model CD through the self-hosted runner and a guest-side reconcile; Helm stays opt-in as
+  `deploy_target=helm` ("Decisions (locked)").
+- node-2 stays as a 4th node, so the nightly partial shutdown keeps a core pair awake. The sleep is
+  suspended until gate G0 passes (section 16.2).
+- C17, option A: Piggies preprod gets a guest-local Hatchet; prod tenants share CT-HATCHET behind
+  Caddy TLS (section 17.4).
+- NAS tier 1 is approved, plus a small LAN replication box; the UPS work is NUT configuration only
+  (section 14.3).
+- The `papita.jobs.hatchet` plaintext rule for Compose service names is deferred to the P0 work
+  (section 17.6).
+
+### Open
+
+- **Decisions:** C2 (one prod guest or 2x active/active), C5 (prod as LXC or QEMU VM) and C6 (relay
+  with two upstreams), all before P1 guest provisioning.
+- **Still to verify on the live lab:**
+  - QDevice votes after node-2's join (`pvecm status`, step 5b);
+  - node-2's ring0 address mismatch and its failing `apt-get update`;
+  - why node-3 missed its wake;
+  - the boot pool layout, where the system dataset lives, and whether `sde` and `sdb` are
+    physically external;
+  - the uncommitted live sleep/wake cron;
+  - where save-ma-money's database lives today (P2 step 19).
+- **Hatchet preflight** (section 17.2): engine version, database timezone, message-queue kind,
+  keyset location and the limits flag.
+- **Not measured yet:** the capacity, latency, availability and energy figures in sections 11 and
+  16.7 are estimates. The 7-day baseline (P-1 step 5) has not started.
+
 ## Work items
 
 | ID | Item | Status |
