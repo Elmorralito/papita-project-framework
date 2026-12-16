@@ -11,7 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CONFIG_FILE, ensureRunDir, grantConsent, resolveConfigDir, revokeConsent } from "./store.js";
-import { isExtraEnvName, normalizeOrigin, parseOriginAllowlist } from "./policy.js";
+import { type CliName, isCliName, isExtraEnvName, normalizeOrigin, parseOriginAllowlist } from "./policy.js";
 
 export const HOST_NAME = "com.papita.cli_bridge";
 const EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
@@ -25,6 +25,7 @@ export interface InstallOptions {
   readonly configDir: string;
   readonly extensionId: string;
   readonly origins: readonly string[];
+  readonly enabledClis?: readonly CliName[];
   readonly extraEnv?: readonly string[];
   readonly browsers?: readonly BrowserName[];
   readonly nodePath: string;
@@ -86,6 +87,13 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
   for (const name of extraEnv) {
     if (!isExtraEnvName(name)) throw new TypeError(`extra env name is not allowed: ${name}`);
   }
+  let enabledClis: CliName[] | undefined;
+  if (options.enabledClis !== undefined) {
+    for (const cli of options.enabledClis) {
+      if (!isCliName(cli)) throw new TypeError(`unknown cli: ${String(cli)}`);
+    }
+    enabledClis = [...new Set(options.enabledClis)].sort();
+  }
   assertSafePath("node path", options.nodePath);
   assertSafePath("host entry", options.hostEntry);
   const browsers = options.browsers ?? ["chrome"];
@@ -97,7 +105,11 @@ export async function install(options: InstallOptions): Promise<InstallResult> {
   await mkdir(options.configDir, { recursive: true, mode: 0o700 });
   await ensureRunDir(options.configDir);
   const configPath = join(options.configDir, CONFIG_FILE);
-  await writeFile(configPath, `${JSON.stringify({ allowedOrigins, extraEnv }, null, 2)}\n`, { mode: 0o600 });
+  const configPayload =
+    enabledClis === undefined
+      ? { allowedOrigins, extraEnv }
+      : { allowedOrigins, enabledClis, extraEnv };
+  await writeFile(configPath, `${JSON.stringify(configPayload, null, 2)}\n`, { mode: 0o600 });
   await chmod(configPath, 0o600);
 
   const binDir = join(options.configDir, "bin");
@@ -159,18 +171,25 @@ async function runConsent(argv: readonly string[], configDir: string): Promise<v
   const [action, origin] = argv;
   const canonical = normalizeOrigin(origin);
   if (canonical === null) throw new TypeError("consent needs an exact origin such as https://app.example.com");
+  const { flags } = parseArgs(argv.slice(2));
+  const rawCli = single(flags, "cli");
+  let cli: CliName | undefined;
+  if (rawCli !== undefined) {
+    if (!isCliName(rawCli)) throw new TypeError(`unknown cli: ${rawCli}`);
+    cli = rawCli;
+  }
   if (action === "revoke") {
-    await revokeConsent(configDir, canonical);
-    console.log(`consent revoked for ${canonical}`);
+    await revokeConsent(configDir, canonical, cli);
+    console.log(`consent revoked for ${canonical}${cli ? ` (${cli})` : ""}`);
     return;
   }
-  if (action !== "grant") throw new TypeError("usage: consent grant|revoke <origin> [--ttl-hours N]");
-  const ttlHours = Number(single(parseArgs(argv.slice(2)).flags, "ttl-hours") ?? 8);
+  if (action !== "grant") throw new TypeError("usage: consent grant|revoke <origin> [--cli claude|codex|cursor] [--ttl-hours N]");
+  const ttlHours = Number(single(flags, "ttl-hours") ?? 8);
   if (!Number.isFinite(ttlHours) || ttlHours <= 0 || ttlHours > 24) {
     throw new RangeError("--ttl-hours must be between 0 and 24");
   }
-  await grantConsent(configDir, canonical, Date.now(), ttlHours * 60 * 60 * 1000);
-  console.log(`consent granted for ${canonical} for ${ttlHours} hour(s)`);
+  await grantConsent(configDir, canonical, Date.now(), ttlHours * 60 * 60 * 1000, cli ?? "claude");
+  console.log(`consent granted for ${canonical} (${cli ?? "claude"}) for ${ttlHours} hour(s)`);
 }
 
 /** CLI entry: `install` (default) or `consent grant|revoke`. Exits non-zero on any error. */
@@ -187,11 +206,13 @@ export async function main(argv: readonly string[]): Promise<number> {
       return 0;
     }
     const { flags } = parseArgs(argv);
+    const rawEnabledClis = flags["enable-cli"];
     const result = await install({
       home,
       configDir,
       extensionId: single(flags, "extension-id") ?? "",
       origins: flags["origin"] ?? [],
+      ...(rawEnabledClis ? { enabledClis: rawEnabledClis as CliName[] } : {}),
       extraEnv: flags["extra-env"] ?? [],
       browsers: (flags["browser"] ?? ["chrome"]).map(parseBrowser),
       nodePath: single(flags, "node") ?? process.execPath,

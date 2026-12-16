@@ -8,7 +8,15 @@ import { chmod, mkdir, readFile, rename, stat, writeFile } from "node:fs/promise
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { LIMITS, isExtraEnvName, normalizeOrigin, parseOriginAllowlist } from "./policy.js";
+import {
+  type CliName,
+  DEFAULT_ENABLED_CLIS,
+  LIMITS,
+  isCliName,
+  isExtraEnvName,
+  normalizeOrigin,
+  parseOriginAllowlist,
+} from "./policy.js";
 
 export const CONFIG_FILE = "config.json";
 export const CONSENT_FILE = "consent.json";
@@ -17,6 +25,7 @@ export const RUN_DIR = "run";
 export interface BridgeConfig {
   readonly configDir: string;
   readonly allowedOrigins: ReadonlySet<string>;
+  readonly enabledClis: ReadonlySet<CliName>;
   readonly extraEnv: readonly string[];
 }
 
@@ -44,7 +53,8 @@ async function readJsonIfSafe(path: string): Promise<unknown> {
 
 /**
  * Loads the config. A missing or invalid file yields an empty allowlist, so every origin is denied
- * until the operator writes one.
+ * until the operator writes one. Only `claude` is enabled unless `enabledClis` explicitly opts in
+ * additional entries from `CLI_TABLE`.
  */
 export async function loadConfig(configDir: string): Promise<BridgeConfig> {
   const raw = await readJsonIfSafe(join(configDir, CONFIG_FILE));
@@ -55,20 +65,46 @@ export async function loadConfig(configDir: string): Promise<BridgeConfig> {
   } catch {
     allowedOrigins = new Set<string>();
   }
+
+  let enabledClis: ReadonlySet<CliName>;
+  if (isRecord(raw) && raw["enabledClis"] !== undefined) {
+    if (Array.isArray(raw["enabledClis"]) && raw["enabledClis"].every(isCliName)) {
+      enabledClis = new Set<CliName>(raw["enabledClis"]);
+    } else {
+      enabledClis = new Set<CliName>();
+    }
+  } else {
+    enabledClis = new Set<CliName>(DEFAULT_ENABLED_CLIS);
+  }
+
   const extras = isRecord(raw) && Array.isArray(raw["extraEnv"]) ? raw["extraEnv"] : [];
   const extraEnv = extras.filter(isExtraEnvName);
-  return { configDir, allowedOrigins, extraEnv };
+  return { configDir, allowedOrigins, enabledClis, extraEnv };
 }
 
-/** Consent expiry per canonical origin, in epoch milliseconds. */
+/** Consent key for an `(origin, cli)` pair. */
+export function consentKey(origin: string, cli: CliName): string {
+  return `${origin}|${cli}`;
+}
+
+function parseConsentEntryKey(rawKey: string): string | null {
+  const sep = rawKey.indexOf("|");
+  if (sep < 0) return normalizeOrigin(rawKey);
+  const origin = normalizeOrigin(rawKey.slice(0, sep));
+  const cli = rawKey.slice(sep + 1);
+  if (origin === null || !isCliName(cli)) return null;
+  return consentKey(origin, cli);
+}
+
+/** Consent expiry per canonical origin or `(origin, cli)` pair, in epoch milliseconds. */
 export type ConsentMap = Readonly<Record<string, number>>;
 
 export async function readConsents(configDir: string): Promise<ConsentMap> {
   const raw = await readJsonIfSafe(join(configDir, CONSENT_FILE));
   if (!isRecord(raw)) return {};
   const consents: Record<string, number> = {};
-  for (const [origin, expiresAt] of Object.entries(raw)) {
-    const canonical = normalizeOrigin(origin);
+  for (const [rawKey, expiresAt] of Object.entries(raw)) {
+    const canonical = parseConsentEntryKey(rawKey);
     if (canonical !== null && typeof expiresAt === "number" && Number.isFinite(expiresAt)) {
       consents[canonical] = expiresAt;
     }
@@ -76,9 +112,19 @@ export async function readConsents(configDir: string): Promise<ConsentMap> {
   return consents;
 }
 
-export function hasActiveConsent(consents: ConsentMap, origin: string, now: number): boolean {
-  const expiresAt = consents[origin];
-  return expiresAt !== undefined && expiresAt > now;
+export function hasActiveConsent(
+  consents: ConsentMap,
+  origin: string,
+  now: number,
+  cli: CliName = "claude",
+): boolean {
+  const scoped = consents[consentKey(origin, cli)];
+  if (scoped !== undefined && scoped > now) return true;
+  if (cli === "claude") {
+    const legacy = consents[origin];
+    return legacy !== undefined && legacy > now;
+  }
+  return false;
 }
 
 async function writeConsents(configDir: string, consents: ConsentMap): Promise<void> {
@@ -90,20 +136,33 @@ async function writeConsents(configDir: string, consents: ConsentMap): Promise<v
   await rename(temp, target);
 }
 
-/** Grants consent for `origin` until `now + ttlMs`. The origin must already be canonical. */
+/** Grants consent for `origin` (optionally scoped to `cli`) until `now + ttlMs`. */
 export async function grantConsent(
   configDir: string,
   origin: string,
   now: number,
   ttlMs: number = LIMITS.consentTtlMs,
+  cli?: CliName,
 ): Promise<void> {
   if (normalizeOrigin(origin) === null) throw new TypeError("consent requires an exact origin");
-  const consents = { ...(await readConsents(configDir)), [origin]: now + ttlMs };
+  if (cli !== undefined && !isCliName(cli)) throw new TypeError(`unknown cli: ${String(cli)}`);
+  const key = cli === undefined ? origin : consentKey(origin, cli);
+  const consents = { ...(await readConsents(configDir)), [key]: now + ttlMs };
   await writeConsents(configDir, consents);
 }
 
-export async function revokeConsent(configDir: string, origin: string): Promise<void> {
-  const { [origin]: _removed, ...rest } = await readConsents(configDir);
+export async function revokeConsent(configDir: string, origin: string, cli?: CliName): Promise<void> {
+  const current = await readConsents(configDir);
+  if (cli !== undefined) {
+    const { [consentKey(origin, cli)]: _removed, ...rest } = current;
+    await writeConsents(configDir, rest);
+    return;
+  }
+  const rest: Record<string, number> = {};
+  const prefix = `${origin}|`;
+  for (const [key, value] of Object.entries(current)) {
+    if (key !== origin && !key.startsWith(prefix)) rest[key] = value;
+  }
   await writeConsents(configDir, rest);
 }
 

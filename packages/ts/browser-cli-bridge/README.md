@@ -13,10 +13,10 @@ non-agentic mode and return its text output.
 | Rule | Where |
 | --- | --- |
 | Origin is exact `scheme://host[:port]`; wildcards, paths, credentials and default-port spellings are rejected | `normalizeOrigin` |
-| Only allowlisted origins are served (config `allowedOrigins`) | `handleBody` |
-| Each origin needs consent that expires (default 8 hours, max 24 via the installer) | `hasActiveConsent`, `grantConsent` |
-| CLIs come from a fixed table; `claude` runs with `-p --tools "" --no-session-persistence` | `CLI_TABLE` |
-| Prompt goes after `--`; the model is `--model=<value>` and must match `^[A-Za-z0-9._:-]{1,64}$` | `CLI_TABLE.claude.buildArgs`, `validateRunRequest` |
+| Only allowlisted origins and operator-enabled CLIs (`enabledClis`, default `["claude"]`) are served | `handleBody`, `loadConfig` |
+| Each `(origin, cli)` pair needs consent that expires (default 8 hours, max 24 via the installer) | `hasActiveConsent`, `grantConsent`, `shared.js` |
+| CLIs come from a fixed table: `claude` (`-p --tools "" --strict-mcp-config --no-session-persistence`, no tools/MCP), plus opt-in `codex` (`--ask-for-approval never exec --sandbox read-only --ephemeral`) and opt-in `cursor` (`agent -p --mode=ask --sandbox enabled`) which can read local files in read-only mode | `CLI_TABLE` |
+| Prompt goes after `--`; the model is `--model=<value>` and must match `^[A-Za-z0-9._:-]{1,64}$` | `CLI_TABLE.*.buildArgs`, `validateRunRequest` |
 | Child environment is an allowlist (`PATH`, `HOME`, `LANG`, `TERM`, the CLI's config names, operator extras) | `buildChildEnv` |
 | No shell; cwd is an empty owner-only run directory | `runCli` |
 | 90-second timeout, 64 KiB output cap, 16 KiB prompt cap, 128 KiB inbound frame cap | `LIMITS` |
@@ -31,9 +31,11 @@ Get the extension id from `chrome://extensions` (32 letters a to p), then:
 
 ```sh
 pnpm add -D "@papita/browser-cli-bridge@github:Elmorralito/papita-project-framework#vX.Y.Z&path:/packages/ts/browser-cli-bridge"
-npx papita-cli-bridge-install --extension-id <32-char-id> --origin https://app.example.com --origin http://localhost:5173
-npx papita-cli-bridge-install consent grant https://app.example.com --ttl-hours 8
+npx papita-cli-bridge-install --extension-id <32-char-id> --origin http://localhost:5173 --origin http://127.0.0.1:5173
+npx papita-cli-bridge-install consent grant http://localhost:5173 --ttl-hours 8
 ```
+
+(Any other allowlisted origin such as `https://app.example.com` also requires matching `content_scripts.matches` in the extension manifest.)
 
 The installer writes:
 
@@ -43,14 +45,18 @@ The installer writes:
 
 Re-running the installer replaces the config with the options you pass. Pass every origin each time.
 
+`--enable-cli <claude|codex|cursor>` opts in additional CLIs beyond `claude` (repeatable). `codex` and `cursor` are disabled by default.
+
 `--extra-env NAME` forwards one environment variable from the browser's parent environment to the CLI
 (for example `ANTHROPIC_API_KEY` for API-key auth). Nothing sensitive is forwarded by default.
 
-To revoke a site: `papita-cli-bridge-install consent revoke <origin>`.
+To grant or revoke consent for a specific CLI: `papita-cli-bridge-install consent grant <origin> [--cli claude|codex|cursor] --ttl-hours 8` and `papita-cli-bridge-install consent revoke <origin> [--cli claude|codex|cursor]`.
 
 ## Protocol
 
 Chrome Native Messaging frames: a 4-byte little-endian length, then UTF-8 JSON.
+
+Run request (`action: "run"` optional):
 
 ```json
 { "requestId": "r-1", "origin": "https://app.example.com", "cli": "claude", "model": "sonnet", "prompt": "…" }
@@ -58,16 +64,19 @@ Chrome Native Messaging frames: a 4-byte little-endian length, then UTF-8 JSON.
 
 Responses are `{ "requestId", "ok": true, "output" }` or `{ "requestId", "ok": false, "error": { "code", "message" } }`.
 
-The extension must set `origin` from `sender.origin` (not from the page's message) and must check
-`sender.id` itself. The host trusts only what Chrome allows through the manifest's `allowed_origins`.
+Health probe:
 
-## Not included yet
+```json
+{ "action": "health", "requestId": "h-1" }
+```
 
-- The MV3 extension (content script, background worker, consent popup). This package is the host
-  and the policy only. Until the extension exists, the host can be exercised with any Native Messaging
-  client that sends the envelope above.
-- CLIs other than `claude`. Add an entry to `CLI_TABLE` only after checking its non-agentic flags
-  against the installed version's `--help`.
+Responses are `{ "requestId": "h-1", "ok": true, "clis": [{ "cli": "claude", "ready": true }, …] }`.
+
+The MV3 extension lives under `extension/` (`manifest.json`, `content.js`, `background.js`, `shared.js`, `consent.html`, `consent.js`, `popup.html`, `popup.js`). It enforces `sender.id === chrome.runtime.id`, derives `origin` solely from `sender.origin` / `sender.tab.url` (never from page or content-script message bodies), gates internal popup/consent actions on extension-owned senders, and stores 8-hour per-origin consent after explicit user risk acknowledgement.
+
+## Not included
+
+- Unverified CLIs without documented non-agentic/sandbox flags. Add an entry to `CLI_TABLE` only after checking its flags against the installed version's `--help` or vendor reference.
 - Windows.
 
 ## Development

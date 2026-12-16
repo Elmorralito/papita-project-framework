@@ -4,6 +4,9 @@
  */
 
 import { spawn } from "node:child_process";
+import { constants } from "node:fs";
+import { access, stat } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 
 import { LIMITS } from "./policy.js";
 
@@ -44,8 +47,19 @@ export function runCli(options: RunOptions): Promise<RunResult> {
 
     const stopChild = (child: ReturnType<typeof spawn>, result: RunResult): void => {
       finish(result);
-      child.kill("SIGTERM");
-      killTimer = setTimeout(() => child.kill("SIGKILL"), KILL_GRACE_MS);
+      const sendSignal = (sig: NodeJS.Signals): void => {
+        if (process.platform !== "win32" && child.pid !== undefined) {
+          try {
+            process.kill(-child.pid, sig);
+            return;
+          } catch {
+            // fall through to direct child signal
+          }
+        }
+        child.kill(sig);
+      };
+      sendSignal("SIGTERM");
+      killTimer = setTimeout(() => sendSignal("SIGKILL"), KILL_GRACE_MS);
       killTimer.unref();
     };
 
@@ -55,6 +69,7 @@ export function runCli(options: RunOptions): Promise<RunResult> {
         cwd: options.cwd,
         env: { ...options.env },
         shell: false,
+        detached: process.platform !== "win32",
         stdio: ["ignore", "pipe", "pipe"],
         windowsHide: true,
       });
@@ -90,4 +105,31 @@ export function runCli(options: RunOptions): Promise<RunResult> {
       finish({ ok: true, output });
     });
   });
+}
+
+/** Checks whether `binary` resolves to an executable regular file on `pathValue` without spawning it. */
+export async function isBinaryOnPath(binary: string, pathValue: string | undefined): Promise<boolean> {
+  if (
+    binary === "" ||
+    binary.includes("/") ||
+    binary.includes("\\") ||
+    binary.includes("\u0000") ||
+    pathValue === undefined ||
+    pathValue === ""
+  ) {
+    return false;
+  }
+  for (const dir of pathValue.split(delimiter)) {
+    if (dir === "") continue;
+    const candidate = join(dir, binary);
+    try {
+      const info = await stat(candidate);
+      if (!info.isFile()) continue;
+      await access(candidate, constants.X_OK);
+      return true;
+    } catch {
+      // keep searching PATH entries
+    }
+  }
+  return false;
 }

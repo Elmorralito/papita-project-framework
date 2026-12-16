@@ -4,14 +4,24 @@
  * agentic CLI runs per host process.
  */
 
-import { CLI_TABLE, buildChildEnv, type RateLimiter, type RunRequest, validateRunRequest } from "./policy.js";
+import {
+  CLI_NAMES,
+  CLI_TABLE,
+  type CliName,
+  buildChildEnv,
+  type RateLimiter,
+  type RunRequest,
+  validateHealthRequest,
+  validateRunRequest,
+} from "./policy.js";
 import { encodeFrame, FrameDecoder } from "./framing.js";
 import { type BridgeConfig, hasActiveConsent, readConsents } from "./store.js";
-import { type RunOptions, type RunResult, runCli } from "./runner.js";
+import { type RunOptions, type RunResult, isBinaryOnPath, runCli } from "./runner.js";
 
 export type HostErrorCode =
   | "BAD_REQUEST"
   | "ORIGIN_NOT_ALLOWED"
+  | "CLI_NOT_ENABLED"
   | "CONSENT_REQUIRED"
   | "RATE_LIMITED"
   | "CLI_NOT_FOUND"
@@ -24,6 +34,7 @@ export type HostErrorCode =
 export const HOST_ERROR_MESSAGES: Readonly<Record<HostErrorCode, string>> = Object.freeze({
   BAD_REQUEST: "The request was not valid.",
   ORIGIN_NOT_ALLOWED: "This site is not allowed to use the bridge.",
+  CLI_NOT_ENABLED: "This CLI is not enabled in the bridge configuration.",
   CONSENT_REQUIRED: "Consent is required or has expired for this site.",
   RATE_LIMITED: "Too many requests from this site. Try again shortly.",
   CLI_NOT_FOUND: "The requested CLI is not installed.",
@@ -33,8 +44,14 @@ export const HOST_ERROR_MESSAGES: Readonly<Record<HostErrorCode, string>> = Obje
   FRAME_TOO_LARGE: "The request was too large.",
 });
 
+export interface CliStatus {
+  readonly cli: CliName;
+  readonly ready: boolean;
+}
+
 export type HostResponse =
   | { readonly requestId: string; readonly ok: true; readonly output: string }
+  | { readonly requestId: string | null; readonly ok: true; readonly clis: readonly CliStatus[] }
   | { readonly requestId: string | null; readonly ok: false; readonly error: { readonly code: HostErrorCode; readonly message: string } };
 
 export interface HostDependencies {
@@ -45,6 +62,8 @@ export interface HostDependencies {
   readonly now: () => number;
   /** Injectable for tests; production uses {@link runCli}. */
   readonly run?: (options: RunOptions) => Promise<RunResult>;
+  /** Injectable for tests; production uses {@link isBinaryOnPath}. */
+  readonly checkCli?: (binary: string, pathValue: string | undefined) => Promise<boolean>;
   /** Process environment used to build the child env. Injectable for tests. */
   readonly env: Readonly<Record<string, string | undefined>>;
 }
@@ -62,6 +81,22 @@ export async function handleBody(body: Uint8Array, deps: HostDependencies): Prom
     return failure(null, "BAD_REQUEST");
   }
 
+  if (typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) && (parsed as { action?: unknown }).action === "health") {
+    const healthReq = validateHealthRequest(parsed);
+    if (!healthReq.ok) {
+      return failure(requestIdOf(parsed), "BAD_REQUEST");
+    }
+    const check = deps.checkCli ?? isBinaryOnPath;
+    const clis: CliStatus[] = [];
+    for (const cli of CLI_NAMES) {
+      const def = CLI_TABLE[cli];
+      const childEnv = buildChildEnv(deps.env, def, deps.config.extraEnv);
+      const ready = deps.config.enabledClis.has(cli) && (await check(def.binary, childEnv["PATH"]));
+      clis.push({ cli, ready });
+    }
+    return { requestId: healthReq.request.requestId ?? null, ok: true, clis };
+  }
+
   const validation = validateRunRequest(parsed);
   if (!validation.ok) {
     return failure(requestIdOf(parsed), "BAD_REQUEST");
@@ -72,9 +107,13 @@ export async function handleBody(body: Uint8Array, deps: HostDependencies): Prom
     return failure(request.requestId, "ORIGIN_NOT_ALLOWED");
   }
 
+  if (!deps.config.enabledClis.has(request.cli)) {
+    return failure(request.requestId, "CLI_NOT_ENABLED");
+  }
+
   const now = deps.now();
   const consents = await readConsents(deps.config.configDir);
-  if (!hasActiveConsent(consents, request.origin, now)) {
+  if (!hasActiveConsent(consents, request.origin, now, request.cli)) {
     return failure(request.requestId, "CONSENT_REQUIRED");
   }
 

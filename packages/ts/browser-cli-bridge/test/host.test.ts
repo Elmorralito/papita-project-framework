@@ -139,6 +139,59 @@ describe("host", () => {
     expect(JSON.stringify(response)).not.toContain("PRIVATE-PROMPT-TEXT");
   });
 
+  it("answers health probes respecting enabledClis without leaking paths or env", async () => {
+    await writeFile(
+      join(configDir, CONFIG_FILE),
+      JSON.stringify({ allowedOrigins: [ORIGIN], enabledClis: ["claude", "cursor"] }),
+      { mode: 0o600 },
+    );
+    const checkCli = vi.fn(async () => true);
+    const response = await handleBody(
+      new TextEncoder().encode(JSON.stringify({ action: "health", requestId: "h1" })),
+      await build({ checkCli }),
+    );
+    expect(response).toEqual({
+      requestId: "h1",
+      ok: true,
+      clis: [
+        { cli: "claude", ready: true },
+        { cli: "codex", ready: false },
+        { cli: "cursor", ready: true },
+      ],
+    });
+    expect(JSON.stringify(response)).not.toContain("/usr/bin");
+    expect(JSON.stringify(response)).not.toContain("ANTHROPIC_API_KEY");
+    expect(run).not.toHaveBeenCalled();
+  });
+
+  it("refuses codex and cursor unless explicitly enabled in config.json and consented per CLI", async () => {
+    // Default config only enables claude
+    const disabled = await handleBody(envelope({ cli: "codex", prompt: "hi" }), await build());
+    expect(disabled).toMatchObject({ ok: false, error: { code: "CLI_NOT_ENABLED" } });
+    expect(run).not.toHaveBeenCalled();
+
+    // Enable codex and cursor in config, but only claude has consent from beforeEach
+    await writeFile(
+      join(configDir, CONFIG_FILE),
+      JSON.stringify({ allowedOrigins: [ORIGIN], enabledClis: ["claude", "codex", "cursor"] }),
+      { mode: 0o600 },
+    );
+    const unconsented = await handleBody(envelope({ cli: "codex", prompt: "hi" }), await build());
+    expect(unconsented).toMatchObject({ ok: false, error: { code: "CONSENT_REQUIRED" } });
+    expect(run).not.toHaveBeenCalled();
+
+    await grantConsent(configDir, ORIGIN, NOW, LIMITS.consentTtlMs, "codex");
+    await grantConsent(configDir, ORIGIN, NOW, LIMITS.consentTtlMs, "cursor");
+
+    await handleBody(envelope({ cli: "codex", model: "gpt-5", prompt: "hi" }), await build());
+    expect(run.mock.calls[0]?.[0].binary).toBe("codex");
+    expect(run.mock.calls[0]?.[0].args).toContain("read-only");
+
+    await handleBody(envelope({ cli: "cursor", model: "auto", prompt: "hi" }), await build());
+    expect(run.mock.calls[1]?.[0].binary).toBe("cursor");
+    expect(run.mock.calls[1]?.[0].args).toContain("--mode=ask");
+  });
+
   describe("serve", () => {
     async function* chunksOf(...frames: Uint8Array[]): AsyncGenerator<Uint8Array> {
       for (const frame of frames) yield frame;
