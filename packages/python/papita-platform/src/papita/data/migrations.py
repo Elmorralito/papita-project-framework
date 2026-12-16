@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import re
 from collections.abc import Iterable
+from typing import Any
 
 _IDENT = re.compile(r"^[a-z_][a-z0-9_]{0,62}$")
 _QUALIFIED = re.compile(r"^([a-z_][a-z0-9_]{0,62}\.)?[a-z_][a-z0-9_]{0,62}$")
@@ -64,22 +65,123 @@ def enable_tenant_rls_sql(
     column: str = "tenant_id",
     setting: str = "app.tenant_id",
     policy: str = "tenant_isolation",
+    allow_shared_null_select: bool = False,
+    include_partitions: bool = False,
 ) -> list[str]:
-    """ENABLE + FORCE RLS and a ``USING``/``WITH CHECK`` tenant policy (re-runnable).
+    """ENABLE + FORCE RLS and ``USING``/``WITH CHECK`` tenant policies (re-runnable).
 
     ``NULLIF(..., '')`` makes an unset tenant match nothing instead of erroring.
+
+    When ``allow_shared_null_select=True``, ``SELECT`` sees rows where ``<column> IS NULL``
+    (e.g. global read-only seed rows) as well as rows matching the current tenant, while
+    ``INSERT``, ``UPDATE`` and ``DELETE`` strictly require ``<column>`` to match the
+    active tenant so global seed rows cannot be modified by tenants.
+
+    When ``include_partitions=True``, every existing descendant partition reachable via
+    ``pg_inherits`` (including sub-partitions) also receives ENABLE/FORCE RLS and the same
+    policies so direct queries against existing partitions cannot bypass RLS. New partitions
+    attached in later revisions must run ``enable_tenant_rls`` again.
     """
     table, role, column, policy = _table(table), _ident(role), _ident(column), _ident(policy)
     if not _SETTING.fullmatch(setting):
         raise ValueError(f"invalid setting name: {setting!r}")
     predicate = f"{column} = NULLIF(current_setting('{setting}', true), '')::uuid"
-    return [
+    policy_names = [policy, *(f"{policy}_{op}" for op in ("select", "insert", "update", "delete"))]
+    statements = [
         f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY",
         f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY",
-        f"DROP POLICY IF EXISTS {policy} ON {table}",
-        f"CREATE POLICY {policy} ON {table} AS PERMISSIVE FOR ALL TO {role} "
-        f"USING ({predicate}) WITH CHECK ({predicate})",
+        *(f"DROP POLICY IF EXISTS {name} ON {table}" for name in policy_names),
     ]
+    if allow_shared_null_select:
+        select_pred = f"{column} IS NULL OR {predicate}"
+        statements.extend(
+            [
+                f"CREATE POLICY {policy}_select ON {table} AS PERMISSIVE FOR SELECT TO {role} "
+                f"USING ({select_pred})",
+                f"CREATE POLICY {policy}_insert ON {table} AS PERMISSIVE FOR INSERT TO {role} "
+                f"WITH CHECK ({predicate})",
+                f"CREATE POLICY {policy}_update ON {table} AS PERMISSIVE FOR UPDATE TO {role} "
+                f"USING ({predicate}) WITH CHECK ({predicate})",
+                f"CREATE POLICY {policy}_delete ON {table} AS PERMISSIVE FOR DELETE TO {role} "
+                f"USING ({predicate})",
+            ]
+        )
+    else:
+        statements.append(
+            f"CREATE POLICY {policy} ON {table} AS PERMISSIVE FOR ALL TO {role} "
+            f"USING ({predicate}) WITH CHECK ({predicate})"
+        )
+    if include_partitions:
+        statements.append(
+            _partition_rls_block(
+                table,
+                role=role,
+                column=column,
+                setting=setting,
+                policy=policy,
+                allow_shared_null_select=allow_shared_null_select,
+            )
+        )
+    return statements
+
+
+def _partition_rls_block(
+    table: str,
+    *,
+    role: str,
+    column: str,
+    setting: str,
+    policy: str,
+    allow_shared_null_select: bool,
+) -> str:
+    """PL/pgSQL block applying the same RLS rules to every descendant partition."""
+    predicate = "%I = NULLIF(current_setting(%L, true), %L)::uuid"
+    drop_stmts = " ".join(
+        f"EXECUTE format('DROP POLICY IF EXISTS %I ON %s', '{name}', part_rel);"
+        for name in (policy, *(f"{policy}_{op}" for op in ("select", "insert", "update", "delete")))
+    )
+    if allow_shared_null_select:
+        create_stmts = (
+            f"EXECUTE format('CREATE POLICY %I ON %s AS PERMISSIVE FOR SELECT TO %I "
+            f"USING (%I IS NULL OR {predicate})', "
+            f"'{policy}_select', part_rel, '{role}', '{column}', '{column}', '{setting}', ''); "
+            f"EXECUTE format('CREATE POLICY %I ON %s AS PERMISSIVE FOR INSERT TO %I "
+            f"WITH CHECK ({predicate})', "
+            f"'{policy}_insert', part_rel, '{role}', '{column}', '{setting}', ''); "
+            f"EXECUTE format('CREATE POLICY %I ON %s AS PERMISSIVE FOR UPDATE TO %I "
+            f"USING ({predicate}) WITH CHECK ({predicate})', "
+            f"'{policy}_update', part_rel, '{role}', "
+            f"'{column}', '{setting}', '', '{column}', '{setting}', ''); "
+            f"EXECUTE format('CREATE POLICY %I ON %s AS PERMISSIVE FOR DELETE TO %I "
+            f"USING ({predicate})', "
+            f"'{policy}_delete', part_rel, '{role}', '{column}', '{setting}', '');"
+        )
+    else:
+        create_stmts = (
+            f"EXECUTE format('CREATE POLICY %I ON %s AS PERMISSIVE FOR ALL TO %I "
+            f"USING ({predicate}) WITH CHECK ({predicate})', "
+            f"'{policy}', part_rel, '{role}', "
+            f"'{column}', '{setting}', '', '{column}', '{setting}', '');"
+        )
+    parts = [
+        f"DO $$ DECLARE root_oid oid := to_regclass('{table}'); part_rel text; BEGIN",
+        "FOR part_rel IN WITH RECURSIVE children(oid) AS (",
+        "SELECT inhrelid FROM pg_inherits WHERE inhparent = root_oid",
+        "UNION",
+        "SELECT inh.inhrelid FROM pg_inherits inh JOIN children ch ON inh.inhparent = ch.oid",
+        ")",
+        "SELECT format('%I.%I', ns.nspname, child.relname)",
+        "FROM children ch",
+        "JOIN pg_class child ON child.oid = ch.oid",
+        "JOIN pg_namespace ns ON ns.oid = child.relnamespace",
+        "WHERE child.relkind IN ('r', 'p') LOOP",
+        "EXECUTE format('ALTER TABLE %s ENABLE ROW LEVEL SECURITY', part_rel);",
+        "EXECUTE format('ALTER TABLE %s FORCE ROW LEVEL SECURITY', part_rel);",
+        drop_stmts,
+        create_stmts,
+        "END LOOP; END $$",
+    ]
+    return " ".join(parts)
 
 
 REJECT_MUTATION_FUNCTION = "papita_reject_mutation"
@@ -142,7 +244,7 @@ def grant(
     _execute(grant_sql(table, role, privileges))
 
 
-def enable_tenant_rls(table: str, **kwargs: str) -> None:
+def enable_tenant_rls(table: str, **kwargs: Any) -> None:
     """Migration op: see :func:`enable_tenant_rls_sql`."""
     _execute(enable_tenant_rls_sql(table, **kwargs))
 

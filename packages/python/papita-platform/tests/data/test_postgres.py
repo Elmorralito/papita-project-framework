@@ -225,6 +225,77 @@ def test_rls_coverage_sees_inherited_roles_and_subquery_bypasses(engine: Engine)
             tx.rollback()
 
 
+def test_rls_shared_null_select_and_partitioned_tables(engine: Engine) -> None:
+    with engine.connect() as conn:
+        tx = conn.begin()
+        try:
+            conn.execute(text("CREATE SCHEMA rls_probe"))
+            conn.execute(
+                text("CREATE TABLE rls_probe.categories (id serial PRIMARY KEY, owner_id uuid, name text)")
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE rls_probe.txns (id int NOT NULL, owner_id uuid, occurred_at date NOT NULL) "
+                    "PARTITION BY RANGE (occurred_at)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE rls_probe.txns_2025 PARTITION OF rls_probe.txns "
+                    "FOR VALUES FROM ('2025-01-01') TO ('2026-01-01')"
+                )
+            )
+            for table in ("rls_probe.categories", "rls_probe.txns", "rls_probe.txns_2025"):
+                conn.execute(text(grant_sql(table, "papita_app", ["SELECT", "INSERT", "UPDATE", "DELETE"])))
+            conn.execute(text("GRANT USAGE ON SEQUENCE rls_probe.categories_id_seq TO papita_app"))
+            for statement in enable_tenant_rls_sql(
+                "rls_probe.categories", column="owner_id", allow_shared_null_select=True
+            ):
+                conn.execute(text(statement))
+            for statement in enable_tenant_rls_sql(
+                "rls_probe.txns", column="owner_id", allow_shared_null_select=True, include_partitions=True
+            ):
+                conn.execute(text(statement))
+
+            conn.execute(text("INSERT INTO rls_probe.categories (owner_id, name) VALUES (NULL, 'Global')"))
+            conn.execute(
+                text("INSERT INTO rls_probe.categories (owner_id, name) VALUES (:t, 'TenantA')"),
+                {"t": str(TENANT_A)},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO rls_probe.txns (id, owner_id, occurred_at) "
+                    "VALUES (1, :ta, '2025-06-01'), (2, :tb, '2025-07-01'), (3, NULL, '2025-08-01')"
+                ),
+                {"ta": str(TENANT_A), "tb": str(TENANT_B)},
+            )
+            assert_rls_coverage(conn, schema="rls_probe", tenant_column="owner_id")
+
+            conn.execute(text("SET LOCAL ROLE papita_app"))
+            conn.execute(text("SELECT set_config('app.tenant_id', :t, true)"), {"t": str(TENANT_B)})
+            visible = (
+                conn.execute(text("SELECT name FROM rls_probe.categories ORDER BY name")).scalars().all()
+            )
+            assert visible == ["Global"]
+            part_rows = conn.execute(text("SELECT id FROM rls_probe.txns_2025 ORDER BY id")).scalars().all()
+            assert part_rows == [2, 3]
+            conn.execute(text("SAVEPOINT sp_write"))
+            with pytest.raises(ProgrammingError):
+                conn.execute(
+                    text("INSERT INTO rls_probe.categories (owner_id, name) VALUES (NULL, 'Smuggled')")
+                )
+            conn.execute(text("ROLLBACK TO SAVEPOINT sp_write"))
+            assert (
+                conn.execute(
+                    text("UPDATE rls_probe.categories SET name = 'X' WHERE owner_id IS NULL")
+                ).rowcount
+                == 0
+            )
+            assert conn.execute(text("DELETE FROM rls_probe.categories WHERE owner_id IS NULL")).rowcount == 0
+        finally:
+            tx.rollback()
+
+
 def test_app_role_refuses_existing_bypassrls_role(engine: Engine) -> None:
     with engine.connect() as conn:
         tx = conn.begin()
