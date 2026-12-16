@@ -45,7 +45,7 @@ def _tool_error(command: str, exc: Exception) -> int:
 def _doctor_secrets(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     try:
-        findings = scan_paths(root, staged=args.staged)
+        findings = scan_paths(root, staged=args.staged, include_ignored=args.include_ignored)
     except _TOOL_ERRORS as exc:
         return _tool_error("doctor", exc)
     for finding in findings:
@@ -360,6 +360,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     secrets.add_argument("--root", default=".")
     secrets.add_argument("--staged", action="store_true", help="only scan files staged in git")
+    secrets.add_argument(
+        "--include-ignored",
+        action="store_true",
+        help="scan gitignored files too when not using --staged",
+    )
     secrets.set_defaults(func=_doctor_secrets)
     project = doctor_sub.add_parser("project", help="check the platform contract of a consumer repo")
     project.add_argument("--root", default=".")
