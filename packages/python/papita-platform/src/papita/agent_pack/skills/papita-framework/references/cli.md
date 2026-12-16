@@ -7,7 +7,7 @@ touches infrastructure.
 
 | Command | What it does | When to run |
 |---|---|---|
-| `papita doctor secrets [--staged]` | Scans for private/CGNAT IPs, tailnet names, real emails, account-id shapes, keys and local machine paths (`/Users/<name>/`, `/home/<name>/`, `C:\Users\<name>`); prints masked findings | Before every commit; in CI |
+| `papita doctor secrets [--staged] [--include-ignored]` | Scans tracked + untracked-non-ignored files in git checkouts (pass `--include-ignored` to include gitignored paths) for private/CGNAT IPs, tailnet names, real emails, account-id shapes, keys and local machine paths (`/Users/<name>/`, `/home/<name>/`, `C:\Users\<name>`); prints masked findings | Before every commit; in CI |
 | `papita doctor project` | Checks the platform contract: SHA-pinned actions, permissions blocks, forbidden workflow patterns, `.env` ignored, required files | After CI or repo-layout changes |
 | `papita hub-snippets <app> [--owner --namespace --project --client-label-key --secret-prefix --env-branch-prefix]` | Prints, per env (preprod, prod), a least-privilege AppProject and an Application tracking `release/<env>`, plus the secret-store paths, for a human to apply in the GitOps hub | Onboarding a new app |
 | `papita gitops pin --file FILE --image PATH=TAG@DIGEST [--image ...] [--create]` | Writes `tag` and `digest` under each image mapping of a values file; prints only `changed=true\|false` | In the promote workflow; locally to reproduce a pin |

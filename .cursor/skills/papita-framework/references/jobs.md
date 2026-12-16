@@ -73,10 +73,10 @@ hatchet.worker("exports-worker", [task]).start()
 | `.run(*, max_iterations=None)`, `.run_once()`, `.stop()`, `.next_delay()`, `.consecutive_failures`, `.iterations`, `.stopped`, `.stop_event` | `stop()` interrupts the default sleep; failures are logged by exception type only |
 | `run_outbox_relay(relay, *, interval=2.0, stop_event=None, jitter=0.1, max_backoff=60.0, max_batches_per_tick=10, sleep=None, logger=None, max_iterations=None)` | Calls `relay_once()` again while full batches (`relay.batch_size`) come back; returns events processed |
 | `build_outbox_relay(session_factory, table, publisher, **options)`, `RelayLike` | Lazily builds `papita.data.outbox.OutboxRelay` (`batch_size=50`, `max_attempts=10`, `backoff`) |
-| `HatchetSettings` (`PAPITA_HATCHET_`: `token`, `host_port`, `server_url`, `namespace=""`, `tls_strategy="tls"`, `tls_root_ca_file`, `tls_cert_file`, `tls_key_file`, `tls_server_name`, `worker_slots=4`) | JWT token required, no host defaults (unset addresses come from the token and are validated the same way), https only, plaintext only on loopback, `mtls` needs all three files. `client_config_kwargs()` sets every address/TLS field explicitly, so the SDK's `HATCHET_CLIENT_*` variables and `.env` files cannot override them |
-| `HatchetAdapter(settings=None, *, client=None, sdk=None)` | Lazy SDK client; `.client`, `.sdk`, `.non_retryable(message)` |
+| `HatchetSettings` (`PAPITA_HATCHET_`: `token`, `host_port`, `server_url`, `namespace=""`, `tls_strategy="tls"`, `allow_cluster_plaintext=False`, `tls_root_ca_file`, `tls_cert_file`, `tls_key_file`, `tls_server_name`, `worker_slots=4`) | JWT token required, no host defaults (unset addresses come from the token and are validated the same way), https only, plaintext only on loopback (or `*.svc`/`*.svc.cluster.local` when `tls_strategy="none"` and `allow_cluster_plaintext=True`), `mtls` needs all three files. `client_config_kwargs()` sets every address/TLS field explicitly, so the SDK's `HATCHET_CLIENT_*` variables and `.env` files cannot override them |
+| `HatchetAdapter(settings=None, *, client=None, sdk=None)` | Lazy SDK client (targets `hatchet-sdk >=2,<3`); `.client`, `.sdk`, `.non_retryable(message)` |
 | `.task(fn, *, name, input_model, retries=0, execution_timeout=timedelta(minutes=1), schedule_timeout=timedelta(minutes=5), concurrency=None, **options)` | Registers `fn(input, ctx)` with `deferred_input_validator(input_model)` and wraps it with `non_retryable_on_invalid_input(..., input_model=input_model)`, so input failing `input_model` is also non-retryable; `retries` in `0..20`. The model's JSON schema is not sent to Hatchet |
-| `.tenant_concurrency(*, max_runs=1, strategy="GROUP_ROUND_ROBIN", field="tenant_id")`, `.worker(name, tasks, *, slots=None)` | Fair per-tenant queueing; creates (does not start) a worker |
+| `.tenant_concurrency(*, max_runs=1, strategy="GROUP_ROUND_ROBIN", field="tenant_id")`, `.worker(name, tasks, *, slots=None, labels=None)` | Fair per-tenant queueing (`ConcurrencyStrategy`); creates (does not start) a worker with optional `WorkerLabel` tags |
 | `TenantJobInput`, `tenant_concurrency_key(tenant_id)`, `TENANT_ID_PATTERN` | Frozen, `extra="forbid"` input base; key is `"tenant:<id>"` |
 | `non_retryable_on_invalid_input(fn, *, to_exception, input_model=None)`, `InvalidJobInputError` | `InvalidJobInputError` and `ValidationError` raised in the task (including validating the first argument with `input_model`) become a non-retryable error whose message carries only an error count or the public message, never input values |
 | `deferred_input_validator(input_model)` | SDK `input_validator` that validates/serialises like `input_model` but passes invalid raw input through to the wrapper (the SDK would otherwise raise a retryable `ValidationError` that embeds values) |
@@ -91,7 +91,9 @@ hatchet.worker("exports-worker", [task]).start()
 - Tasks and publishers are idempotent: delivery is at least once (retries, relay replays).
 - Workers stop on SIGTERM via `stop()` or a shared `stop_event`; no bare `while True` loops.
 - NEVER put secrets in job input (the orchestrator persists it) or log task exception
-  messages. The Hatchet token comes from a secret store; `tls_strategy="none"` is loopback-only.
+  messages. The Hatchet token comes from a secret store; `tls_strategy="none"` is limited
+  to loopback or `*.svc` / `*.svc.cluster.local` with `allow_cluster_plaintext=True` (use a
+  NetworkPolicy or mesh mTLS when opting in).
 
 ## Extension points
 
