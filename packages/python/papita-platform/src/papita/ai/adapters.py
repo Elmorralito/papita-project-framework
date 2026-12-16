@@ -24,12 +24,13 @@ messages; provider error bodies are discarded (they can echo the prompt).
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
 import socket
 import time
-from collections.abc import Awaitable, Callable, Collection, Mapping
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Collection, Mapping
 from typing import Any, ClassVar
 from urllib.parse import urlsplit
 
@@ -61,7 +62,10 @@ DEFAULT_MAX_RESPONSE_BYTES = 4 * 1024 * 1024
 DEFAULT_MAX_PROMPT_CHARS = 200_000
 
 _NAME = re.compile(r"^[a-z][a-z0-9_-]{0,63}$")
+_MODEL_SEGMENT = re.compile(r"^[A-Za-z0-9._:-]{1,128}$")
 _SAFE_LABEL = re.compile(r"[^A-Za-z0-9_.:/-]")
+_DEFAULT_ANTHROPIC_VERSION = "2023-06-01"
+_DEFAULT_ANTHROPIC_MAX_TOKENS = 1024
 
 type Sleep = Callable[[float], Awaitable[None]]
 
@@ -115,12 +119,47 @@ def _optional_str(value: object, *, max_chars: int = 128) -> str | None:
     return value[:max_chars] if isinstance(value, str) and value else None
 
 
+def _validate_api_key(api_key: SecretStr | None, *, required: bool = False) -> SecretStr | None:
+    if api_key is None:
+        if required:
+            raise AIConfigurationError("api_key is required")
+        return None
+    if not isinstance(api_key, SecretStr):
+        raise AIConfigurationError("api_key must be a pydantic SecretStr")
+    raw = api_key.get_secret_value()
+    if not raw or any(char.isspace() or ord(char) < 0x21 or ord(char) == 0x7F for char in raw):
+        raise AIConfigurationError("api_key must be non-empty without whitespace or control characters")
+    return api_key
+
+
+def _validate_model_segment(model: str) -> str:
+    if not _MODEL_SEGMENT.fullmatch(model):
+        raise AIRequestError("model must match [A-Za-z0-9._:-]{1,128}")
+    return model
+
+
+def _sse_json_line(line: str) -> tuple[dict[str, Any] | None, bool]:
+    """Parse one SSE line into ``(json_dict, is_done)``."""
+    if not line or line.startswith(":") or not line.startswith("data:"):
+        return None, False
+    payload = line[5:].lstrip(" ")
+    if not payload:
+        return None, False
+    if payload == "[DONE]":
+        return None, True
+    try:
+        return _as_dict(json.loads(payload)), False
+    except ValueError:
+        raise AIResponseFormatError() from None
+
+
 class _HTTPChatAdapter:
-    """Shared plumbing: pinned client, bounded reads, error mapping and retries."""
+    """Shared plumbing: pinned client, bounded reads, streaming, error mapping and retries."""
 
     default_name: ClassVar[str] = "http"
     chat_path: ClassVar[str] = ""
     health_path: ClassVar[str] = ""
+    stream_accept: ClassVar[str] = "text/event-stream"
 
     def __init__(
         self,
@@ -202,16 +241,31 @@ class _HTTPChatAdapter:
     def _check_pinned_target(self, target: ResolvedTarget) -> None:
         """Hook run on every re-resolved target before the transport adopts it."""
 
-    def _payload(self, request: AIRequest, model: str) -> dict[str, Any]:
+    def _chat_path(self, model: str, *, stream: bool = False) -> str:
+        return self.chat_path
+
+    def _payload(self, request: AIRequest, model: str, *, stream: bool = False) -> dict[str, Any]:
         raise NotImplementedError
 
     def _parse(self, data: dict[str, Any], model: str) -> tuple[str, str | None, AIUsage | None, str | None]:
+        raise NotImplementedError
+
+    def _parse_stream_line(self, line: str) -> tuple[str | None, bool]:
         raise NotImplementedError
 
     # -- transport ----------------------------------------------------------------
 
     def _url(self, path: str) -> str:
         return f"{self._target.url}{path}"
+
+    def _validate_response_headers(self, response: httpx.Response) -> None:
+        encoding = response.headers.get("Content-Encoding", "").strip().lower()
+        if encoding not in ("", "identity"):
+            # Decompressing first would let a small body expand past the size limit.
+            raise AIResponseFormatError("AI provider response used an unsupported content encoding")
+        declared = response.headers.get("Content-Length")
+        if declared is not None and declared.isdigit() and int(declared) > self._max_response_bytes:
+            raise AIResponseFormatError("AI provider response is too large")
 
     async def _exchange(self, method: str, path: str, payload: Mapping[str, Any] | None) -> bytes:
         request = self._client.build_request(
@@ -254,13 +308,7 @@ class _HTTPChatAdapter:
         )
 
     async def _read_bounded(self, response: httpx.Response) -> bytes:
-        encoding = response.headers.get("Content-Encoding", "").strip().lower()
-        if encoding not in ("", "identity"):
-            # Decompressing first would let a small body expand past the size limit.
-            raise AIResponseFormatError("AI provider response used an unsupported content encoding")
-        declared = response.headers.get("Content-Length")
-        if declared is not None and declared.isdigit() and int(declared) > self._max_response_bytes:
-            raise AIResponseFormatError("AI provider response is too large")
+        self._validate_response_headers(response)
         chunks: list[bytes] = []
         size = 0
         async for chunk in response.aiter_bytes():
@@ -269,6 +317,100 @@ class _HTTPChatAdapter:
                 raise AIResponseFormatError("AI provider response is too large")
             chunks.append(chunk)
         return b"".join(chunks)
+
+    def _prepare_request(self, request: AIRequest) -> str:
+        if not isinstance(request, AIRequest):
+            raise AIRequestError("request must be an AIRequest")
+        if request.total_chars > self._max_prompt_chars:
+            raise AIRequestError("request exceeds the configured prompt size limit")
+        return request.model.strip() if request.model else self._model
+
+    async def _open_stream(self, path: str, payload: Mapping[str, Any]) -> httpx.Response:
+        request = self._client.build_request(
+            "POST",
+            self._url(path),
+            json=payload,
+            headers={
+                "Accept": self.stream_accept,
+                "Accept-Encoding": "identity",
+                **self._auth_headers(),
+            },
+        )
+        try:
+            async with asyncio.timeout(self._timeout):
+                response = await self._client.send(request, stream=True)
+        except (TimeoutError, httpx.TimeoutException):
+            raise AITimeoutError() from None
+        except httpx.TransportError as exc:
+            raise AIProviderError(
+                f"AI provider connection failed ({type(exc).__name__})", retryable=True
+            ) from None
+        except httpx.DecodingError:
+            raise AIResponseFormatError() from None
+        except httpx.HTTPError as exc:
+            raise AIProviderError(f"AI provider request failed ({type(exc).__name__})") from None
+        if not response.is_success:
+            try:
+                raise self._status_error(response)
+            finally:
+                await response.aclose()
+        try:
+            self._validate_response_headers(response)
+        except Exception:
+            await response.aclose()
+            raise
+        return response
+
+    @staticmethod
+    async def _next_stream_line(line_iter: AsyncIterator[str]) -> str | None:
+        try:
+            return await anext(line_iter)
+        except StopAsyncIteration:
+            return None
+        except (TimeoutError, httpx.TimeoutException):
+            raise AITimeoutError() from None
+        except httpx.TransportError as exc:
+            raise AIProviderError(
+                f"AI provider connection failed ({type(exc).__name__})", retryable=True
+            ) from None
+        except httpx.DecodingError:
+            raise AIResponseFormatError() from None
+        except httpx.HTTPError as exc:
+            raise AIProviderError(f"AI provider request failed ({type(exc).__name__})") from None
+
+    async def _stream_once(self, path: str, payload: Mapping[str, Any]) -> AsyncGenerator[str]:
+        response = await self._open_stream(path, payload)
+        try:
+            async with contextlib.aclosing(self._iter_bounded_lines(response)) as line_iter:
+                while (line := await self._next_stream_line(line_iter)) is not None:
+                    text, done = self._parse_stream_line(line)
+                    if text:
+                        yield text
+                    if done:
+                        break
+        finally:
+            await response.aclose()
+
+    async def _iter_bounded_lines(self, response: httpx.Response) -> AsyncGenerator[str]:
+        buf = bytearray()
+        total = 0
+        chunk_iter = response.aiter_bytes()
+        while True:
+            try:
+                async with asyncio.timeout(self._timeout):
+                    chunk = await anext(chunk_iter)
+            except StopAsyncIteration:
+                break
+            total += len(chunk)
+            if total > self._max_response_bytes:
+                raise AIResponseFormatError("AI provider response is too large")
+            buf.extend(chunk)
+            while (nl := buf.find(b"\n")) != -1:
+                line = bytes(buf[:nl]).rstrip(b"\r").decode("utf-8", errors="replace")
+                del buf[: nl + 1]
+                yield line
+        if buf:
+            yield bytes(buf).rstrip(b"\r").decode("utf-8", errors="replace")
 
     # -- public API ---------------------------------------------------------------
 
@@ -280,16 +422,13 @@ class _HTTPChatAdapter:
             AIProviderError: Transport, HTTP or response-format failure.
             UnsafeURLError: Re-resolution produced an address that fails validation.
         """
-        if not isinstance(request, AIRequest):
-            raise AIRequestError("request must be an AIRequest")
-        if request.total_chars > self._max_prompt_chars:
-            raise AIRequestError("request exceeds the configured prompt size limit")
-        model = request.model.strip() if request.model else self._model
-        payload = self._payload(request, model)
+        model = self._prepare_request(request)
+        path = self._chat_path(model, stream=False)
+        payload = self._payload(request, model, stream=False)
         started = time.monotonic()
         try:
             body = await self._retry.run(
-                lambda: self._exchange("POST", self.chat_path, payload),
+                lambda: self._exchange("POST", path, payload),
                 sleep=self._sleep,
                 label=f"{self._name}:chat",
             )
@@ -314,6 +453,55 @@ class _HTTPChatAdapter:
             latency_ms=latency_ms,
         )
 
+    async def stream(self, request: AIRequest) -> AsyncIterator[str]:
+        """Stream response text deltas for ``request`` (retrying only before first yield).
+
+        ``self._timeout`` applies to establishing the stream and to each incoming chunk.
+
+        Raises:
+            AIRequestError: The request exceeds ``max_prompt_chars`` or is invalid.
+            AIProviderError: Transport, HTTP or response-format failure.
+            UnsafeURLError: Re-resolution produced an address that fails validation.
+        """
+        model = self._prepare_request(request)
+        path = self._chat_path(model, stream=True)
+        payload = self._payload(request, model, stream=True)
+        started = time.monotonic()
+        attempt = 1
+        while True:
+            yielded_any = False
+            try:
+                async with contextlib.aclosing(self._stream_once(path, payload)) as chunks:
+                    async for chunk in chunks:
+                        yielded_any = True
+                        yield chunk
+            except Exception as exc:
+                delay = None if yielded_any else self._retry.delay_for(attempt, exc)
+                if delay is None:
+                    logger.warning(
+                        "ai stream failed adapter=%s model=%s (%s)",
+                        self._name,
+                        _label(model),
+                        type(exc).__name__,
+                    )
+                    raise
+                logger.warning(
+                    "transient failure on %s:stream (attempt %d/%d, %s); retrying in %.2fs",
+                    _label(self._name),
+                    attempt,
+                    self._retry.max_attempts,
+                    type(exc).__name__,
+                    delay,
+                )
+            else:
+                latency_ms = int((time.monotonic() - started) * 1000)
+                logger.info(
+                    "ai stream adapter=%s model=%s latency_ms=%d", self._name, _label(model), latency_ms
+                )
+                return
+            await self._sleep(delay)
+            attempt += 1
+
     async def health(self) -> bool:
         """Single, unretried probe of the provider's model listing; never raises."""
         try:
@@ -328,7 +516,71 @@ class _HTTPChatAdapter:
         await self._client.aclose()
 
 
-class OpenAICompatibleAdapter(_HTTPChatAdapter):
+class _KeyedChatAdapter(_HTTPChatAdapter):
+    """HTTP adapter carrying an optional or required ``SecretStr`` API key."""
+
+    require_api_key: ClassVar[bool] = False
+
+    def __init__(
+        self,
+        base_url: str,
+        model: str,
+        api_key: SecretStr | None = None,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        transport: httpx.AsyncBaseTransport | None = None,
+        *,
+        name: str | None = None,
+        allowed_hosts: Collection[str] | None = None,
+        allow_private: bool = False,
+        allow_loopback: bool = False,
+        allow_http: bool = False,
+        resolver: Resolver = socket.getaddrinfo,
+        retry: RetryPolicy | None = None,
+        sleep: Sleep = asyncio.sleep,
+        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
+        max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS,
+        pin_ttl: float | None = DEFAULT_PIN_TTL_SECONDS,
+    ) -> None:
+        self._api_key = _validate_api_key(api_key, required=self.require_api_key)
+        super().__init__(
+            base_url,
+            model,
+            timeout=timeout,
+            transport=transport,
+            name=name,
+            allowed_hosts=allowed_hosts,
+            allow_private=allow_private,
+            allow_loopback=allow_loopback,
+            allow_http=allow_http,
+            resolver=resolver,
+            retry=retry,
+            sleep=sleep,
+            max_response_bytes=max_response_bytes,
+            max_prompt_chars=max_prompt_chars,
+            pin_ttl=pin_ttl,
+        )
+        if not self._key_transport_ok(self._target):
+            raise AIConfigurationError("api_key requires https unless the target is loopback")
+
+    def _key_value(self) -> str:
+        if self._api_key is None:
+            raise AIConfigurationError("api_key is required")
+        return self._api_key.get_secret_value()
+
+    def _key_transport_ok(self, target: ResolvedTarget) -> bool:
+        return (
+            self._api_key is None
+            or target.scheme == "https"
+            or all(address.is_loopback for address in target.addresses)
+        )
+
+    def _check_pinned_target(self, target: ResolvedTarget) -> None:
+        """Refuse a re-resolved plain-http target that is not entirely loopback while a key is set."""
+        if not self._key_transport_ok(target):
+            raise UnsafeURLError("api_key requires https unless every pinned address is loopback")
+
+
+class OpenAICompatibleAdapter(_KeyedChatAdapter):
     """Adapter for servers implementing ``POST {base_url}/chat/completions``.
 
     Args:
@@ -355,78 +607,18 @@ class OpenAICompatibleAdapter(_HTTPChatAdapter):
     default_name = "openai"
     chat_path = "/chat/completions"
     health_path = "/models"
-
-    def __init__(
-        self,
-        base_url: str,
-        model: str,
-        api_key: SecretStr | None = None,
-        timeout: float = DEFAULT_TIMEOUT_SECONDS,
-        transport: httpx.AsyncBaseTransport | None = None,
-        *,
-        name: str | None = None,
-        allowed_hosts: Collection[str] | None = None,
-        allow_private: bool = False,
-        allow_loopback: bool = False,
-        allow_http: bool = False,
-        resolver: Resolver = socket.getaddrinfo,
-        retry: RetryPolicy | None = None,
-        sleep: Sleep = asyncio.sleep,
-        max_response_bytes: int = DEFAULT_MAX_RESPONSE_BYTES,
-        max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS,
-        pin_ttl: float | None = DEFAULT_PIN_TTL_SECONDS,
-    ) -> None:
-        if api_key is not None and not isinstance(api_key, SecretStr):
-            raise AIConfigurationError("api_key must be a pydantic SecretStr")
-        if api_key is not None:
-            raw = api_key.get_secret_value()
-            if not raw or any(char.isspace() or ord(char) < 0x21 or ord(char) == 0x7F for char in raw):
-                raise AIConfigurationError(
-                    "api_key must be non-empty without whitespace or control characters"
-                )
-        self._api_key = api_key
-        super().__init__(
-            base_url,
-            model,
-            timeout=timeout,
-            transport=transport,
-            name=name,
-            allowed_hosts=allowed_hosts,
-            allow_private=allow_private,
-            allow_loopback=allow_loopback,
-            allow_http=allow_http,
-            resolver=resolver,
-            retry=retry,
-            sleep=sleep,
-            max_response_bytes=max_response_bytes,
-            max_prompt_chars=max_prompt_chars,
-            pin_ttl=pin_ttl,
-        )
-        if not self._key_transport_ok(self._target):
-            raise AIConfigurationError("api_key requires https unless the target is loopback")
-
-    def _key_transport_ok(self, target: ResolvedTarget) -> bool:
-        return (
-            self._api_key is None
-            or target.scheme == "https"
-            or all(address.is_loopback for address in target.addresses)
-        )
-
-    def _check_pinned_target(self, target: ResolvedTarget) -> None:
-        """Refuse a re-resolved plain-http target that is not entirely loopback while a key is set."""
-        if not self._key_transport_ok(target):
-            raise UnsafeURLError("api_key requires https unless every pinned address is loopback")
+    require_api_key = False
 
     def _auth_headers(self) -> dict[str, str]:
         if self._api_key is None:
             return {}
         return {"Authorization": f"Bearer {self._api_key.get_secret_value()}"}
 
-    def _payload(self, request: AIRequest, model: str) -> dict[str, Any]:
+    def _payload(self, request: AIRequest, model: str, *, stream: bool = False) -> dict[str, Any]:
         payload: dict[str, Any] = {
             "model": model,
             "messages": [{"role": m.role, "content": m.content} for m in request.messages],
-            "stream": False,
+            "stream": stream,
         }
         if request.temperature is not None:
             payload["temperature"] = request.temperature
@@ -454,6 +646,196 @@ class OpenAICompatibleAdapter(_HTTPChatAdapter):
         )
         return content, _optional_str(first.get("finish_reason")), usage, _optional_str(data.get("model"))
 
+    def _parse_stream_line(self, line: str) -> tuple[str | None, bool]:
+        data, done = _sse_json_line(line)
+        if done or data is None:
+            return None, done
+        if data.get("error") is not None:
+            raise AIProviderError("AI provider stream returned an error", retryable=False)
+        choices = data.get("choices")
+        if not isinstance(choices, list) or not choices:
+            return None, False
+        first = _as_dict(choices[0])
+        delta = first.get("delta")
+        if delta is None:
+            return None, False
+        delta_map = _as_dict(delta)
+        content = delta_map.get("content")
+        return (content if isinstance(content, str) and content else None), False
+
+
+class AnthropicAdapter(_KeyedChatAdapter):
+    """Adapter for Anthropic Messages API (``POST {base_url}/v1/messages``)."""
+
+    default_name = "anthropic"
+    chat_path = "/v1/messages"
+    health_path = "/v1/models"
+    require_api_key = True
+
+    def _auth_headers(self) -> dict[str, str]:
+        return {
+            "x-api-key": self._key_value(),
+            "anthropic-version": _DEFAULT_ANTHROPIC_VERSION,
+        }
+
+    def _payload(self, request: AIRequest, model: str, *, stream: bool = False) -> dict[str, Any]:
+        system_parts = [m.content for m in request.messages if m.role == "system"]
+        convo = [{"role": m.role, "content": m.content} for m in request.messages if m.role != "system"]
+        if not convo:
+            raise AIRequestError("at least one user or assistant message is required")
+        max_tokens = request.max_tokens if request.max_tokens is not None else _DEFAULT_ANTHROPIC_MAX_TOKENS
+        payload: dict[str, Any] = {
+            "model": model,
+            "max_tokens": max_tokens,
+            "messages": convo,
+            "stream": stream,
+        }
+        if system_parts:
+            payload["system"] = "\n\n".join(system_parts)
+        if request.temperature is not None:
+            payload["temperature"] = request.temperature
+        return payload
+
+    def _parse(self, data: dict[str, Any], model: str) -> tuple[str, str | None, AIUsage | None, str | None]:
+        blocks = data.get("content")
+        if not isinstance(blocks, list) or not blocks:
+            raise AIResponseFormatError()
+        parts: list[str] = []
+        for item in blocks:
+            block = _as_dict(item)
+            if block.get("type") == "text":
+                text = block.get("text")
+                if not isinstance(text, str):
+                    raise AIResponseFormatError()
+                parts.append(text)
+        raw_usage = data.get("usage")
+        usage = (
+            AIUsage(
+                prompt_tokens=_optional_int(raw_usage.get("input_tokens")),
+                completion_tokens=_optional_int(raw_usage.get("output_tokens")),
+            )
+            if isinstance(raw_usage, dict)
+            else None
+        )
+        return (
+            "".join(parts),
+            _optional_str(data.get("stop_reason")),
+            usage,
+            _optional_str(data.get("model")),
+        )
+
+    def _parse_stream_line(self, line: str) -> tuple[str | None, bool]:
+        data, done = _sse_json_line(line)
+        if done or data is None:
+            return None, done
+        event_type = data.get("type")
+        if event_type == "message_stop":
+            return None, True
+        if event_type == "error" or data.get("error") is not None:
+            raw_err = data.get("error")
+            err_type = raw_err.get("type") if isinstance(raw_err, dict) else None
+            retryable = err_type in {"overloaded_error", "rate_limit_error"}
+            raise AIProviderError("AI provider stream returned an error", retryable=retryable)
+        if event_type == "content_block_delta":
+            delta = _as_dict(data.get("delta"))
+            if delta.get("type") == "text_delta":
+                text = delta.get("text")
+                return (text if isinstance(text, str) and text else None), False
+        return None, False
+
+
+class GeminiAdapter(_KeyedChatAdapter):
+    """Adapter for Google Gemini ``generateContent`` / ``streamGenerateContent`` API."""
+
+    default_name = "gemini"
+    health_path = "/v1beta/models"
+    require_api_key = True
+
+    def _auth_headers(self) -> dict[str, str]:
+        return {"x-goog-api-key": self._key_value()}
+
+    def _chat_path(self, model: str, *, stream: bool = False) -> str:
+        safe_model = _validate_model_segment(model)
+        action = "streamGenerateContent?alt=sse" if stream else "generateContent"
+        return f"/v1beta/models/{safe_model}:{action}"
+
+    def _payload(self, request: AIRequest, model: str, *, stream: bool = False) -> dict[str, Any]:
+        del model, stream
+        system_parts = [{"text": m.content} for m in request.messages if m.role == "system"]
+        contents = [
+            {
+                "role": "model" if m.role == "assistant" else "user",
+                "parts": [{"text": m.content}],
+            }
+            for m in request.messages
+            if m.role != "system"
+        ]
+        if not contents:
+            raise AIRequestError("at least one user or assistant message is required")
+        payload: dict[str, Any] = {"contents": contents}
+        if system_parts:
+            payload["system_instruction"] = {"parts": system_parts}
+        generation_config: dict[str, Any] = {}
+        if request.temperature is not None:
+            generation_config["temperature"] = request.temperature
+        if request.max_tokens is not None:
+            generation_config["maxOutputTokens"] = request.max_tokens
+        if generation_config:
+            payload["generationConfig"] = generation_config
+        return payload
+
+    def _parse(self, data: dict[str, Any], model: str) -> tuple[str, str | None, AIUsage | None, str | None]:
+        candidates = data.get("candidates")
+        if not isinstance(candidates, list) or not candidates:
+            raise AIResponseFormatError()
+        first = _as_dict(candidates[0])
+        content = _as_dict(first.get("content"))
+        raw_parts = content.get("parts")
+        if not isinstance(raw_parts, list):
+            raise AIResponseFormatError()
+        texts: list[str] = []
+        for item in raw_parts:
+            part = _as_dict(item)
+            text = part.get("text")
+            if isinstance(text, str):
+                texts.append(text)
+        raw_usage = data.get("usageMetadata")
+        usage = (
+            AIUsage(
+                prompt_tokens=_optional_int(raw_usage.get("promptTokenCount")),
+                completion_tokens=_optional_int(raw_usage.get("candidatesTokenCount")),
+            )
+            if isinstance(raw_usage, dict)
+            else None
+        )
+        return (
+            "".join(texts),
+            _optional_str(first.get("finishReason")),
+            usage,
+            _optional_str(data.get("modelVersion")) or model,
+        )
+
+    def _parse_stream_line(self, line: str) -> tuple[str | None, bool]:
+        data, done = _sse_json_line(line)
+        if done or data is None:
+            return None, done
+        if data.get("error") is not None:
+            raise AIProviderError("AI provider stream returned an error", retryable=False)
+        candidates = data.get("candidates")
+        if not isinstance(candidates, list) or not candidates:
+            return None, False
+        first = _as_dict(candidates[0])
+        raw_content = first.get("content")
+        if raw_content is None:
+            return None, False
+        content = _as_dict(raw_content)
+        raw_parts = content.get("parts")
+        if not isinstance(raw_parts, list):
+            return None, False
+        texts = [part["text"] for item in raw_parts if isinstance((part := _as_dict(item)).get("text"), str)]
+        joined = "".join(texts)
+        return (joined or None), False
+
 
 class OllamaAdapter(_HTTPChatAdapter):
     """Adapter for the Ollama chat API (``POST {base_url}/api/chat``).
@@ -467,6 +849,7 @@ class OllamaAdapter(_HTTPChatAdapter):
     default_name = "ollama"
     chat_path = "/api/chat"
     health_path = "/api/tags"
+    stream_accept = "application/x-ndjson"
 
     def __init__(
         self,
@@ -505,7 +888,7 @@ class OllamaAdapter(_HTTPChatAdapter):
             pin_ttl=pin_ttl,
         )
 
-    def _payload(self, request: AIRequest, model: str) -> dict[str, Any]:
+    def _payload(self, request: AIRequest, model: str, *, stream: bool = False) -> dict[str, Any]:
         options: dict[str, Any] = {}
         if request.temperature is not None:
             options["temperature"] = request.temperature
@@ -514,7 +897,7 @@ class OllamaAdapter(_HTTPChatAdapter):
         payload: dict[str, Any] = {
             "model": model,
             "messages": [{"role": m.role, "content": m.content} for m in request.messages],
-            "stream": False,
+            "stream": stream,
         }
         if options:
             payload["options"] = options
@@ -530,3 +913,21 @@ class OllamaAdapter(_HTTPChatAdapter):
             completion_tokens=_optional_int(data.get("eval_count")),
         )
         return content, _optional_str(data.get("done_reason")), usage, _optional_str(data.get("model"))
+
+    def _parse_stream_line(self, line: str) -> tuple[str | None, bool]:
+        if not line.strip():
+            return None, False
+        try:
+            data = _as_dict(json.loads(line))
+        except ValueError:
+            raise AIResponseFormatError() from None
+        if data.get("error") is not None:
+            raise AIProviderError("AI provider stream returned an error", retryable=False)
+        raw_message = data.get("message")
+        text: str | None = None
+        if raw_message is not None:
+            message = _as_dict(raw_message)
+            content = message.get("content")
+            if isinstance(content, str) and content:
+                text = content
+        return text, bool(data.get("done"))

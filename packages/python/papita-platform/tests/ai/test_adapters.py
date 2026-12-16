@@ -15,14 +15,18 @@ from pydantic import SecretStr
 from papita.ai import (
     AIAdapter,
     AIConfigurationError,
+    AIMessage,
     AIProviderError,
     AIRequest,
     AIRequestError,
     AIResponseFormatError,
     AITimeoutError,
+    AnthropicAdapter,
+    GeminiAdapter,
     OllamaAdapter,
     OpenAICompatibleAdapter,
     RetryPolicy,
+    StreamingAIAdapter,
     UnsafeURLError,
 )
 
@@ -536,3 +540,303 @@ class TestOllama:
                 allow_http=True,
                 resolver=make_resolver({"localhost": ["127.0.0.1"]}),
             )
+
+    async def test_stream_ndjson(self, make_resolver: Any) -> None:
+        async def stream() -> Any:
+            yield b'{"message": {"content": "ol"}}\n'
+            yield b'{"message": {"content": "la"}, "done": false}\n'
+            yield b'{"message": {"content": ""}, "done": true}\n'
+
+        adapter = self.make(lambda r: httpx.Response(200, content=stream()), make_resolver)
+        assert isinstance(adapter, StreamingAIAdapter)
+        chunks = [c async for c in adapter.stream(AIRequest.from_prompt("hi"))]
+        assert chunks == ["ol", "la"]
+
+
+class TestStreamingOpenAI:
+    async def test_stream_sse_retries_only_before_first_chunk(self, resolver: Any) -> None:
+        async def ok_stream() -> Any:
+            yield b'data: {"choices": [{"delta": {"content": "hi "}}]}\n\n'
+            yield b'data: {"choices": []}\n\n'
+            yield b'data: {"choices": [{"delta": {"content": "there"}}]}\n\n'
+            yield b"data: [DONE]\n\n"
+
+        responses = iter([httpx.Response(503), httpx.Response(200, content=ok_stream())])
+        sleeps = Sleeps()
+        adapter = openai(lambda r: next(responses), resolver, sleep=sleeps)
+        chunks = [c async for c in adapter.stream(AIRequest.from_prompt("hi"))]
+        assert chunks == ["hi ", "there"]
+        assert len(sleeps.calls) == 1
+
+    async def test_stream_does_not_retry_after_yielding(self, resolver: Any) -> None:
+        async def broken_stream() -> Any:
+            yield b'data: {"choices": [{"delta": {"content": "partial"}}]}\n\n'
+            yield b"data: {not json\n\n"
+
+        calls = 0
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            nonlocal calls
+            calls += 1
+            return httpx.Response(200, content=broken_stream())
+
+        adapter = openai(handler, resolver)
+        out: list[str] = []
+
+        async def drain() -> None:
+            async for chunk in adapter.stream(AIRequest.from_prompt("hi")):
+                out.append(chunk)
+
+        with pytest.raises(AIResponseFormatError):
+            await drain()
+        assert out == ["partial"]
+        assert calls == 1
+
+    async def test_stream_rejects_oversized_and_compressed(self, resolver: Any) -> None:
+        async def big_stream() -> Any:
+            yield b'data: {"choices": [{"delta": {"content": "' + b"x" * 200 + b'"}}]}\n\n'
+
+        adapter = openai(lambda r: httpx.Response(200, content=big_stream()), resolver, max_response_bytes=50)
+        with pytest.raises(AIResponseFormatError, match="too large"):
+            _ = [c async for c in adapter.stream(AIRequest.from_prompt("hi"))]
+
+        no_newline_big = openai(
+            lambda r: httpx.Response(200, content=b"data: " + b"y" * 200),
+            resolver,
+            max_response_bytes=50,
+        )
+        with pytest.raises(AIResponseFormatError, match="too large"):
+            _ = [c async for c in no_newline_big.stream(AIRequest.from_prompt("hi"))]
+
+        compressed_body = gzip.compress(b'data: {"choices": [{"delta": {"content": "x"}}]}\n\n')
+        compressed = openai(
+            lambda r: httpx.Response(200, content=compressed_body, headers={"Content-Encoding": "gzip"}),
+            resolver,
+        )
+        with pytest.raises(AIResponseFormatError, match="content encoding"):
+            _ = [c async for c in compressed.stream(AIRequest.from_prompt("hi"))]
+
+
+class TestAnthropic:
+    def make(self, handler: Handler, resolver: Any, **kwargs: Any) -> AnthropicAdapter:
+        key = kwargs.pop("api_key", SecretStr(secrets.token_urlsafe(32)))
+        return AnthropicAdapter(
+            kwargs.pop("base_url", "https://api.example.com"),
+            kwargs.pop("model", "claude-sonnet-4"),
+            key,
+            kwargs.pop("timeout", 5.0),
+            httpx.MockTransport(handler),
+            allow_private=True,
+            resolver=resolver,
+            sleep=Sleeps(),
+            **kwargs,
+        )
+
+    async def test_complete_and_health(self, resolver: Any) -> None:
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            if request.method == "GET":
+                return httpx.Response(200, json={"data": []})
+            return httpx.Response(
+                200,
+                json={
+                    "model": "claude-sonnet-4",
+                    "stop_reason": "end_turn",
+                    "content": [
+                        {"type": "text", "text": "hello "},
+                        {"type": "text", "text": "world"},
+                    ],
+                    "usage": {"input_tokens": 12, "output_tokens": 4},
+                },
+            )
+
+        key = SecretStr(secrets.token_urlsafe(32))
+        adapter = self.make(handler, resolver, api_key=key)
+        assert isinstance(adapter, StreamingAIAdapter)
+        res = await adapter.complete(AIRequest.from_prompt("hi", system="be brief", temperature=0.1))
+        assert await adapter.health() is True
+        await adapter.aclose()
+
+        chat_req, health_req = seen
+        assert chat_req.url.path == "/v1/messages"
+        assert health_req.url.path == "/v1/models"
+        assert chat_req.headers["x-api-key"] == key.get_secret_value()
+        assert chat_req.headers["anthropic-version"] == "2023-06-01"
+        assert "Authorization" not in chat_req.headers
+        assert json.loads(chat_req.content) == {
+            "model": "claude-sonnet-4",
+            "max_tokens": 1024,
+            "messages": [{"role": "user", "content": "hi"}],
+            "stream": False,
+            "system": "be brief",
+            "temperature": 0.1,
+        }
+        assert (res.text, res.adapter, res.finish_reason) == ("hello world", "anthropic", "end_turn")
+        assert res.usage is not None and (res.usage.prompt_tokens, res.usage.completion_tokens) == (12, 4)
+
+    async def test_stream_and_error_events(self, resolver: Any) -> None:
+        async def sse() -> Any:
+            yield b'event: message_start\ndata: {"type": "message_start"}\n\n'
+            yield b'data: {"type": "content_block_delta", "delta": {"type": "text_delta", "text": "hi"}}\n\n'
+            yield b'data: {"type": "message_stop"}\n\n'
+
+        adapter = self.make(lambda r: httpx.Response(200, content=sse()), resolver)
+        assert [c async for c in adapter.stream(AIRequest.from_prompt("hi"))] == ["hi"]
+
+        err_adapter = self.make(
+            lambda r: httpx.Response(
+                200, content=b'data: {"type": "error", "error": {"message": "secret"}}\n\n'
+            ),
+            resolver,
+            retry=RetryPolicy(max_attempts=1),
+        )
+        with pytest.raises(AIProviderError) as info:
+            _ = [c async for c in err_adapter.stream(AIRequest.from_prompt("hi"))]
+        assert "secret" not in str(info.value)
+
+    async def test_requires_key_and_non_system_message(self, resolver: Any) -> None:
+        with pytest.raises(AIConfigurationError, match="api_key is required"):
+            AnthropicAdapter(
+                "https://api.example.com", "claude-sonnet-4", None, resolver=resolver, allow_private=True
+            )
+        adapter = self.make(lambda r: httpx.Response(200, json={}), resolver)
+        with pytest.raises(AIRequestError, match="user or assistant"):
+            await adapter.complete(AIRequest([AIMessage("system", "only system")]))
+
+
+class TestGemini:
+    def make(self, handler: Handler, resolver: Any, **kwargs: Any) -> GeminiAdapter:
+        key = kwargs.pop("api_key", SecretStr(secrets.token_urlsafe(32)))
+        return GeminiAdapter(
+            kwargs.pop("base_url", "https://api.example.com"),
+            kwargs.pop("model", "gemini-2.5-flash"),
+            key,
+            kwargs.pop("timeout", 5.0),
+            httpx.MockTransport(handler),
+            allow_private=True,
+            resolver=resolver,
+            sleep=Sleeps(),
+            **kwargs,
+        )
+
+    async def test_complete_maps_roles_and_keeps_key_in_header(self, resolver: Any) -> None:
+        seen: list[httpx.Request] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(
+                200,
+                json={
+                    "modelVersion": "gemini-2.5-flash-001",
+                    "candidates": [
+                        {
+                            "content": {"parts": [{"text": "part1"}, {"text": "part2"}]},
+                            "finishReason": "STOP",
+                        }
+                    ],
+                    "usageMetadata": {"promptTokenCount": 7, "candidatesTokenCount": 3},
+                },
+            )
+
+        key = SecretStr(secrets.token_urlsafe(32))
+        adapter = self.make(handler, resolver, api_key=key)
+        req = AIRequest(
+            [AIMessage("system", "sys"), AIMessage("user", "q1"), AIMessage("assistant", "a1")],
+            temperature=0.5,
+            max_tokens=128,
+        )
+        res = await adapter.complete(req)
+        await adapter.aclose()
+
+        (sent,) = seen
+        assert sent.url.path == "/v1beta/models/gemini-2.5-flash:generateContent"
+        assert sent.url.query == b""
+        assert sent.headers["x-goog-api-key"] == key.get_secret_value()
+        assert json.loads(sent.content) == {
+            "system_instruction": {"parts": [{"text": "sys"}]},
+            "contents": [
+                {"role": "user", "parts": [{"text": "q1"}]},
+                {"role": "model", "parts": [{"text": "a1"}]},
+            ],
+            "generationConfig": {"temperature": 0.5, "maxOutputTokens": 128},
+        }
+        assert (res.text, res.model, res.finish_reason) == ("part1part2", "gemini-2.5-flash-001", "STOP")
+        assert res.usage is not None and (res.usage.prompt_tokens, res.usage.completion_tokens) == (7, 3)
+
+    async def test_stream_and_model_segment_validation(self, resolver: Any) -> None:
+        seen: list[httpx.Request] = []
+
+        async def sse() -> Any:
+            yield b'data: {"candidates": [{"content": {"parts": [{"text": "gem"}]}}]}\n\n'
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            seen.append(request)
+            return httpx.Response(200, content=sse())
+
+        adapter = self.make(handler, resolver)
+        chunks = [c async for c in adapter.stream(AIRequest.from_prompt("hi"))]
+        assert chunks == ["gem"]
+        assert seen[0].url.path == "/v1beta/models/gemini-2.5-flash:streamGenerateContent"
+        assert seen[0].url.query == b"alt=sse"
+        with pytest.raises(AIRequestError, match="model must match"):
+            await adapter.complete(AIRequest.from_prompt("hi", model="../other"))
+
+    async def test_mid_stream_errors_and_early_close(self, resolver: Any) -> None:
+        closed = False
+
+        async def openai_err() -> Any:
+            yield b'data: {"error": {"message": "server overload"}}\n\n'
+
+        def openai_handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, content=openai_err())
+
+        openai_adapter = openai(openai_handler, resolver, retry=RetryPolicy(max_attempts=1))
+        with pytest.raises(AIProviderError, match="stream returned an error"):
+            _ = [c async for c in openai_adapter.stream(AIRequest.from_prompt("hi"))]
+        await openai_adapter.aclose()
+
+        gemini_adapter = self.make(openai_handler, resolver)
+        with pytest.raises(AIProviderError, match="stream returned an error"):
+            _ = [c async for c in gemini_adapter.stream(AIRequest.from_prompt("hi"))]
+        await gemini_adapter.aclose()
+
+        async def anthropic_str_err() -> Any:
+            yield b'data: {"type": "error", "error": "boom"}\n\n'
+
+        anthropic_adapter = AnthropicAdapter(
+            "https://api.example.com",
+            "claude-sonnet",
+            SecretStr(secrets.token_urlsafe(32)),
+            allow_private=True,
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, content=anthropic_str_err())),
+            resolver=resolver,
+            retry=RetryPolicy(max_attempts=1),
+        )
+        with pytest.raises(AIProviderError, match="stream returned an error"):
+            _ = [c async for c in anthropic_adapter.stream(AIRequest.from_prompt("hi"))]
+        await anthropic_adapter.aclose()
+
+        class TrackingStream(httpx.AsyncByteStream):
+            async def __aiter__(self) -> Any:
+                yield b'{"message": {"content": "first"}}\n'
+                yield b'{"error": "boom"}\n'
+
+            async def aclose(self) -> None:
+                nonlocal closed
+                closed = True
+
+        ollama = OllamaAdapter(
+            "http://127.0.0.1:11434",
+            "llama3",
+            allow_http=True,
+            allow_loopback=True,
+            transport=httpx.MockTransport(lambda _r: httpx.Response(200, stream=TrackingStream())),
+            resolver=resolver,
+        )
+        gen = ollama.stream(AIRequest.from_prompt("hi"))
+        assert await anext(gen) == "first"
+        await gen.aclose()
+        assert closed
+        await ollama.aclose()

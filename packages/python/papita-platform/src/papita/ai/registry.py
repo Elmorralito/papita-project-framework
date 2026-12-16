@@ -190,6 +190,8 @@ def _settings_factory(
     def build() -> AIAdapter:
         require("httpx", extra="ai")
         from papita.ai.adapters import (  # noqa: PLC0415 - httpx-backed adapters load only when used
+            AnthropicAdapter,
+            GeminiAdapter,
             OllamaAdapter,
             OpenAICompatibleAdapter,
         )
@@ -206,6 +208,14 @@ def _settings_factory(
         }
         if entry.provider == "ollama":
             return OllamaAdapter(entry.base_url, entry.model, entry.timeout, transport, **options)
+        if entry.provider == "anthropic":
+            return AnthropicAdapter(
+                entry.base_url, entry.model, entry.api_key, entry.timeout, transport, **options
+            )
+        if entry.provider == "gemini":
+            return GeminiAdapter(
+                entry.base_url, entry.model, entry.api_key, entry.timeout, transport, **options
+            )
         return OpenAICompatibleAdapter(
             entry.base_url, entry.model, entry.api_key, entry.timeout, transport, **options
         )

@@ -18,6 +18,8 @@ from papita.ai import (
     AIRequest,
     AIResponse,
     AISettings,
+    AnthropicAdapter,
+    GeminiAdapter,
     OllamaAdapter,
     OpenAICompatibleAdapter,
     UnsafeURLError,
@@ -49,6 +51,10 @@ def settings_payload() -> list[dict[str, Any]]:
 def chat_handler(request: httpx.Request) -> httpx.Response:
     if request.url.path == "/api/chat":
         return httpx.Response(200, json={"message": {"content": "from-ollama"}})
+    if request.url.path == "/v1/messages":
+        return httpx.Response(200, json={"content": [{"type": "text", "text": "from-anthropic"}]})
+    if ":generateContent" in request.url.path:
+        return httpx.Response(200, json={"candidates": [{"content": {"parts": [{"text": "from-gemini"}]}}]})
     return httpx.Response(200, json={"choices": [{"message": {"content": "from-openai"}}]})
 
 
@@ -139,6 +145,39 @@ class TestRegistryFromSettings:
         assert len(resolve.calls) == 2
         assert (await hosted.complete(AIRequest.from_prompt("hi"))).text == "from-openai"
         assert (await local.complete(AIRequest.from_prompt("hi"))).text == "from-ollama"
+        await registry.aclose()
+
+    async def test_anthropic_and_gemini_from_settings(self, make_resolver: Any) -> None:
+        resolve = make_resolver({"api.example.com": ["192.0.2.10"]})
+        settings = AISettings(
+            adapters=[
+                {
+                    "name": "claude",
+                    "provider": "anthropic",
+                    "base_url": "https://api.example.com",
+                    "model": "claude-sonnet-4",
+                    "api_key": secrets.token_urlsafe(32),
+                    "allow_private": True,
+                },
+                {
+                    "name": "gem",
+                    "provider": "gemini",
+                    "base_url": "https://api.example.com",
+                    "model": "gemini-2.5-flash",
+                    "api_key": secrets.token_urlsafe(32),
+                    "allow_private": True,
+                },
+            ]
+        )
+        registry = AdapterRegistry.from_settings(
+            settings, transport=httpx.MockTransport(chat_handler), resolver=resolve
+        )
+        claude = registry.get("claude")
+        gem = registry.get("gem")
+        assert isinstance(claude, AnthropicAdapter)
+        assert isinstance(gem, GeminiAdapter)
+        assert (await claude.complete(AIRequest.from_prompt("hi"))).text == "from-anthropic"
+        assert (await gem.complete(AIRequest.from_prompt("hi"))).text == "from-gemini"
         await registry.aclose()
 
     def test_construction_failure_is_not_cached(self, make_resolver: Any) -> None:
