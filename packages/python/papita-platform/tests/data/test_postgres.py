@@ -245,6 +245,7 @@ def test_rls_shared_null_select_and_partitioned_tables(engine: Engine) -> None:
                     "FOR VALUES FROM ('2025-01-01') TO ('2026-01-01')"
                 )
             )
+            conn.execute(text("GRANT USAGE ON SCHEMA rls_probe TO papita_app"))
             for table in ("rls_probe.categories", "rls_probe.txns", "rls_probe.txns_2025"):
                 conn.execute(text(grant_sql(table, "papita_app", ["SELECT", "INSERT", "UPDATE", "DELETE"])))
             conn.execute(text("GRANT USAGE ON SEQUENCE rls_probe.categories_id_seq TO papita_app"))
