@@ -376,7 +376,7 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
     - `barely-ai.env` -> `api`, `orchestrator-realtime`, `orchestrator-heavy`
 - **Firewall (`pve-firewall` on `PIGGIES_PROD` / `PIGGIES_PREPROD`):**
   - Ingress: TCP `3000` from `edge-gw` IPs only; TCP `22` from `CT-RUNNER`; TCP `9100`/`8080` metrics from `CT-MON`.
-  - Egress: TCP `5432` to `CT-PG` (prod only), TCP `7070` to `CT-HATCHET`, TCP `8009,8080` to `barely-ai-agent`, TCP `443` to public internet (Cognito, OAuth, S3) with RFC1918/tailnet blocked.
+  - Egress: TCP `5432` to `CT-PG` (prod only), TCP `443` to `CT-HATCHET` (Caddy TLS; the engine listens on loopback only), TCP `8009,8080` to `barely-ai-agent`, TCP `443` to public internet (Cognito, OAuth, S3) with RFC1918/tailnet blocked.
 
 ### 7.2 Repo changes and cutover steps
 1. Complete D10 hygiene while writing the new files: `.papita/compose.yaml` and `deploy/compose/` use placeholders/env-injected hosts rather than hardcoded private IPs, pool IDs or tailnet names, unblocking `papita doctor secrets`.
@@ -412,7 +412,7 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
   - `hatchet.env` (`HATCHET_CLIENT_TOKEN`) -> `ingestor-orchestrator`
 - **Firewall (`pve-firewall` on `CT-SMM`):**
   - Ingress: TCP `8080` from `edge-gw` IPs only; TCP `22` from `CT-RUNNER`; metrics from `CT-MON`.
-  - Egress: TCP `5432` to `CT-PG`, TCP `7070` to `CT-HATCHET`, optional TCP `8080` to `barely-ai-agent`, and **TCP `443` to public internet** (required for Google OAuth sign-in and Gmail API polling, correcting the over-restrictive comment in `deploy/helm/save-ma-money/values.yaml`), with RFC1918/tailnet otherwise blocked.
+  - Egress: TCP `5432` to `CT-PG`, TCP `443` to `CT-HATCHET` (Caddy TLS), optional TCP `8080` to `barely-ai-agent`, and **TCP `443` to public internet** (required for Google OAuth sign-in and Gmail API polling, correcting the over-restrictive comment in `deploy/helm/save-ma-money/values.yaml`), with RFC1918/tailnet otherwise blocked.
 
 ### 8.2 Repo changes and cutover steps
 1. File a PPT child/program issue (`ops/PPT-NNN: [infra] Adopt papita Compose-PVE delivery contract`) and pair code changes with `.strata/` updates (`strata` strict mode).
