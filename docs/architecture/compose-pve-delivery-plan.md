@@ -97,7 +97,7 @@ is in three states.
 | `power-controller` | P1: versioned papita-lab-power.sh plus sleep 23:00 / wake 06:30 systemd timers on the QDevice Pi (replaces the live cron), core-node placement, onboot/startup order, job calendar moves, one supervised night | pending |
 
 ## Migration strategy, step by step (master runbook)
-Sections 1 to 15 below are the reference detail. This section is the order of execution.
+Sections 1 to 17 below are the reference detail. This section is the order of execution.
 
 ### Principles
 - **One change at a time.** The infrastructure move ships the exact image digests that are live today. App releases resume only after each cutover has soaked.
@@ -244,7 +244,7 @@ Rough duration (estimate): P-1 about 1 week, with P0 running in parallel over 1 
 ### P5. Soak and retire K8s
 36. **Soak for 7 to 14 days.** K8s app deployments go to 0, then the K8s VMs are powered off but not destroyed. Run the drift check, a restore drill, and a failover drill.
 37. **Retire, each as its own approved PR or apply.**
-    - Piggies: remove `deploy/helm/`, `argo-prod-deploy.yml`, `papita-helm.yml`, `deploy/preprod/tailscale-https-gw.yaml` and `deploy/edge/public-rate-limit.yaml`. Then run `papita versions set` (D2).
+    - Piggies: remove `deploy/helm/`, `argo-prod-deploy.yml`, `papita-helm.yml`, `deploy/preprod/tailscale-https-gw.yaml`, `deploy/edge/public-rate-limit.yaml` and `.papita/helm.yaml`. Then run `papita versions set` (D2).
     - save-ma-money: remove `deploy/helm/`.
     - Hub:
       - Delete the Argo apps, then ESO and its IAM user.
@@ -292,7 +292,7 @@ flowchart LR
   - Optional `envs.<env>.power: core|daytime|on-demand` (default `daytime`). The hub derives placement, `onboot`, startup order and alert silences from it, and the nightly power controller reads it from the registry (section 16). `compose check` then requires `restart: unless-stopped` on long-running services and a `stop_grace_period` on worker services.
 - Generic on purpose: every app-specific value lives in the contract, and the workflows and reconcile script only read it.
 
-## 2. CLI (`papita compose ...`) in [main.py](packages/python/papita-platform/src/papita/cli/main.py)
+## 2. CLI (`papita compose ...`) in [main.py](../../packages/python/papita-platform/src/papita/cli/main.py)
 - **`compose check`:** runs static invariants on the merged base, overlay and pins:
   - explicit numeric non-root `user` (`UID > 0`, for example `10001` on Python/Node images or `101` on `nginxinc/nginx-unprivileged`), `read_only: true`, `cap_drop: [ALL]`, `no-new-privileges:true`;
   - no `privileged`, no host network or PID namespace, no `docker.sock` mount, no `extra_hosts: host-gateway` outside local dev;
@@ -300,8 +300,8 @@ flowchart LR
   - every image pinned by digest in the env pins file;
   - published ports bound to `127.0.0.1` or the guest LAN IP only for declared `ingress` entries.
 - **`compose render --env <env> --out <dir>`:** writes the merged files, a pinned-image override (`image: repo:tag@digest`, built from the pins), and a `manifest.json` recording the revision and the sha256 of every file. This bundle is the only thing that goes to the guest.
-- **`doctor project`:** make `REQUIRED_FILES` in [project.py](packages/python/papita-platform/src/papita/cli/project.py) depend on the target, requiring `.papita/compose.yaml` or `.papita/helm.yaml`.
-- **`hub-snippets --target compose-pve`:** extend [hub.py](packages/python/papita-platform/src/papita/cli/hub.py) to print placeholder snippets for the hub: a compose-clients registry entry, a Caddy route, SSM path prefixes, and the `authorized_keys` ForceCommand line. The current Argo output stays as `--target helm`.
+- **`doctor project`:** make `REQUIRED_FILES` in [project.py](../../packages/python/papita-platform/src/papita/cli/project.py) depend on the target, requiring `.papita/compose.yaml` or `.papita/helm.yaml`.
+- **`hub-snippets --target compose-pve`:** extend [hub.py](../../packages/python/papita-platform/src/papita/cli/hub.py) to print placeholder snippets for the hub: a compose-clients registry entry, a Caddy route, SSM path prefixes, and the `authorized_keys` ForceCommand line. The current Argo output stays as `--target helm`.
 - Add tests next to the existing CLI tests: one fixture per invariant, plus round-trip tests for render and pin.
 
 ## 3. Guest-side reconcile: `tools/compose-reconcile/papita-compose-reconcile.sh`
@@ -330,7 +330,7 @@ flowchart LR
 - Leave `reusable-argocd-sync.yml` and `reusable-helm-check.yml` unchanged for the helm target.
 
 ## 5. Copier template and example
-- Add a `deploy_target` question to [copier.yml](copier.yml) with choices `compose-pve` (default) and `helm`.
+- Add a `deploy_target` question to [copier.yml](../../copier.yml) with choices `compose-pve` (default) and `helm`.
 - Gate the existing chart, `.papita/helm.yaml.jinja` and `scripts/vendor-chart.sh` on `helm`.
 - New `compose-pve` files:
   - `.papita/compose.yaml.jinja`;
@@ -381,7 +381,7 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
 ### 7.2 Repo changes and cutover steps
 1. Complete D10 hygiene while writing the new files: `.papita/compose.yaml` and `deploy/compose/` use placeholders/env-injected hosts rather than hardcoded private IPs, pool IDs or tailnet names, unblocking `papita doctor secrets`.
 2. Add `.papita/compose.yaml`, `deploy/compose/compose.deploy.yaml`, `deploy/compose/compose.{preprod,prod}.yaml`, and `deploy/compose/images.{preprod,prod}.yaml`.
-3. Update `ci.yml` to run `reusable-compose-check.yml` alongside `helm-check` during the transition.
+3. Update `ci.yml` to run `reusable-compose-check.yml` alongside `papita-helm.yml` during the transition.
 4. Add `.github/workflows/deploy.yml` (resolve -> `reusable-gitops-promote` -> `reusable-compose-sync` -> `reusable-http-smoke`) and update `docker-release.yml` handoff; keep `argo-prod-deploy.yml` and `papita-helm.yml` until P5 retirement.
 5. Rewrite `deploy/scripts/deploy-preprod.sh` (and `.cursor/skills/preprod-deploy`) around `papita compose render` + SSH reconcile (`--from-local` builds, pushes a dev digest, and deploys to `CT-PREPROD`); update `sync-barely-ai-preprod.sh` to push score-head/SSM secrets instead of K8s ConfigMaps.
 6. Align versions (`D2`: `papita versions set`) once `Chart.yaml` is retired in P5, add `compose` to `.papita/project.toml`, and run `papita agents sync` (human approval required for `deploy/`, `.papita/`, `.github/workflows/`, `agents.lock.json`).
@@ -400,15 +400,16 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
     - `redis` (`redis:7-alpine` with `./deploy/redis/redis.conf`, internal only, ephemeral cache/rate-limit/idempotency).
     - `ingestor-orchestrator` (connects to shared `CT-HATCHET` at `hatchet-grpc.<LAB_DOMAIN>:443` with `HATCHET_CLIENT_TLS_STRATEGY=tls` and a re-issued `SMA_PROD` token; cron limited to awake hours in UTC per section 17.4; enable HTTP healthcheck on the Hatchet worker health port instead of `healthcheck: disable: true`).
     - `migrate` (`profiles: ["migrate"]`, runs `alembic -c /app/alembic.ini upgrade head`).
-  - Dropped in prod/staging overlay: local `postgres-db`, `hatchet-postgres`, `hatchet-lite`, `hatchet-token`, legacy polling `ingestor`, and local `ai-agent` CLI sidecar (if Qwen finance inference is enabled, point `QWEN_FINANCE_BASE_URL` at `barely-ai-agent` over LAN).
+  - Dropped in the prod overlay: local `postgres-db`, `hatchet-postgres`, `hatchet-lite`, `hatchet-token`, legacy polling `ingestor`, and local `ai-agent` CLI sidecar (if Qwen finance inference is enabled, point `QWEN_FINANCE_BASE_URL` at `barely-ai-agent` over LAN).
 - **Database resolution (resolves the `MISC-CORE-RECOVERY.md` open question):**
   - Host `save-ma-money`'s `papita_transactions` database on `CT-PG` (dedicated role and DB, `alembic upgrade head` creates schema `papita_transactions`). That gives `save-ma-money` the same Tier-2 WAL-to-S3 PITR and streaming replica protection without running Postgres on USB NFS or inside the disposable app LXC.
 - **Ingress and `Host` header difference (critical):**
   - `exposure: tailnet` (LAN + Tailscale only via `edge-gw` TLS; never exposed on CloudFront/AWS relay).
   - Unlike Piggies' Next.js BFF, `modules/web/nginx.conf` sets `proxy_set_header Host $http_host;` on `/api/`. With `DEBUG=false`, `papita_txnsapi` enforces `ALLOWED_HOSTS` (`TrustedHostMiddleware`), so `ALLOWED_HOSTS` **must** include the external `<LAB_DOMAIN>` and `<tailnet>` hostnames as well as `api` and `127.0.0.1`, and `ALLOWED_ORIGINS` must match the HTTPS origin.
 - **Per-service secrets (`/run/papita-secrets/` via `papita-ssm-sync`):**
-  - `backend.env` (`DATABASE_URL`, `JWT_SECRET_KEY`, `GOOGLE_OAUTH_*`, `GMAIL_TOKEN_ENCRYPTION_KEY`) -> `migrate`, `api`, `ingestor-orchestrator`
-  - `ingestor-gmail.env` (`GMAIL_CLIENT_*`, `GMAIL_REFRESH_TOKEN`) -> `ingestor-orchestrator` (and `api` only for the shared OAuth/encryption keys required to mint per-user tokens)
+  - `backend.env` (`DATABASE_URL`, `JWT_SECRET_KEY`) -> `migrate`, `api`, `ingestor-orchestrator`
+  - `google.env` (`GOOGLE_OAUTH_*`, `GMAIL_TOKEN_ENCRYPTION_KEY`) -> `api`, `ingestor-orchestrator`
+  - `ingestor-gmail.env` (`GMAIL_CLIENT_*`, `GMAIL_REFRESH_TOKEN`) -> `ingestor-orchestrator`, only if the shared-credential path is still used (save-ma-money plan Q3)
   - `hatchet.env` (`HATCHET_CLIENT_TOKEN`) -> `ingestor-orchestrator`
 - **Firewall (`pve-firewall` on `CT-SMM`):**
   - Ingress: TCP `8080` from `edge-gw` IPs only; TCP `22` from `CT-RUNNER`; metrics from `CT-MON`.
@@ -416,7 +417,7 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
 
 ### 8.2 Repo changes and cutover steps
 1. File a PPT child/program issue (`ops/PPT-NNN: [infra] Adopt papita Compose-PVE delivery contract`) and pair code changes with `.strata/` updates (`strata` strict mode).
-2. Add `.papita/compose.yaml` (standalone deploy Compose file `deploy/compose/compose.deploy.yaml` + env overlays `compose.{preprod,prod}.yaml` + `images.{preprod,prod}.yaml`, leaving root `compose.yaml` untouched as the local B0 developer stack).
+2. Add `.papita/compose.yaml` (standalone deploy Compose file `deploy/compose/compose.deploy.yaml` + one env overlay `compose.prod.yaml` + `images.prod.yaml`, leaving root `compose.yaml` untouched as the local B0 developer stack). save-ma-money has one guest and no preprod guest, so releases go straight to prod behind the environment approval.
 3. Add SHA-pinned callers: `compose-check` in CI (installing pinned `papita-platform` CLI) and `.github/workflows/deploy.yml` triggered after `docker-release.yml` tag publish (`resolve` -> `reusable-gitops-promote` -> `reusable-compose-sync` -> `reusable-http-smoke` against `/api/v1/health/live` and `/`).
 4. Migrate any existing `save-ma-money` Postgres data via `pg_dump`/`pg_restore` into `CT-PG` before P2 cutover; retire `deploy/helm/save-ma-money/` in P5 and refresh `.cursor/rules/gen-custom/project_structure.mdc`.
 
@@ -445,8 +446,8 @@ Each scenario names its trigger, what happens, the expected result, and the plan
 
 ### Failure scenarios
 - **S6. PVE node loss while hosting `PIGGIES_PROD`.**
-  - Trigger: the node goes down. PVE HA fences it (watchdog), then restarts the guest from NFS storage on a surviving node. Docker starts, `papita-ssm-sync` fills `/run/papita-secrets` first (systemd ordering), and the Compose services start under `restart: unless-stopped`.
-  - Expected: a full app outage while fencing and restart run, about 2 to 4 minutes (an estimate to measure in the soak window). This is worse than K8s pod rescheduling only in theory: today the workers have `max_relocate=0` and cannot share a node, so a worker loss already halves capacity. Mitigation if this is not acceptable: the 2x LXC active/active option (caveat C2).
+  - Trigger: the node goes down. App guests sit on node-local `local-lvm` (section 14.2), so PVE HA can only restart them in place once the node returns; it cannot move them. Recovery on another node means the hub provisions a replacement guest and the reconcile redeploys the current `release/<env>` bundle; on boot `papita-ssm-sync` fills `/run/papita-secrets` first (systemd ordering) and the Compose services start under `restart: unless-stopped`.
+  - Expected: a full app outage until the node returns or the replacement guest is up (time to measure in the planned failover drill). An app guest kept on `truenas-nfs-main` instead would get an HA restart on a surviving node in minutes, at the cost of NFS I/O on the USB pool (section 14.3a). Today K8s is not better in practice: the workers have `max_relocate=0` and cannot share a node, so a worker loss already halves capacity. Mitigation if this is not acceptable: the 2x LXC active/active option (caveat C2).
 - **S7. Active edge-gw fails.**
   - Trigger: Keepalived moves the LAN VIP to edge-b. On the tailnet side the AWS relay targets one tailnet identity, which has no VIP.
   - Expected: LAN and tailnet clients recover in seconds. Public traffic recovers only if the relay can fail over (caveat C6).
@@ -512,7 +513,7 @@ flowchart LR
 
 ### Availability (estimate)
 - Per deploy: `up -d` recreates the changed services, so expect a few seconds of 502s per changed service (no rolling update). Mitigation: Caddy `lb_try_duration` and `lb_try_interval` retries hide short gaps. Use blue/green (caveat C3) only if that is not enough.
-- Per node failure: about 2 to 4 minutes (S6), compared with "maybe zero" on K8s. In practice K8s also suffered, because of the worker pinning.
+- Per node failure: a full outage until the node returns or a replacement guest is deployed (S6), compared with "maybe zero" on K8s. In practice K8s also suffered, because of the worker pinning. C2 (2x active/active) is the mitigation.
 
 ### Storage I/O
 - The main pool is on external USB enclosures with 2.5-inch, probably SMR, drives (section 14.3a). Random IOPS and fsync latency are the binding limits for every NAS-backed guest. Until tier 1 lands, keep Docker layers and stateless app guests on node `local-lvm`, not on NFS. Today CT-MON and CT-RUNNER have their root disks on the NFS root export; move CT-RUNNER (the runner, which builds images) to `local-lvm` in NAS tier 0.
@@ -587,7 +588,7 @@ Each caveat lists its mitigation and where that mitigation lives in this plan.
   - Mitigation: template-drift renders both targets in CI. Deprecating helm is a later decision.
   - Note: `compose-pve` is SSH plus Compose underneath, so the same contract could target any Docker host later. Keep PVE specifics in the hub.
 - **C13. save-ma-money is not a framework repo.**
-  - It uses its own PPT conventions, Python 3.12 rules and `.strata` memory. It consumes only the CLI (a pinned pip install in CI) and the reusable workflows.
+  - It uses its own PPT conventions, lint rules and `.strata` memory. It consumes only the CLI (a pinned pip install in CI) and the reusable workflows.
   - Risk: a framework release can break it through workflow input changes. Mitigation: SHA pins and the `UPGRADING.md` discipline.
 - **C15. The NAS is the single point of failure under all HA.**
   - Problem: PVE HA only protects against node loss. A NAS outage takes down every HA guest at once, and today the backups share that pool.
@@ -674,7 +675,7 @@ flowchart LR
 - **Copy 1:** the NAS pool, with hourly, daily and weekly snapshots (fast rollback from human error or ransomware).
 - **Copy 2:** separate hardware on the LAN. A ZFS replication target, which can be a small box with one CMR disk because the data is about 22 GB today. Optionally Proxmox Backup Server for deduplicated, verified guest backups.
 - **Copy 3:** off-site, in S3 in the project's selected Region (us-east-2). This holds the encrypted TrueNAS Cloud Backup (restic-based) of vzdump archives, the TrueNAS config export and the Postgres WAL/base backups. Expect well under 1 USD a month at current size. No cross-Region replication (AWS project constraint).
-- **Smaller blast radius:** the Compose app guests are stateless and can be rebuilt from bundles, so they can live on `local-lvm` and run as 2x active/active on two nodes (this resolves caveat C2 without the NAS). Only the stateful tier needs the NAS: Postgres, Prometheus TSDB, Hatchet config, edge-gw Tailscale state. Postgres also gets a streaming replica on another node's local storage, so a NAS outage becomes a manual promote, not a restore.
+- **Smaller blast radius:** the Compose app guests are stateless and can be rebuilt from bundles, so they can live on `local-lvm` and run as 2x active/active on two nodes (this makes caveat C2's two-guest option possible without the NAS). Only the stateful tier needs the NAS: Postgres, Prometheus TSDB, Hatchet config, edge-gw Tailscale state. Postgres also gets a streaming replica on another node's local storage, so a NAS outage becomes a manual promote, not a restore.
 
 ### 14.3 Hardening tiers
 Decided 2026-12-16: tier 1 is approved, plus a small second box as the LAN replication target (tier 2, item 1). A managed UPS already exists, so tier 1 item 5 is NUT configuration only, with no purchase.
@@ -704,7 +705,7 @@ Decided 2026-12-16: tier 1 is approved, plus a small second box as the LAN repli
    - It also hosts PBS (item 3), so guest backups never share the primary NAS.
 2. Postgres PITR: pgBackRest or WAL-G from CT-PG to S3, plus a streaming replica on another node's `local-lvm`. The promote runbook stays manual, because the database is never auto-failed-over.
 3. Optional PBS (on the replication box, not on the NAS) with verify and prune jobs, replacing ad-hoc vzdump crons.
-4. Not recommended: Ceph on 3 small nodes, one of which is currently down, or a second TrueNAS in active/standby. Both are large operational costs for a lab.
+4. Not recommended: Ceph across the 4 small nodes, or a second TrueNAS in active/standby. Both are large operational costs for a lab.
 
 ### 14.3a The external (USB) disk caveat for the main pool
 Today the entire HA data path is NFS, on ZFS, over external USB enclosures with 2.5-inch 5400 rpm and probably SMR drives. That is the weakest layer in the whole architecture, and it shapes the decisions below.
@@ -783,7 +784,7 @@ Today the entire HA data path is NFS, on ZFS, over external USB enclosures with 
 - **Quarterly:** disk age and capacity review, a TrueNAS minor update window, a Tailscale ACL review, the AWS Free plan status (expiry 2027-04), and practising the ordered full-lab shutdown and wake-lab.
 
 ### 15.3 Planned node maintenance (fixes the freeze trap)
-- With `shutdown_policy=freeze`, a plain node reboot freezes its HA guests in place, and they stay down until the node returns. That is how `vm:W1` is stuck today.
+- With `shutdown_policy=freeze`, a plain node reboot freezes its HA guests in place, and they stay down until the node returns. That is how `vm:W1` stayed down from 2026-12-15 until the operator restarted it.
 - Use PVE node maintenance mode (`ha-manager crm-command node-maintenance enable <node>`) before planned reboots. HA guests migrate off, the node is patched and rebooted, then maintenance is disabled and guests move back by affinity.
 - One node at a time, and never while another node or the QDevice is degraded.
 - Disable unattended automatic reboots from the node upgrade cron (setup step 1). Keep the unattended security downloads, but run reboots inside the attended rolling window. The node-3 outage lines up with the 23:00 local sleep schedule, not the Saturday upgrade cron (section 16.1).
