@@ -11,6 +11,7 @@ from typing import Any
 
 from papita import __version__
 from papita.cli import agents as agents_cmd
+from papita.cli.compose import ComposeError, check_compose, render_bundle
 from papita.cli.gitops import GitopsError, check_commit, parse_image_spec, pin_images
 from papita.cli.hub import (
     DEFAULT_CLIENT_LABEL,
@@ -84,10 +85,30 @@ def _hub(args: argparse.Namespace) -> int:
             client_label_key=args.client_label_key,
             secret_prefix=args.secret_prefix,
             env_branch_prefix=args.env_branch_prefix,
+            target=args.target,
         )
     except ValueError as exc:
         return _tool_error("hub-snippets", exc)
     print(text, end="")
+    return 0
+
+
+def _compose(args: argparse.Namespace) -> int:
+    root = Path(args.root).resolve()
+    try:
+        if args.compose_command == "check":
+            findings = check_compose(root, args.env)
+        else:
+            manifest = render_bundle(root, args.env, Path(args.out), args.revision)
+            print(manifest)
+            return 0
+    except (ComposeError, OSError) as exc:
+        return _tool_error("compose", exc)
+    for finding in findings:
+        print(finding, file=sys.stderr)
+    if findings:
+        return 1
+    print("compose check OK")
     return 0
 
 
@@ -206,6 +227,20 @@ def _agents(args: argparse.Namespace) -> int:
     if not (result.written or result.removed):
         print("agent pack up to date")
     return 0
+
+
+def _add_compose(sub: Any) -> None:
+    compose = sub.add_parser("compose", help="check and render a Compose-on-Proxmox bundle (no guest access)")
+    shared = argparse.ArgumentParser(add_help=False)
+    shared.add_argument("--root", default=".")
+    compose_sub = compose.add_subparsers(dest="compose_command", required=True)
+    check = compose_sub.add_parser("check", parents=[shared], help="fail on guest-invariant violations")
+    check.add_argument("--env", help="one environment; default is every environment in the contract")
+    render = compose_sub.add_parser("render", parents=[shared], help="write the bundle and manifest.json")
+    render.add_argument("--env", required=True)
+    render.add_argument("--out", required=True, help="directory to write; created if missing")
+    render.add_argument("--revision", help="revision recorded in the manifest (default: git HEAD)")
+    compose.set_defaults(func=_compose)
 
 
 def _add_gitops(sub: Any) -> None:
@@ -382,7 +417,14 @@ def build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_ENV_BRANCH_PREFIX,
         help="git ref prefix of the env branches the Applications track",
     )
+    hub.add_argument(
+        "--target",
+        default="helm",
+        choices=("helm", "compose-pve"),
+        help="helm prints Argo CD snippets; compose-pve prints hub placeholders",
+    )
     hub.set_defaults(func=_hub)
+    _add_compose(sub)
 
     _add_gitops(sub)
     _add_versions(sub)

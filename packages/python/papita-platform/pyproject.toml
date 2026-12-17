@@ -16,6 +16,7 @@ classifiers = [
 dependencies = [
     "pydantic>=2.10,<3",
     "pydantic-settings>=2.7,<3",
+    "pyyaml>=6.0.2,<7",
 ]
 
 [project.urls]
@@ -74,6 +75,7 @@ ruff = ">=0.8"
 mypy = ">=1.14"
 interrogate = ">=1.7"
 types-requests = "*"
+types-pyyaml = "*"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
