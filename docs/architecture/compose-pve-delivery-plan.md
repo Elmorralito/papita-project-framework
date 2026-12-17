@@ -26,6 +26,10 @@ is in three states.
 - **Hatchet behaviour outside K8s:** checked against the Hatchet docs on 2026-12-16 (section 17.1):
   addressing and token re-issue, the TLS default, cron skip semantics, worker heartbeats and drain,
   the UTC startup guard, and tenant limits.
+- **App and hub repos:** the hub's `piggies-prod` Argo app layers `values.lab.yaml` then
+  `values.public.yaml`, so the legacy outbox worker is off in prod; save-ma-money's Hatchet worker
+  reads per-user Gmail tokens from the database, so it needs no shared `GMAIL_REFRESH_TOKEN`; and
+  `barely-ai-agent` accepts its APIs (8080, 8009) from the lab LAN and the tailnet only.
 - **Current lab tooling:** a review of papita-proxmox-lab (section 16.1). There is no committed
   sleep/wake schedule, and the runbook's vote and router assumptions are out of date.
 
@@ -41,19 +45,29 @@ is in three states.
   (section 14.3).
 - The `papita.jobs.hatchet` plaintext rule for Compose service names is deferred to the P0 work
   (section 17.6).
+- C2: one `PIGGIES_PROD` guest at P4; the contract gets the optional `guests[]` field in P0 so a
+  2x active/active move later is not a breaking change.
+- C5: `PIGGIES_PROD` is a QEMU VM (public-facing, kernel isolation); `CT-PREPROD` and `CT-SMM`
+  stay unprivileged LXC.
+- C6, option (b): the AWS relay gets two upstreams with health checks, as a hub-plan change.
+- save-ma-money: it runs in the lab K8s today (owner, 2026-12-16), so P2 is a migration; it
+  consumes only the pinned `papita` CLI (no `.papita/project.toml`, no agent sync); and the Qwen
+  finance model is wired to `barely-ai-agent` in P2.
 
 ### Open
 
-- **Decisions:** C2 (one prod guest or 2x active/active), C5 (prod as LXC or QEMU VM) and C6 (relay
-  with two upstreams), all before P1 guest provisioning.
 - **Still to verify on the live lab:**
-  - QDevice votes after node-2's join (`pvecm status`, step 5b);
-  - node-2's ring0 address mismatch and its failing `apt-get update`;
+  - the QDevice's own vote count (`pvecm status` on a node, step 5b). On 2026-12-17 at about
+    00:36 UTC the MCP showed 4/4 nodes online at 1 vote each, quorate, the QDevice connected (Net,
+    LMS) and HA `shutdown_policy=freeze`, but it does not expose the QDevice votes;
+  - node-2's failing `apt-get update`, its WoL MAC and its HA affinity (corosync now sees it
+    online and the NAS sees its NFS session from its ring0 address, re-checked 2026-12-17);
   - why node-3 missed its wake;
   - the boot pool layout, where the system dataset lives, and whether `sde` and `sdb` are
     physically external;
   - the uncommitted live sleep/wake cron;
-  - where save-ma-money's database lives today (P2 step 19).
+  - where save-ma-money's database lives today (P2 step 19; it runs in K8s, but the local
+    `kubectl` credentials were rejected on 2026-12-16, so the namespace was not inspected).
 - **Hatchet preflight** (section 17.2): engine version, database timezone, message-queue kind,
   keyset location and the limits flag.
 - **Not measured yet:** the capacity, latency, availability and energy figures in sections 11 and
@@ -63,7 +77,7 @@ is in three states.
 
 | ID | Item | Status |
 |----|------|--------|
-| `stabilize-now` | P-1 incident triage (human-approved): node-3 back, ct:PG and vm:W1 started (operator, 2026-12-16); still open: find why node-3 missed its wake; finish the node-2 rejoin (offline to corosync, NFS from a non-ring0 address, apt-get update failing, WoL); take local-disk K8s VMs out of HA or accept restart-in-place | pending |
+| `stabilize-now` | P-1 incident triage (human-approved): node-3 back, ct:PG and vm:W1 started (operator, 2026-12-16); still open: find why node-3 missed its wake; finish the node-2 rejoin (apt-get update failing, WoL MAC, HA affinity; corosync membership and the NFS address are fixed as of 2026-12-17); take local-disk K8s VMs out of HA or accept restart-in-place | pending |
 | `nas-tier0` | NAS tier 0: USB topology (mirror halves on separate controllers, no hubs, enclosure sleep off), USB-drop alerting, sdb cable, pg_test_fsync baseline, main_data_storage/pve child dataset plus disk moves, snapshot tasks, config export, scrub/SMART schedule, autotrim, backup placement, NFS ACL cleanup (including the unused oci-images export), CT-RUNNER rootfs to local-lvm | pending |
 | `nas-offbox` | Off-box copies: ZFS replication target (LAN) plus TrueNAS Cloud Backup to S3 in the selected Region; Postgres WAL/base backups (PITR) plus a streaming replica on local-lvm | pending |
 | `nas-tier1` | NAS tier 1 (approved): new internal 3.5-inch CMR pool (SATA or HBA) migrated with zfs send/recv plus storage ID repoint, retiring the external USB pool; reuse HD710 Pro drives as rotating offline backups; mirror core-components and the boot pool; NUT on the existing managed UPS; second ZFS box (replication target and PBS) | pending |
@@ -75,7 +89,7 @@ is in three states.
 | `reconcile` | Write tools/compose-reconcile/papita-compose-reconcile.sh with flock, allowlist, checksum verify, guest image-policy re-check, migrate via run --rm, up --wait, rollback, deployed.json; add bats tests | pending |
 | `workflows` | Add reusable-compose-check.yml, reusable-compose-sync.yml and reusable-compose-drift.yml (needs approval for .github/workflows edits) | pending |
 | `baseline` | Capture the pre-cutover baseline (node CPU/RAM over 7 days, CloudFront p50/p95/p99, deploy durations) using read-only tools | pending |
-| `decide-c2-c5` | Decide before the Piggies prod cutover: single guest vs 2x LXC active/active (C2), LXC vs QEMU VM for prod (C5), relay dual-upstream (C6) | pending |
+| `decide-c2-c5` | Decided 2026-12-16: single prod guest with optional `guests[]` (C2), QEMU VM for Piggies prod and LXC elsewhere (C5), relay dual-upstream (C6) | done |
 | `template` | Add deploy_target to copier.yml, compose-pve template files, gate the helm files, branch the deploy/release callers; regenerate the example; template-drift for both targets | pending |
 | `docs-agents` | Write ADR 0015, the deploy-compose-pve guide, the UPGRADING note, and the compose component rule plus skill reference | pending |
 | `release` | Cut a minor framework release via papita release (approval required) | pending |
@@ -127,7 +141,7 @@ Rough duration (estimate): P-1 about 1 week, with P0 running in parallel over 1 
    - Status (re-verified 2026-12-16 about 21:50 UTC): the operator brought node-3 back, `ct:PG` and `vm:W1` are `started`, and vm:CP was restarted on node-1 after about 25 aborted HA migrations to node-4 (its disk is on node-1's `local-lvm`). node-2 rejoined the cluster at 21:28 UTC and is kept as a 4th node.
    - Do:
      - Find why node-3 missed its wake. Its last HA heartbeat (04:00:22 UTC, which is 23:00 local) matches the live 23:00 sleep schedule, so the likely cause is a failed wake, not a crash. Check BIOS/NIC WoL, `pvenode config get --property wakeonlan`, and the Pi's wake logs (section 16.1).
-     - Finish the node-2 rejoin: corosync sees it offline on its ring0 address while TrueNAS sees its NFS session from a different LAN address, so fix its management IP (or ring0) to match; fix the failing `apt-get update`; set its WoL MAC; decide its HA affinity (no rule includes it today).
+     - Finish the node-2 rejoin: fix the failing `apt-get update`; set its WoL MAC; decide its HA affinity (no rule includes it today, and its LRM is idle). Re-checked 2026-12-17: corosync sees it online and TrueNAS sees its NFS session from its ring0 address, so the address mismatch is resolved.
      - HA for the K8s VMs (vm:CP, vm:W1, vm:W2): their OS disks are on node-local `local-lvm`, so HA can only restart them in place, and every relocation attempt aborts. Remove them from HA (`ha-manager remove`) or accept restart-in-place, and keep them out of node-affinity rebalancing.
    - Gate: approval for each live action.
    - Verify: `pve_cluster_health` shows 4/4 online; `pve_get_ha_status` shows no `error`, `freeze` or `migrate`; `pg_isready` on CT-PG succeeds; TrueNAS lists node-2's NFS session from its ring0 address.
@@ -170,7 +184,7 @@ Rough duration (estimate): P-1 about 1 week, with P0 running in parallel over 1 
 13. **Hub groundwork.**
     - Do: the `connectors/compose.clients.registry.yaml` schema; pve-firewall security groups (edge, app, stateful, runner, monitor); a reusable `lxc-guest` profile for Compose guests (Debian 13, `nesting=1,keyctl=1`, Docker and containerd pinned, `userland-proxy: false`); an installer for `papita-ssm-sync` (systemd ordered before Docker) and the pinned reconcile script; per-environment SSH deploy keys stored as GitHub Environment secrets.
     - Gate: `terraform plan`, shown to you, then approval, then Atlantis apply.
-14. **Decide before provisioning app guests:** C2 (one prod guest or 2x active/active), C5 (prod as LXC or QEMU VM), C6 (relay with two upstreams). C17 is decided: preprod uses a guest-local Hatchet, so size CT-PREPROD with about 1 GiB more RAM.
+14. **Decisions before provisioning app guests (all decided 2026-12-16):** C2, one prod guest with the optional `guests[]` field; C5, `PIGGIES_PROD` as a QEMU VM and the other app guests as LXC; C6, the relay gets two upstreams. C17 is decided: preprod uses a guest-local Hatchet, so size CT-PREPROD with about 1 GiB more RAM.
 15. **P1b. edge-gw in front of K8s (strangler).**
     - Do: build CT-EDGE-A/B (Caddy with route53 and ratelimit modules, Tailscale with persistent state, Keepalived VIP). Routes initially point at the existing K8s ingress, so nothing behind it changes. Add LAN DNS records.
     - Flip: change the relay upstream list (C6) from the K8s public gateway to edge-gw, keeping `X-Origin-Verify` and the 180 req/min limit.
@@ -187,7 +201,7 @@ Rough duration (estimate): P-1 about 1 week, with P0 running in parallel over 1 
     - Rollback: stop CT-HATCHET, scale the K8s Hatchet back up, and revert the host, TLS strategy and token (keep the old tokens until the 24-hour soak ends).
 17. **Monitoring before any app moves.** CT-MON scrapes edge-gw, CT-HATCHET and the future guests. Deploy the `papita-lab-health` exporter and alert rules (section 15.1).
 18. **Provision empty app guests.**
-    - Do: CT-SMM (save-ma-money), CT-PREPROD (PIGGIES_PREPROD) and PIGGIES_PROD (per the C2/C5 decision), all on `local-lvm`, with Docker, the reconcile allowlist and secrets synced from the existing `/papita/lab/<app>/<env>/*` SSM paths (the same parameters ESO uses today).
+    - Do: CT-SMM (save-ma-money), CT-PREPROD (PIGGIES_PREPROD) and PIGGIES_PROD (one QEMU VM, per C2 and C5; the other two are LXC), all on `local-lvm`, with Docker, the reconcile allowlist and secrets synced from the existing `/papita/lab/<app>/<env>/*` SSM paths (the same parameters ESO uses today).
     - Verify: reconcile `status` answers on each guest. Firewall negative tests: forbidden sources cannot reach the app ports, and egress to RFC1918 is blocked except the allowed services.
 18b. **Daily power controller** (section 16.3 and 16.4).
     - Do: place the core guests on the core node (HA node-affinity), set `onboot` and the startup order, move the job calendar (section 16.5), and install the versioned `papita-lab-power.sh` with the sleep and wake timers on the QDevice Pi. That replaces the live cron.
@@ -354,7 +368,7 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
 - **Images (unchanged):**
   - `ghcr.io/<owner>/piggies-vetpharma-track-backend` (UID `10001`, single image with `docker-entrypoint.sh` roles `api`, `migrate`, `orchestrator-heavy`, `orchestrator-realtime`).
   - `ghcr.io/<owner>/piggies-vetpharma-track-frontend` (UID `10001`, Next.js standalone BFF on `:3000`).
-- **Prod guest(s) (`PIGGIES_PROD`, `local-lvm`, 4c / 4 to 6 GiB):**
+- **Prod guest (`PIGGIES_PROD`, QEMU VM per C5, `local-lvm`, 4c / 4 to 6 GiB; one guest per C2):**
   - Compose services: `frontend` (`:3000`, published to guest LAN IP for `edge-gw` only), `api` (`:8000`, internal network only), `redis` (`redis:7-alpine`, internal, ephemeral), `orchestrator-realtime`, `orchestrator-heavy`, and `migrate` (`profiles: ["migrate"]`, run via `docker compose run --rm migrate`).
   - Legacy polling workers (`outbox`, `projector`, `scans`, `receipt-extract`) stay absent; Hatchet workers own those roles.
   - Read-only filesystem adjustments: `frontend` gets `tmpfs: [/tmp, /app/.next/cache]`; `api` and workers get `tmpfs: [/tmp]`.
@@ -400,7 +414,7 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
     - `redis` (`redis:7-alpine` with `./deploy/redis/redis.conf`, internal only, ephemeral cache/rate-limit/idempotency).
     - `ingestor-orchestrator` (connects to shared `CT-HATCHET` at `hatchet-grpc.<LAB_DOMAIN>:443` with `HATCHET_CLIENT_TLS_STRATEGY=tls` and a re-issued `SMA_PROD` token; cron limited to awake hours in UTC per section 17.4; enable HTTP healthcheck on the Hatchet worker health port instead of `healthcheck: disable: true`).
     - `migrate` (`profiles: ["migrate"]`, runs `alembic -c /app/alembic.ini upgrade head`).
-  - Dropped in the prod overlay: local `postgres-db`, `hatchet-postgres`, `hatchet-lite`, `hatchet-token`, legacy polling `ingestor`, and local `ai-agent` CLI sidecar (if Qwen finance inference is enabled, point `QWEN_FINANCE_BASE_URL` at `barely-ai-agent` over LAN).
+  - Dropped in the prod overlay: local `postgres-db`, `hatchet-postgres`, `hatchet-lite`, `hatchet-token`, legacy polling `ingestor`, and local `ai-agent` CLI sidecar (the Qwen finance model is wired in P2: `QWEN_FINANCE_BASE_URL` points at `barely-ai-agent` over the LAN).
 - **Database resolution (resolves the `MISC-CORE-RECOVERY.md` open question):**
   - Host `save-ma-money`'s `papita_transactions` database on `CT-PG` (dedicated role and DB, `alembic upgrade head` creates schema `papita_transactions`). That gives `save-ma-money` the same Tier-2 WAL-to-S3 PITR and streaming replica protection without running Postgres on USB NFS or inside the disposable app LXC.
 - **Ingress and `Host` header difference (critical):**
@@ -409,11 +423,10 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
 - **Per-service secrets (`/run/papita-secrets/` via `papita-ssm-sync`):**
   - `backend.env` (`DATABASE_URL`, `JWT_SECRET_KEY`) -> `migrate`, `api`, `ingestor-orchestrator`
   - `google.env` (`GOOGLE_OAUTH_*`, `GMAIL_TOKEN_ENCRYPTION_KEY`) -> `api`, `ingestor-orchestrator`
-  - `ingestor-gmail.env` (`GMAIL_CLIENT_*`, `GMAIL_REFRESH_TOKEN`) -> `ingestor-orchestrator`, only if the shared-credential path is still used (save-ma-money plan Q3)
   - `hatchet.env` (`HATCHET_CLIENT_TOKEN`) -> `ingestor-orchestrator`
 - **Firewall (`pve-firewall` on `CT-SMM`):**
   - Ingress: TCP `8080` from `edge-gw` IPs only; TCP `22` from `CT-RUNNER`; metrics from `CT-MON`.
-  - Egress: TCP `5432` to `CT-PG`, TCP `443` to `CT-HATCHET` (Caddy TLS), optional TCP `8080` to `barely-ai-agent`, and **TCP `443` to public internet** (required for Google OAuth sign-in and Gmail API polling, correcting the over-restrictive comment in `deploy/helm/save-ma-money/values.yaml`), with RFC1918/tailnet otherwise blocked.
+  - Egress: TCP `5432` to `CT-PG`, TCP `443` to `CT-HATCHET` (Caddy TLS), TCP `8080` to `barely-ai-agent` (Qwen finance model), and **TCP `443` to public internet** (required for Google OAuth sign-in and Gmail API polling, correcting the over-restrictive comment in `deploy/helm/save-ma-money/values.yaml`), with RFC1918/tailnet otherwise blocked.
 
 ### 8.2 Repo changes and cutover steps
 1. File a PPT child/program issue (`ops/PPT-NNN: [infra] Adopt papita Compose-PVE delivery contract`) and pair code changes with `.strata/` updates (`strata` strict mode).
@@ -538,7 +551,7 @@ Each caveat lists its mitigation and where that mitigation lives in this plan.
 - **C2. Single-guest blast radius.**
   - Problem: one Compose guest per env means a guest or node failure is a full outage (S6).
   - Option: run `PIGGIES_PROD` as 2x LXC behind Caddy upstream health checks. This needs a stateless API and BFF (sessions in Redis or Postgres, not in memory), a shared Redis outside both guests, and workers that tolerate duplicate consumers (Hatchet already handles that).
-  - Decide this before the Piggies prod cutover. The contract would need `replicas_hosts` or a `guests[]` list, so add it as an optional field now to avoid a breaking change later.
+  - Decision (2026-12-16): one guest at P4. The optional `guests[]` field ships with the P0 contract so the 2x option stays a non-breaking change.
 - **C3. No rolling or zero-downtime updates.**
   - Problem: `up -d` recreates containers in place.
   - Options: Caddy retries (default), or blue/green (two Compose projects, `<project>-blue` and `<project>-green`, with Caddy's upstream switched after the health check). Blue/green doubles RAM during deploys and complicates the reconcile, so it is out of scope for v1. Leave room for it in the reconcile command set.
@@ -550,7 +563,8 @@ Each caveat lists its mitigation and where that mitigation lives in this plan.
 - **C5. Docker in an unprivileged LXC.**
   - Problem: it needs `nesting=1,keyctl=1`, it shares the host kernel, and runc and AppArmor security updates have broken Docker-in-LXC on Proxmox before.
   - Mitigation: pin the Docker and containerd versions on the guests, test PVE and runc upgrades on preprod first, and keep `apparmor` profiles default.
-  - Alternative for prod: a QEMU VM (about 300 to 500 MiB more overhead) for full kernel isolation. This is the main security trade-off still open.
+  - Alternative for prod: a QEMU VM (about 300 to 500 MiB more overhead) for full kernel isolation.
+  - Decision (2026-12-16): `PIGGIES_PROD` is a QEMU VM; `CT-PREPROD` and `CT-SMM` stay unprivileged LXC with the mitigations above.
 - **C9. Isolation is coarser in some places and stronger in others.**
   - pve-firewall enforces L3/L4 between guests, which is an upgrade over today, where Flannel never enforced NetworkPolicy.
   - Inside one guest, though, Compose networks are the only boundary between services.
@@ -571,7 +585,7 @@ Each caveat lists its mitigation and where that mitigation lives in this plan.
     - (a) Keep a single active Tailscale identity on whichever node holds the VIP. This needs persistent tailscaled state moved on failover, which is slow and fragile.
     - (b) Give the relay a list of two upstreams with health checks. This changes the relay config, which contradicts the RFC's "0 changes on AWS".
     - (c) Accept tailnet failover by manual retag.
-  - Recommendation: (b), as a small relay config change done in the hub plan. Keep the tag name (`tag:k8s-public-gw`, renamed later) so the ACLs do not change on cutover day.
+  - Decision (2026-12-16): (b), as a small relay config change done in the hub plan. Keep the tag name (`tag:k8s-public-gw`, renamed later) so the ACLs do not change on cutover day.
 - **C12. Observability rewrite.**
   - Problem: kube-state-metrics, kubelet and cAdvisor-through-the-apiserver scrapes go away.
   - Mitigation: rewrite the CT-MON scrape configs, dashboards and alerts for node-exporter, cAdvisor per guest, Caddy, Hatchet, and the reconcile's `deployed.json` (exported as a textfile metric: revision and timestamp). Alerts for "pod not ready" become "container unhealthy" and "Compose service missing".
@@ -630,7 +644,7 @@ This section lives in papita-proxmox-lab (runbooks, MCP, setup scripts) and the 
 
 ### 14.1 Live findings (read-only MCP check, 2026-12-16; re-verified about 21:50 UTC)
 - **Cluster:**
-  - Four members, 1 vote each, plus the QDevice (Net, LMS, connected). node-2 rejoined at 21:28 UTC and is kept as a 4th node, but corosync shows it offline on its ring0 address while TrueNAS sees its NFS session from a different LAN address; its `apt-get update` also fails. node-1, node-3 and node-4 are online and quorate.
+  - Four members, 1 vote each, plus the QDevice (Net, LMS, connected). node-2 rejoined at 21:28 UTC and is kept as a 4th node, but corosync shows it offline on its ring0 address while TrueNAS sees its NFS session from a different LAN address; its `apt-get update` also fails. node-1, node-3 and node-4 are online and quorate. Re-checked 2026-12-17 at about 00:36 UTC: all 4 nodes online, and node-2's NFS session comes from its ring0 address.
   - QDevice votes are not visible over REST. Because node-2 joined while the QDevice was configured, its votes may still reflect the 3-node layout; confirm with `pvecm status` (step 5b).
   - Earlier today node-3 had been offline since 2026-12-15 04:00 UTC (a missed wake); the operator brought it back and `vm:W1` is running again.
   - Proxmox nodes report UTC (HA and task timestamps match UTC).
@@ -654,7 +668,7 @@ This section lives in papita-proxmox-lab (runbooks, MCP, setup scripts) and the 
 - **Scrubs:** weekly on Sunday at 00:00 UTC for both pools, with the default 35-day threshold, so in practice about every 5 weeks. The last run (2026-11-22, 0 errors) finished at 08:00 and 10:12 UTC; the main scrub takes about 2.2 hours and may overlap the Sunday vzdump cron (nodes run on UTC). `autotrim` is off on the SSD pool.
 - **SMART:** the latest short tests pass on all seven disks (`sde` at about 50,200 hours, `sda` at about 21,600).
 - **NFS exports:** four, all open to the whole `/16` with root mapped to root: the pool root, `ct-templates`, `logs`, and `oci-images` (unused, 98 KB). The `k8s-csi` dataset (147 KB) has no export of its own.
-- **NFS clients:** node-1, node-3, node-4, node-2 (from a non-ring0 address), k8s-worker-b (NFS v4.2, NFS CSI) and the QDevice Pi. The QDevice depending on the NAS is a coupling to remove.
+- **NFS clients:** node-1, node-3, node-4, node-2 (from a non-ring0 address on 2026-12-16; from its ring0 address on 2026-12-17), k8s-worker-b (NFS v4.2, NFS CSI) and the QDevice Pi. The QDevice depending on the NAS is a coupling to remove.
 - **Apps:** Scrutiny is running. The TrueNAS Tailscale app is stopped (decide whether to remove or keep it). Both have pending updates.
 - **MCP gaps:**
   - `truenas_list_disks` fails on 25.04.2, because `disk.temperature_alerts` now requires a `names` argument.
