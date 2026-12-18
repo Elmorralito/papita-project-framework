@@ -43,6 +43,6 @@
     "typescript": "5.9.3"
   },
   "devDependencies": {
-    "@types/node": "26.6.11"
+    "@types/node": "26.6.12"
   }
 }
