@@ -11,7 +11,6 @@ from typing import Any
 
 from papita import __version__
 from papita.cli import agents as agents_cmd
-from papita.cli.compose import ComposeError, check_compose, render_bundle
 from papita.cli.gitops import GitopsError, check_commit, parse_image_spec, pin_images
 from papita.cli.hub import (
     DEFAULT_CLIENT_LABEL,
@@ -94,6 +93,10 @@ def _hub(args: argparse.Namespace) -> int:
 
 
 def _compose(args: argparse.Namespace) -> int:
+    # Imported here so `papita doctor secrets` can run from a source tree
+    # before optional dependencies such as pydantic are installed.
+    from papita.cli.compose import ComposeError, check_compose, render_bundle  # noqa: PLC0415
+
     root = Path(args.root).resolve()
     try:
         if args.compose_command == "check":

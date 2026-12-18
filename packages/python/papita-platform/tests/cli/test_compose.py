@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -190,6 +192,28 @@ def test_render_manifest_hashes_match_files(tmp_path: Path) -> None:
     override = yaml.safe_load((out / "images.override.yaml").read_text(encoding="utf-8"))
     assert override["services"]["api"]["image"] == API
     assert main(["compose", "check", "--root", str(tmp_path), "--env", "prod"]) == 0
+
+
+def test_cli_import_does_not_require_pydantic() -> None:
+    src = Path(__file__).resolve().parents[2] / "src"
+    script = (
+        "import sys\n"
+        "class _Block:\n"
+        "    def find_spec(self, fullname, path, target=None):\n"
+        "        if fullname == 'pydantic' or fullname.startswith('pydantic.'):\n"
+        "            raise ModuleNotFoundError(fullname)\n"
+        "        return None\n"
+        "sys.meta_path.insert(0, _Block())\n"
+        "import papita.cli.main\n"
+    )
+    result = subprocess.run(  # noqa: S603
+        [sys.executable, "-c", script],
+        check=False,
+        capture_output=True,
+        text=True,
+        env={"PYTHONPATH": str(src), "PYTHONDONTWRITEBYTECODE": "1"},
+    )
+    assert result.returncode == 0, result.stderr
 
 
 def test_bad_contract_is_an_error(tmp_path: Path) -> None:
