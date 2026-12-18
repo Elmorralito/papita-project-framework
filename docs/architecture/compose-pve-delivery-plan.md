@@ -107,7 +107,7 @@ is in three states.
 | `cutover-p2-p4` | P2 save-ma-money, then P3 Piggies preprod, then P4 Piggies prod (live digests, Hatchet worker handover, edge upstream flip, 24h warm rollback) | pending |
 | `k8s-retire` | P5: soak 7-14 days with the K8s VMs off, then approved PRs and destroys for Helm/Argo/ESO/k8s-ha/CT-SYNC/k8s-csi and cleanup | pending |
 | `power-import` | P-1 daily power: nightly sleep suspended by the operator since 2026-12-16 (4-node cluster); capture the uncommitted live sleep/wake cron (Pi or node) read-only, re-run QDevice setup after the node-2 join, verify the 4-node gate G0 (core pair + QDevice quorate), fix node-3 WoL, pause K8s-maintenance HA recovery inside 23:00-07:00 | pending |
-| `power-contract` | P0: optional envs.&lt;env&gt;.power (core\|daytime\|on-demand) in .papita/compose.yaml; compose check requires restart policy and stop_grace_period on workers | pending |
+| `power-contract` | P0: optional `envs.<env>.power` (`core`, `daytime`, or `on-demand`) in `.papita/compose.yaml`; compose check requires restart policy and `stop_grace_period` on workers | pending |
 | `power-controller` | P1: versioned papita-lab-power.sh plus sleep 23:00 / wake 06:30 systemd timers on the QDevice Pi (replaces the live cron), core-node placement, onboot/startup order, job calendar moves, one supervised night | pending |
 
 ## Migration strategy, step by step (master runbook)
@@ -644,7 +644,7 @@ This section lives in papita-proxmox-lab (runbooks, MCP, setup scripts) and the 
 
 ### 14.1 Live findings (read-only MCP check, 2026-12-16; re-verified about 21:50 UTC)
 - **Cluster:**
-  - Four members, 1 vote each, plus the QDevice (Net, LMS, connected). node-2 rejoined at 21:28 UTC and is kept as a 4th node, but corosync shows it offline on its ring0 address while TrueNAS sees its NFS session from a different LAN address; its `apt-get update` also fails. node-1, node-3 and node-4 are online and quorate. Re-checked 2026-12-17 at about 00:36 UTC: all 4 nodes online, and node-2's NFS session comes from its ring0 address.
+  - Four members, 1 vote each, plus the QDevice (Net, LMS, connected). node-2 rejoined at 21:28 UTC on 2026-12-16 and stays a 4th node. At that moment corosync showed it offline on its ring0 address, TrueNAS saw its NFS session from a different LAN address, and `apt-get update` failed. Re-checked 2026-12-17 at about 00:36 UTC: all 4 nodes are online, and node-2's NFS session comes from its ring0 address. `apt-get update`, its WoL MAC, and its HA affinity are still open (step 1).
   - QDevice votes are not visible over REST. Because node-2 joined while the QDevice was configured, its votes may still reflect the 3-node layout; confirm with `pvecm status` (step 5b).
   - Earlier today node-3 had been offline since 2026-12-15 04:00 UTC (a missed wake); the operator brought it back and `vm:W1` is running again.
   - Proxmox nodes report UTC (HA and task timestamps match UTC).
