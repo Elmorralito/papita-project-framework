@@ -5,7 +5,7 @@ description: >-
   and rendered hardened by default (non-root, read-only root filesystem, dropped
   capabilities, seccomp RuntimeDefault, no ServiceAccount token, default-deny NetworkPolicy).
 type: library
-version: 0.1.0
+version: 0.1.1
 keywords:
   - library
   - hardened

@@ -5,6 +5,13 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.1.1 (2026-12-19)
+
+### Bug fixes
+
+- **testing:** list papita.auth as an infrastructure adapter dependency (`b94f18a`)
+- **web:** render trusted-host rejections in the error envelope (`40a2f88`)
+
 ## v0.1.0 (2026-12-14)
 
 ### Features
