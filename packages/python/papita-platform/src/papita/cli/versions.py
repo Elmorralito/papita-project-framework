@@ -23,6 +23,8 @@ DEFAULT_EXCLUDES = (
     "tests/*",
     "*/tests/*",
     "*/fixtures/*",
+    "vendor/*",
+    "*/vendor/*",
     "*node_modules/*",
     "*.venv/*",
     ".papita-framework/*",
