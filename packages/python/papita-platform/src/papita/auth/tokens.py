@@ -30,6 +30,7 @@ Example::
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import math
 import re
@@ -53,6 +54,7 @@ require("cryptography", extra="auth")
 import jwt  # noqa: E402 - imported after the extra check
 from cryptography.hazmat.primitives import serialization  # noqa: E402
 from cryptography.hazmat.primitives.asymmetric import ec, rsa  # noqa: E402
+from jwt.algorithms import ECAlgorithm, RSAAlgorithm  # noqa: E402
 
 ALLOWED_ALGORITHMS: frozenset[str] = frozenset({"HS256", "RS256", "ES256"})
 PURPOSE_CLAIM = "pur"
@@ -178,6 +180,7 @@ class VerifiedToken:
 class _Material:
     spec: KeySpec
     signing_key: Any
+    signing_kid: str | None
     verification_keys: tuple[Any, ...]
     fingerprints: frozenset[str]
 
@@ -285,8 +288,36 @@ class TokenService:
             "jti": jti,
             PURPOSE_CLAIM: purpose,
         }
-        token = jwt.encode(payload, material.signing_key, algorithm=spec.algorithm, headers={"typ": "JWT"})
+        headers: dict[str, str] = {"typ": "JWT"}
+        if material.signing_kid is not None:
+            headers["kid"] = material.signing_kid
+        token = jwt.encode(payload, material.signing_key, algorithm=spec.algorithm, headers=headers)
         return IssuedToken(token=token, purpose=purpose, jti=jti, issued_at=now, expires_at=expires_at)
+
+    def public_jwks(self, *purposes: str) -> dict[str, list[dict[str, Any]]]:
+        """Export RFC 7517 public JWKs for asymmetric purposes (current and previous keys).
+
+        When ``purposes`` is omitted, every configured asymmetric purpose is included in
+        deterministic purpose order and symmetric (``HS256``) purposes are skipped. Naming an
+        ``HS256`` or unknown purpose explicitly raises :class:`ValueError`.
+        """
+        selected = purposes or tuple(
+            name for name in sorted(self._materials) if self._materials[name].spec.algorithm != "HS256"
+        )
+        keys: list[dict[str, Any]] = []
+        seen_kids: set[str] = set()
+        for purpose in selected:
+            material = self._material(purpose)
+            spec = material.spec
+            if spec.algorithm == "HS256":
+                raise ValueError(f"purpose {purpose!r} uses HS256 and cannot be exported in a public JWKS")
+            for pub_key in material.verification_keys:
+                kid = _key_id(pub_key)
+                if kid in seen_kids:
+                    continue
+                seen_kids.add(kid)
+                keys.append(_public_jwk(pub_key, algorithm=spec.algorithm, kid=kid))
+        return {"keys": keys}
 
     def verify(self, purpose: str, token: str) -> VerifiedToken:
         """Validate ``token`` for ``purpose`` or raise :class:`InvalidTokenError`.
@@ -424,6 +455,7 @@ def _load_material(purpose: str, spec: KeySpec) -> _Material:
         return _Material(
             spec=spec,
             signing_key=secrets_bytes[0],
+            signing_kid=None,
             verification_keys=secrets_bytes,
             fingerprints=frozenset(hashlib.sha256(b"hs:" + item).hexdigest() for item in secrets_bytes),
         )
@@ -446,6 +478,7 @@ def _load_material(purpose: str, spec: KeySpec) -> _Material:
     return _Material(
         spec=spec,
         signing_key=private,
+        signing_kid=_key_id(public) if private is not None else None,
         verification_keys=verification,
         fingerprints=frozenset(hashlib.sha256(b"pk:" + _public_der(key)).hexdigest() for key in verification),
     )
@@ -500,3 +533,22 @@ def _check_key(
 
 def _public_der(key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey) -> bytes:
     return key.public_bytes(serialization.Encoding.DER, serialization.PublicFormat.SubjectPublicKeyInfo)
+
+
+def _key_id(key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey) -> str:
+    digest = hashlib.sha256(_public_der(key)).digest()[:16]
+    return base64.urlsafe_b64encode(digest).rstrip(b"=").decode("ascii")
+
+
+def _public_jwk(
+    key: rsa.RSAPublicKey | ec.EllipticCurvePublicKey,
+    *,
+    algorithm: str,
+    kid: str,
+) -> dict[str, Any]:
+    raw: dict[str, Any] = (
+        RSAAlgorithm.to_jwk(key, as_dict=True)
+        if isinstance(key, rsa.RSAPublicKey)
+        else ECAlgorithm.to_jwk(key, as_dict=True)
+    )
+    return {**raw, "use": "sig", "alg": algorithm, "kid": kid}
