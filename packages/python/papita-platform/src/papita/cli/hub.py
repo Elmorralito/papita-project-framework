@@ -173,6 +173,7 @@ def hub_snippets(
     client_label_key: str = DEFAULT_CLIENT_LABEL,
     secret_prefix: str = DEFAULT_PARAM_PREFIX,
     env_branch_prefix: str = DEFAULT_ENV_BRANCH_PREFIX,
+    target: str = "helm",
 ) -> str:
     """Return the Argo CD AppProjects, Applications and secret-store paths a hub PR needs for ``app``.
 
@@ -189,6 +190,7 @@ def hub_snippets(
         client_label_key: Label key carrying the app name.
         secret_prefix: Secret-store path prefix shown in the parameter list.
         env_branch_prefix: Git ref prefix of the env branches.
+        target: ``helm`` (Argo CD snippets) or ``compose-pve`` (registry, Caddy, SSM, ForceCommand).
 
     Returns:
         Multi-document YAML for a human to review and apply.
@@ -196,8 +198,12 @@ def hub_snippets(
     Raises:
         ValueError: If any value could break out of its YAML scalar or is not a valid name.
     """
+    if target not in {"helm", "compose-pve"}:
+        raise ValueError("target must be helm or compose-pve")
     v = _Vars(app, owner, namespace or app, client_label_key, env_branch_prefix)
     _validate(v, project, secret_prefix)
+    if target == "compose-pve":
+        return _compose_pve_snippets(v, secret_prefix)
     docs = []
     for env in _ENVS:
         if project is None:
@@ -213,3 +219,33 @@ def hub_snippets(
         '#   papita.io/public-routes: "true"\n'
     )
     return "---\n".join(docs)
+
+
+def _compose_pve_snippets(v: _Vars, secret_prefix: str) -> str:
+    """Placeholder hub fragments for a Compose-on-Proxmox client. Nothing here is applied."""
+    prefix = secret_prefix.rstrip("/")
+    ssm = "\n".join(f"#   {prefix}/{v.app}/{env}/" for env in _ENVS)
+    return f"""# hub: compose-clients/{v.app}.yaml
+client_id: {v.app}
+target: compose-pve
+repository: {v.repo}
+registry_prefix: ghcr.io/<owner>/
+envs:
+  preprod:
+    guest: <preprod-guest>
+    power: on-demand
+  prod:
+    guest: <prod-guest>
+    power: daytime
+---
+# edge-gw Caddy site (placeholders). Point upstream at the guest LAN address.
+# {v.app}.<LAB_DOMAIN> {{
+#   reverse_proxy <guest-lan>:<port>
+# }}
+---
+# SSM paths for papita-ssm-sync (values never in git):
+{ssm}
+---
+# authorized_keys on the app guest, for the CT-RUNNER deploy key only:
+# command="/usr/local/sbin/papita-compose-reconcile.sh",restrict <deploy-public-key>
+"""
