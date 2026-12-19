@@ -6,8 +6,8 @@ Provider-neutral model calls whose output is advisory until a human or rule acce
 
 ## Use it for
 
-- Calling OpenAI-compatible servers or Ollama through one `AIAdapter` protocol, configured
-  from environment variables.
+- Calling OpenAI-compatible servers, Anthropic, Gemini or Ollama through one
+  `AIAdapter` / `StreamingAIAdapter` protocol, configured from environment variables.
 - Validating any outbound URL (model provider, user-supplied webhook) against SSRF and
   pinning the connection to the validated IPs.
 - Retrying transient provider failures with backoff that honours `Retry-After`.
@@ -58,9 +58,11 @@ sidecar.require(request.headers.get(sidecar.header_name))  # raises Unauthorized
 |---|---|
 | `AIRequest(messages, model=None, temperature=None, max_tokens=None)`, `AIRequest.from_prompt(prompt, *, system, model, temperature, max_tokens)`, `AIMessage(role, content)` | Validated request; contents are excluded from `repr` |
 | `AIResponse(text, model, adapter, finish_reason, usage, latency_ms)`, `AIUsage` | Normalised completion; `text` is untrusted |
-| `AIAdapter` | Protocol: `name`, `model`, `complete(request)`, `health()` (never raises), `aclose()` |
-| `OpenAICompatibleAdapter(base_url, model, api_key=None, timeout=60.0, transport=None, *, name, allowed_hosts, allow_private, allow_loopback, allow_http, resolver, retry, sleep, max_response_bytes, max_prompt_chars, pin_ttl=300.0)` | `POST /chat/completions`; `api_key` is a `SecretStr` and needs https (or loopback) |
-| `OllamaAdapter(base_url, model, timeout=60.0, transport=None, *, ...)` | `POST /api/chat`; opt in with `allow_http=True, allow_loopback=True` for a local server |
+| `AIAdapter`, `StreamingAIAdapter` | Protocols: `name`, `model`, `complete(request)`, `stream(request)` (pre-first-chunk retries only), `health()` (never raises), `aclose()` |
+| `OpenAICompatibleAdapter(base_url, model, api_key=None, timeout=60.0, transport=None, *, name, allowed_hosts, allow_private, allow_loopback, allow_http, resolver, retry, sleep, max_response_bytes, max_prompt_chars, pin_ttl=300.0)` | `POST /chat/completions` (`complete` + SSE `stream`); `api_key` is a `SecretStr` and needs https (or loopback) |
+| `AnthropicAdapter(base_url, model, api_key, timeout=60.0, transport=None, *, ...)` | `POST /v1/messages` (`complete` + SSE `stream`, `x-api-key` + `anthropic-version`) |
+| `GeminiAdapter(base_url, model, api_key, timeout=60.0, transport=None, *, ...)` | `POST /v1beta/models/{model}:generateContent` / `:streamGenerateContent?alt=sse` (`x-goog-api-key` header) |
+| `OllamaAdapter(base_url, model, timeout=60.0, transport=None, *, ...)` | `POST /api/chat` (`complete` + NDJSON `stream`); opt in with `allow_http=True, allow_loopback=True` for a local server |
 | `AISettings` (`PAPITA_AI_ADAPTERS`, `PAPITA_AI_DEFAULT_ADAPTER`), `AdapterSettings(name, provider, base_url, model, api_key, timeout=60, max_attempts=3, allowed_hosts, allow_private, allow_loopback, allow_http)` | Adapter definitions; placeholder keys are rejected |
 | `AdapterRegistry(*, default=None)`, `.from_settings(settings, *, transport, resolver, sleep)`, `.get(name)`, `.default`, `.register(adapter, *, replace=False)`, `.register_factory(name, factory, *, replace=False)`, `.aclose()` | Lazy construction: SSRF validation happens on first `get`, outside the registry lock (one build per name at a time); failed builds are not cached. `aclose()` also closes adapters replaced with `replace=True` and builds discarded by a replacement, closes each adapter once, and attempts every close before re-raising (one failure as-is, several as an `ExceptionGroup`) |
 | `RetryPolicy(max_attempts=3, base_delay=0.5, max_delay=8.0, jitter=0.25, retry_on=is_retryable, max_retry_after=30.0)`, `.run(op, *, sleep, label)`, `.run_sync(...)` | Retries 408/425/429/5xx (not 501/505), timeouts and connection errors; a `Retry-After` above `max_retry_after` stops retrying |

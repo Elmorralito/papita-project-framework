@@ -1,10 +1,10 @@
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { runCli } from "../src/runner.js";
+import { isBinaryOnPath, runCli } from "../src/runner.js";
 
 /** A stand-in CLI: behaviour is chosen by the first argument, so no real AI CLI is needed. */
 const FAKE_CLI = `
@@ -82,5 +82,23 @@ describe("runCli", () => {
     const result = await runCli(base("cwd"));
     // On some systems the temp directory is a symlink; the child reports the resolved path.
     expect(result).toEqual({ ok: true, output: await realpath(dir) });
+  });
+
+  it("checks executable regular files on PATH cleanly", async () => {
+    const binDir = join(dir, "bin");
+    await mkdir(binDir, { recursive: true });
+    await mkdir(join(binDir, "subdir-not-exec"));
+    const nonExec = join(binDir, "not-exec");
+    await writeFile(nonExec, "#!/bin/sh\n", { mode: 0o644 });
+    const execFile = join(binDir, "my-cli");
+    await writeFile(execFile, "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+    await chmod(execFile, 0o755);
+
+    const pathEnv = `/nonexistent${delimiter}${binDir}`;
+    expect(await isBinaryOnPath("my-cli", pathEnv)).toBe(true);
+    expect(await isBinaryOnPath("not-exec", pathEnv)).toBe(false);
+    expect(await isBinaryOnPath("subdir-not-exec", pathEnv)).toBe(false);
+    expect(await isBinaryOnPath("../my-cli", pathEnv)).toBe(false);
+    expect(await isBinaryOnPath("", pathEnv)).toBe(false);
   });
 });

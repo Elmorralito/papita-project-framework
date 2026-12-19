@@ -62,7 +62,7 @@ def upgrade() -> None:
 | `TenancyConfig(mode, app_role="papita_app", setting_name="app.tenant_id")`, `TenancyMode.MULTI \| SINGLE_OWNER` | RLS wiring; single-owner uses one fixed tenant through the same policies |
 | `TenantSessionFactory.tenant_session(tenant_id)` / `.unscoped_session(reason=...)` | Scoped sessions; unscoped requires a logged reason |
 | `UnitOfWork(session, mode="commit"\|"flush")` | Transaction boundary for use cases |
-| `migrations.create_app_role`, `grant`, `enable_tenant_rls`, `make_append_only` (+ `*_sql` variants) | Alembic helpers |
+| `migrations.create_app_role`, `grant`, `enable_tenant_rls`, `make_append_only` (+ `*_sql` variants) | Alembic helpers; `enable_tenant_rls` accepts `allow_shared_null_select=True` (read-only `IS NULL` shared seed rows — readable even without an active tenant — alongside strict tenant writes) and `include_partitions=True` (recursively applies RLS/policies to existing descendant `pg_inherits` partitions; future partitions still need `enable_tenant_rls` in their own revision) |
 | `idempotency.idempotency_table`, `PostgresIdempotencyStore`, `purge_expired` | Idempotency in the caller's transaction |
 | `outbox.outbox_table`, `OutboxWriter.add(topic, payload)`, `OutboxRelay.relay_once()` | Transactional outbox, `FOR UPDATE SKIP LOCKED` |
 

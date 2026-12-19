@@ -1,6 +1,8 @@
 export {
   BASE_ENV_NAMES,
+  CLI_NAMES,
   CLI_TABLE,
+  DEFAULT_ENABLED_CLIS,
   LIMITS,
   MODEL_PATTERN,
   REQUEST_ID_PATTERN,
@@ -11,19 +13,23 @@ export {
   isValidPrompt,
   normalizeOrigin,
   parseOriginAllowlist,
+  validateHealthRequest,
   validateRunRequest,
   type CliDefinition,
   type CliName,
+  type HealthRequest,
+  type HealthValidation,
   type RateLimiter,
   type RequestValidation,
   type RunRequest,
 } from "./policy.js";
 export { FRAME_HEADER_BYTES, FrameDecoder, FrameTooLargeError, encodeFrame } from "./framing.js";
-export { runCli, type RunFailureCode, type RunOptions, type RunResult } from "./runner.js";
+export { isBinaryOnPath, runCli, type RunFailureCode, type RunOptions, type RunResult } from "./runner.js";
 export {
   HOST_ERROR_MESSAGES,
   handleBody,
   serve,
+  type CliStatus,
   type HostDependencies,
   type HostErrorCode,
   type HostResponse,
@@ -32,6 +38,7 @@ export {
   CONFIG_FILE,
   CONSENT_FILE,
   RUN_DIR,
+  consentKey,
   ensureRunDir,
   grantConsent,
   hasActiveConsent,

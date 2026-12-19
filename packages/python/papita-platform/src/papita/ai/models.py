@@ -6,7 +6,7 @@ logs or tracebacks by accident.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from typing import Literal, Protocol, runtime_checkable
 
@@ -124,4 +124,13 @@ class AIAdapter(Protocol):
 
     async def aclose(self) -> None:
         """Release network resources."""
+        ...
+
+
+@runtime_checkable
+class StreamingAIAdapter(AIAdapter, Protocol):
+    """Optional extension of :class:`AIAdapter` for streaming text deltas."""
+
+    def stream(self, request: AIRequest) -> AsyncIterator[str]:
+        """Yield incremental response text chunks for ``request``."""
         ...

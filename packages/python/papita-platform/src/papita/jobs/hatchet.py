@@ -17,7 +17,7 @@ import inspect
 import ipaddress
 import json
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from datetime import timedelta
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -43,8 +43,18 @@ TENANT_ID_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 TASK_NAME_PATTERN = re.compile(r"^[a-z][a-z0-9_-]{0,62}$")
 _FIELD_PATTERN = re.compile(r"^[a-z_][a-z0-9_]{0,63}$")
 _NAMESPACE_PATTERN = re.compile(r"^[a-z0-9][a-z0-9_-]{0,62}$")
+_CLUSTER_LOCAL_PATTERN = re.compile(r"^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.svc(?:\.cluster\.local)?$")
 _JWT_SHAPE = re.compile(r"^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$")
 _HOST_PORT = re.compile(r"^(?P<host>[A-Za-z0-9.-]+|\[[0-9A-Fa-f:]+\]):(?P<port>[0-9]{1,5})$")
+_CONCURRENCY_STRATEGIES = frozenset(
+    {
+        "CANCEL_IN_PROGRESS",
+        "GROUP_ROUND_ROBIN",
+        "CANCEL_NEWEST",
+        "CANCEL_QUEUED_EXCEPT_NEWEST",
+        "CANCEL_QUEUED_EXCEPT_OLDEST",
+    }
+)
 TENANT_KEY_PREFIX = "tenant:"
 MAX_RETRIES = 20
 
@@ -87,6 +97,11 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
+def _is_cluster_local(host: str) -> bool:
+    cleaned = host.rstrip(".").lower()
+    return bool(_CLUSTER_LOCAL_PATTERN.fullmatch(cleaned))
+
+
 def _validate_host_port(value: str) -> str:
     match = _HOST_PORT.fullmatch(value)
     if match is None or not 1 <= int(match["port"]) <= 65535:
@@ -94,14 +109,26 @@ def _validate_host_port(value: str) -> str:
     return value
 
 
-def _validate_server_url(value: str) -> str:
+def _validate_server_url_syntax(value: str) -> str:
     parts = urlsplit(value)
     host = parts.hostname or ""
-    if parts.scheme != "https" and not (parts.scheme == "http" and _is_loopback(host)):
+    if parts.scheme not in {"http", "https"}:
         raise ValueError("server_url must use https")
     if not host or parts.username or parts.password or parts.query or parts.fragment:
         raise ValueError("server_url must not contain userinfo, query or fragment")
     return value.rstrip("/")
+
+
+def _validate_server_url(value: str, *, allow_cluster_plaintext: bool = False) -> str:
+    cleaned = _validate_server_url_syntax(value)
+    parts = urlsplit(cleaned)
+    host = parts.hostname or ""
+    if parts.scheme != "https" and not (
+        parts.scheme == "http"
+        and (_is_loopback(host) or (allow_cluster_plaintext and _is_cluster_local(host)))
+    ):
+        raise ValueError("server_url must use https")
+    return cleaned
 
 
 def _token_addresses(token: str) -> tuple[str | None, str | None]:
@@ -132,13 +159,19 @@ class HatchetSettings(BaseSettings):
     these validated settings (for example downgrading TLS or redirecting the host).
     """
 
-    model_config = SettingsConfigDict(env_prefix="PAPITA_HATCHET_", env_file=None, extra="ignore")
+    model_config = SettingsConfigDict(
+        env_prefix="PAPITA_HATCHET_",
+        env_file=None,
+        extra="ignore",
+        hide_input_in_errors=True,
+    )
 
     token: SecretStr
     host_port: str | None = None
     server_url: str | None = None
     namespace: str = ""
     tls_strategy: Literal["tls", "mtls", "none"] = "tls"
+    allow_cluster_plaintext: bool = False
     tls_root_ca_file: str | None = None
     tls_cert_file: str | None = None
     tls_key_file: str | None = None
@@ -161,7 +194,7 @@ class HatchetSettings(BaseSettings):
     @field_validator("server_url")
     @classmethod
     def _server_url(cls, value: str | None) -> str | None:
-        return None if value is None else _validate_server_url(value)
+        return None if value is None else _validate_server_url_syntax(value)
 
     @field_validator("namespace")
     @classmethod
@@ -174,8 +207,13 @@ class HatchetSettings(BaseSettings):
     def _plaintext_only_on_loopback(self) -> HatchetSettings:
         if self.tls_strategy == "none":
             match = _HOST_PORT.fullmatch(self.host_port or "")
-            if match is None or not _is_loopback(match["host"]):
-                raise ValueError("tls_strategy 'none' requires an explicit loopback host_port")
+            host = match["host"] if match is not None else ""
+            allowed = _is_loopback(host) or (self.allow_cluster_plaintext and _is_cluster_local(host))
+            if match is None or not allowed:
+                raise ValueError(
+                    "tls_strategy 'none' requires an explicit loopback host_port "
+                    "(or cluster-local .svc host with allow_cluster_plaintext=True)"
+                )
         if self.tls_strategy == "mtls" and not (
             self.tls_root_ca_file and self.tls_cert_file and self.tls_key_file
         ):
@@ -189,7 +227,10 @@ class HatchetSettings(BaseSettings):
         host_port = self.host_port if self.host_port is not None else token_host_port
         if server_url is None or host_port is None:
             raise ValueError("set host_port and server_url, or use a token that carries both addresses")
-        return _validate_host_port(host_port), _validate_server_url(server_url)
+        cluster_plaintext = self.tls_strategy == "none" and self.allow_cluster_plaintext
+        return _validate_host_port(host_port), _validate_server_url(
+            server_url, allow_cluster_plaintext=cluster_plaintext
+        )
 
     def client_config_kwargs(self) -> dict[str, Any]:
         """Keyword arguments for ``hatchet_sdk.ClientConfig`` (contains the raw token).
@@ -348,7 +389,7 @@ class HatchetAdapter:
 
     def non_retryable(self, message: str) -> BaseException:
         """An exception that tells Hatchet not to retry the run."""
-        exc: BaseException = self._sdk.NonRetryableException(message)
+        exc: BaseException = self._sdk.NonRetryableError(message)
         return exc
 
     def tenant_concurrency(
@@ -358,7 +399,7 @@ class HatchetAdapter:
         strategy: str = "GROUP_ROUND_ROBIN",
         field: str = "tenant_id",
     ) -> Any:
-        """A ``ConcurrencyExpression`` grouping runs by ``"tenant:" + input.<field>``.
+        """A ``ConcurrencyStrategy`` grouping runs by ``"tenant:" + input.<field>``.
 
         ``GROUP_ROUND_ROBIN`` queues excess runs fairly across tenants, so one noisy tenant
         cannot starve the others.
@@ -367,14 +408,12 @@ class HatchetAdapter:
             raise ValueError("field must be a lower-case identifier")
         if isinstance(max_runs, bool) or not isinstance(max_runs, int) or max_runs < 1:
             raise ValueError("max_runs must be a positive integer")
-        try:
-            limit_strategy = self._sdk.ConcurrencyLimitStrategy[strategy]
-        except KeyError as exc:
-            raise ValueError(f"unknown concurrency strategy {strategy!r}") from exc
-        return self._sdk.ConcurrencyExpression(
+        if strategy not in _CONCURRENCY_STRATEGIES:
+            raise ValueError(f"unknown concurrency strategy {strategy!r}")
+        return self._sdk.ConcurrencyStrategy(
             expression=f'"{TENANT_KEY_PREFIX}" + input.{field}',
             max_runs=max_runs,
-            limit_strategy=limit_strategy,
+            strategy=strategy,
         )
 
     def task(
@@ -435,7 +474,14 @@ class HatchetAdapter:
             non_retryable_on_invalid_input(fn, to_exception=self.non_retryable, input_model=input_model)
         )
 
-    def worker(self, name: str, tasks: Iterable[Any], *, slots: int | None = None) -> Any:
+    def worker(
+        self,
+        name: str,
+        tasks: Iterable[Any],
+        *,
+        slots: int | None = None,
+        labels: Mapping[str, str | int] | Iterable[Any] | None = None,
+    ) -> Any:
         """Create (not start) a worker serving ``tasks``; ``slots`` defaults to the settings."""
         if not TASK_NAME_PATTERN.fullmatch(name):
             raise ValueError("worker name must match [a-z][a-z0-9_-]{0,62}")
@@ -444,4 +490,10 @@ class HatchetAdapter:
             raise ValueError("a worker needs at least one task")
         if slots is None and self._settings is not None:
             slots = self._settings.worker_slots
-        return self.client.worker(name, slots=slots, workflows=workflows)
+        kwargs: dict[str, Any] = {"slots": slots, "workflows": workflows}
+        if labels is not None:
+            if isinstance(labels, Mapping):
+                kwargs["labels"] = [self._sdk.WorkerLabel(key=k, value=v) for k, v in labels.items()]
+            else:
+                kwargs["labels"] = list(labels)
+        return self.client.worker(name, **kwargs)

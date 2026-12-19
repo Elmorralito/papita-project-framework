@@ -4,7 +4,8 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { HOST_NAME, install, launcherScript, nativeMessagingDirs, type InstallOptions } from "../src/install.js";
+import { HOST_NAME, install, launcherScript, main, nativeMessagingDirs, type InstallOptions } from "../src/install.js";
+import { CONSENT_FILE, readConsents } from "../src/store.js";
 
 const EXTENSION_ID = "abcdefghijklmnopabcdefghijklmnop";
 
@@ -108,5 +109,40 @@ describe("install", () => {
 
   it("rejects an unknown browser", async () => {
     await expect(install({ ...base, browsers: ["firefox" as never] })).rejects.toThrow(/unknown browser/);
+  });
+
+  it("writes enabledClis when provided and rejects unknown CLIs", async () => {
+    const result = await install({ ...base, enabledClis: ["cursor", "claude", "cursor"] });
+    const config = JSON.parse(await readFile(result.configPath, "utf8")) as unknown;
+    expect(config).toEqual({
+      allowedOrigins: ["http://localhost:5173", "https://app.example.com"],
+      enabledClis: ["claude", "cursor"],
+      extraEnv: [],
+    });
+    await expect(install({ ...base, enabledClis: ["rm" as never] })).rejects.toThrow(/unknown cli/);
+  });
+
+  it("grants and revokes per-CLI consent via CLI commands", async () => {
+    const prevBridgeHome = process.env["PAPITA_CLI_BRIDGE_HOME"];
+    process.env["PAPITA_CLI_BRIDGE_HOME"] = base.configDir;
+    try {
+      expect(await main(["consent", "grant", "http://localhost:5173", "--cli", "codex", "--ttl-hours", "4"])).toBe(0);
+      expect(await main(["consent", "grant", "http://localhost:5173", "--ttl-hours", "4"])).toBe(0);
+      let raw = JSON.parse(await readFile(join(base.configDir, CONSENT_FILE), "utf8")) as Record<string, number>;
+      expect(Object.keys(raw).sort()).toEqual(["http://localhost:5173|claude", "http://localhost:5173|codex"]);
+
+      expect(await main(["consent", "revoke", "http://localhost:5173", "--cli", "claude"])).toBe(0);
+      raw = await readConsents(base.configDir);
+      expect(Object.keys(raw)).toEqual(["http://localhost:5173|codex"]);
+
+      expect(await main(["consent", "revoke", "http://localhost:5173"])).toBe(0);
+      expect(await readConsents(base.configDir)).toEqual({});
+    } finally {
+      if (prevBridgeHome === undefined) {
+        delete process.env["PAPITA_CLI_BRIDGE_HOME"];
+      } else {
+        process.env["PAPITA_CLI_BRIDGE_HOME"] = prevBridgeHome;
+      }
+    }
   });
 });

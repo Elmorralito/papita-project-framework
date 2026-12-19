@@ -2,7 +2,7 @@
 
 **Status:** Accepted (opt-in module)
 
-**Implementation status:** partial. The native host, the policy (origin allowlist, consent with expiry, the `claude` CLI table, environment allowlist, rate limit, timeout, output cap), and the installer are in `packages/ts/browser-cli-bridge/`, with tests that drive the compiled host. The MV3 extension (content script, background worker, consent popup) is not built yet. Consent is granted from the command line until it is.
+- **CLIs and opt-in tools:** Only `claude` (`-p --tools "" --strict-mcp-config --output-format text --no-session-persistence`) disables built-in tools and ignores external MCP configs. `codex` (`--ask-for-approval never exec --sandbox read-only --ephemeral --skip-git-repo-check`) and `cursor` (`agent -p --mode=ask --sandbox enabled --output-format text`) can still read local files in read-only/ask mode, so both are disabled unless explicitly added to `enabledClis` (`--enable-cli`). Consent is always keyed per `(origin, cli)` in both host and extension, and `background.js` keeps a persistent `connectNative` port so the per-origin rate limit and sequential execution apply across requests.
 
 ## Context
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   BASE_ENV_NAMES,
+  CLI_NAMES,
   CLI_TABLE,
   LIMITS,
   buildChildEnv,
@@ -10,6 +11,7 @@ import {
   isValidPrompt,
   normalizeOrigin,
   parseOriginAllowlist,
+  validateHealthRequest,
   validateRunRequest,
 } from "../src/policy.js";
 
@@ -71,6 +73,16 @@ describe("validateRunRequest", () => {
     expect(result).toEqual({ ok: true, request: { ...VALID, model: undefined } });
   });
 
+  it("accepts an explicit run action", () => {
+    const result = validateRunRequest({ action: "run", ...VALID });
+    expect(result).toEqual({ ok: true, request: { ...VALID, model: undefined } });
+  });
+
+  it("rejects unknown actions on run requests", () => {
+    expect(validateRunRequest({ action: "health", ...VALID }).ok).toBe(false);
+    expect(validateRunRequest({ action: "exec", ...VALID }).ok).toBe(false);
+  });
+
   it("accepts a model name in the allowed pattern", () => {
     const result = validateRunRequest({ ...VALID, model: "claude-sonnet-4.6:latest" });
     expect(result.ok && result.request.model).toBe("claude-sonnet-4.6:latest");
@@ -110,12 +122,13 @@ describe("isValidPrompt", () => {
 describe("CLI_TABLE claude entry", () => {
   const claude = CLI_TABLE.claude;
 
-  it("runs non-agentic: print mode, no tools, no session persistence", () => {
+  it("runs non-agentic: print mode, no tools, strict MCP isolation, no session persistence", () => {
     const args = claude.buildArgs({ model: undefined, prompt: "hi" });
     expect(args).toEqual([
       "-p",
       "--tools",
       "",
+      "--strict-mcp-config",
       "--output-format",
       "text",
       "--no-session-persistence",
@@ -145,6 +158,61 @@ describe("CLI_TABLE claude entry", () => {
 
   it("keeps the API key out of the default environment", () => {
     expect(claude.defaultEnv).not.toContain("ANTHROPIC_API_KEY");
+  });
+});
+
+describe("CLI_TABLE codex and cursor entries", () => {
+  it("lists claude, codex, and cursor in CLI_NAMES", () => {
+    expect(CLI_NAMES).toEqual(["claude", "codex", "cursor"]);
+  });
+
+  it("runs codex in read-only ephemeral non-interactive mode with -- before prompt", () => {
+    const args = CLI_TABLE.codex.buildArgs({ model: "gpt-5", prompt: "--dangerously-bypass-approvals-and-sandbox" });
+    expect(args).toEqual([
+      "--ask-for-approval",
+      "never",
+      "exec",
+      "--sandbox",
+      "read-only",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "--model=gpt-5",
+      "--",
+      "--dangerously-bypass-approvals-and-sandbox",
+    ]);
+    expect(CLI_TABLE.codex.defaultEnv).toEqual(["CODEX_HOME"]);
+  });
+
+  it("runs cursor agent in ask mode with sandbox enabled and -- before prompt", () => {
+    const args = CLI_TABLE.cursor.buildArgs({ model: "sonnet-4", prompt: "--force" });
+    expect(args).toEqual([
+      "agent",
+      "-p",
+      "--mode=ask",
+      "--sandbox",
+      "enabled",
+      "--output-format",
+      "text",
+      "--model=sonnet-4",
+      "--",
+      "--force",
+    ]);
+    expect(CLI_TABLE.cursor.defaultEnv).toEqual(["CURSOR_CONFIG_DIR"]);
+  });
+});
+
+describe("validateHealthRequest", () => {
+  it("accepts health probes with optional valid requestId", () => {
+    expect(validateHealthRequest({ action: "health" })).toEqual({
+      ok: true,
+      request: { action: "health", requestId: undefined },
+    });
+    expect(validateHealthRequest({ action: "health", requestId: "h-1" })).toEqual({
+      ok: true,
+      request: { action: "health", requestId: "h-1" },
+    });
+    expect(validateHealthRequest({ action: "health", requestId: "bad id" }).ok).toBe(false);
+    expect(validateHealthRequest({ action: "run" }).ok).toBe(false);
   });
 });
 

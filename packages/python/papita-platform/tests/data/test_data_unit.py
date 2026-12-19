@@ -32,8 +32,30 @@ def test_identifiers_rejected(bad: str) -> None:
 def test_rls_sql_shape() -> None:
     sql = enable_tenant_rls_sql("public.items")
     assert sql[1] == "ALTER TABLE public.items FORCE ROW LEVEL SECURITY"
-    assert "WITH CHECK" in sql[3]
-    assert "TO papita_app" in sql[3]
+    assert "WITH CHECK" in sql[-1]
+    assert "TO papita_app" in sql[-1]
+
+
+def test_rls_sql_shared_null_select_and_partitions() -> None:
+    sql = enable_tenant_rls_sql(
+        "papita_transactions.categories",
+        column="owner_id",
+        allow_shared_null_select=True,
+        include_partitions=True,
+    )
+    joined = "\n".join(sql)
+    assert "FOR SELECT TO papita_app USING (owner_id IS NULL OR owner_id = NULLIF" in joined
+    assert "FOR INSERT TO papita_app WITH CHECK (owner_id = NULLIF" in joined
+    assert "FOR UPDATE TO papita_app USING (owner_id = NULLIF" in joined
+    assert "FOR DELETE TO papita_app USING (owner_id = NULLIF" in joined
+    assert "WITH RECURSIVE children(oid)" in joined
+    assert "FROM pg_inherits" in joined
+    assert "to_regclass('papita_transactions.categories')" in joined
+    # Verify format('...') template strings do not contain unescaped inner single quotes.
+    block = sql[-1]
+    assert "current_setting(%L, true), %L" in block
+    assert "current_setting('app.tenant_id'" not in block
+    assert "', '')::uuid" not in block
 
 
 def test_app_role_refuses_existing_role_that_bypasses_rls() -> None:
