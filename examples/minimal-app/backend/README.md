@@ -1,6 +1,6 @@
 # Minimal App backend
 
-FastAPI service on `papita-platform` 0.1.0, laid out in four layers
+FastAPI service on `papita-platform` 0.1.1, laid out in four layers
 (`domain`, `application`, `infrastructure`, `presentation`); `tests/test_architecture.py`
 keeps the imports pointing inward.
 
