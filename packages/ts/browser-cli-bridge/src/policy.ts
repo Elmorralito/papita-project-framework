@@ -44,8 +44,11 @@ export interface CliDefinition {
 }
 
 /**
- * Fixed CLI table. Each entry runs the CLI in non-agentic mode: print-only, no tools, no session
- * persistence. Add an entry only after checking its flags against the installed CLI's `--help`.
+ * Fixed CLI table. All entries run in print-only / non-editing mode, and the prompt follows `--`.
+ * Only `claude` disables all built-in tools (`--tools ""`) and external MCP servers
+ * (`--strict-mcp-config`). `codex` (`--sandbox read-only`) and `cursor` (`--mode=ask`) can still
+ * read local files and user config, so both are disabled unless explicitly opted in via
+ * `enabledClis`. Add an entry only after verifying its flags against the installed CLI's `--help`.
  */
 export const CLI_TABLE = Object.freeze({
   claude: {
@@ -54,6 +57,7 @@ export const CLI_TABLE = Object.freeze({
       "-p",
       "--tools",
       "",
+      "--strict-mcp-config",
       "--output-format",
       "text",
       "--no-session-persistence",
@@ -63,9 +67,44 @@ export const CLI_TABLE = Object.freeze({
     ],
     defaultEnv: ["CLAUDE_CONFIG_DIR"],
   },
+  codex: {
+    binary: "codex",
+    buildArgs: ({ model, prompt }) => [
+      "--ask-for-approval",
+      "never",
+      "exec",
+      "--sandbox",
+      "read-only",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      ...(model === undefined ? [] : [`--model=${model}`]),
+      "--",
+      prompt,
+    ],
+    defaultEnv: ["CODEX_HOME"],
+  },
+  cursor: {
+    binary: "cursor",
+    buildArgs: ({ model, prompt }) => [
+      "agent",
+      "-p",
+      "--mode=ask",
+      "--sandbox",
+      "enabled",
+      "--output-format",
+      "text",
+      ...(model === undefined ? [] : [`--model=${model}`]),
+      "--",
+      prompt,
+    ],
+    defaultEnv: ["CURSOR_CONFIG_DIR"],
+  },
 } satisfies Record<string, CliDefinition>);
 
 export type CliName = keyof typeof CLI_TABLE;
+
+export const CLI_NAMES: readonly CliName[] = Object.freeze(Object.keys(CLI_TABLE) as CliName[]);
+export const DEFAULT_ENABLED_CLIS: readonly CliName[] = Object.freeze(["claude"] as const);
 
 export function isCliName(value: unknown): value is CliName {
   return typeof value === "string" && Object.prototype.hasOwnProperty.call(CLI_TABLE, value);
@@ -141,6 +180,31 @@ export interface RunRequest {
 
 export type RequestValidation = { readonly ok: true; readonly request: RunRequest } | { readonly ok: false };
 
+export interface HealthRequest {
+  readonly action: "health";
+  readonly requestId: string | undefined;
+}
+
+export type HealthValidation =
+  | { readonly ok: true; readonly request: HealthRequest }
+  | { readonly ok: false };
+
+/** Validates an optional `health` probe envelope used by the extension popup and page status check. */
+export function validateHealthRequest(message: unknown): HealthValidation {
+  if (!isRecord(message) || message["action"] !== "health") return { ok: false };
+  const requestId = message["requestId"];
+  if (requestId !== undefined && (typeof requestId !== "string" || !REQUEST_ID_PATTERN.test(requestId))) {
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    request: {
+      action: "health",
+      requestId: requestId === undefined ? undefined : requestId,
+    },
+  };
+}
+
 /**
  * Validates a `run` envelope from the extension. The origin field is what the extension reported;
  * the host still checks it against the allowlist, and the extension must derive it from
@@ -148,7 +212,8 @@ export type RequestValidation = { readonly ok: true; readonly request: RunReques
  */
 export function validateRunRequest(message: unknown): RequestValidation {
   if (!isRecord(message)) return { ok: false };
-  const { requestId, origin, cli, model, prompt } = message;
+  const { action, requestId, origin, cli, model, prompt } = message;
+  if (action !== undefined && action !== "run") return { ok: false };
   if (typeof requestId !== "string" || !REQUEST_ID_PATTERN.test(requestId)) return { ok: false };
   if (normalizeOrigin(origin) === null) return { ok: false };
   if (!isCliName(cli)) return { ok: false };

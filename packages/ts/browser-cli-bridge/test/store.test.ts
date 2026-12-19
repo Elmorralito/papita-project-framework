@@ -31,18 +31,33 @@ describe("store", () => {
     it("fails closed when the config file is missing", async () => {
       const config = await loadConfig(dir);
       expect(config.allowedOrigins.size).toBe(0);
+      expect([...config.enabledClis]).toEqual(["claude"]);
       expect(config.extraEnv).toEqual([]);
     });
 
-    it("loads the allowlist and drops invalid extra env names", async () => {
+    it("loads the allowlist, enabledClis, and drops invalid extra env names", async () => {
       await writeFile(
         join(dir, CONFIG_FILE),
-        JSON.stringify({ allowedOrigins: ["https://app.example.com"], extraEnv: ["ANTHROPIC_API_KEY", "PATH"] }),
+        JSON.stringify({
+          allowedOrigins: ["https://app.example.com"],
+          enabledClis: ["claude", "codex"],
+          extraEnv: ["ANTHROPIC_API_KEY", "PATH"],
+        }),
         { mode: 0o600 },
       );
       const config = await loadConfig(dir);
       expect([...config.allowedOrigins]).toEqual(["https://app.example.com"]);
+      expect([...config.enabledClis]).toEqual(["claude", "codex"]);
       expect(config.extraEnv).toEqual(["ANTHROPIC_API_KEY"]);
+    });
+
+    it("denies all CLIs if enabledClis contains an unknown entry", async () => {
+      await writeFile(
+        join(dir, CONFIG_FILE),
+        JSON.stringify({ allowedOrigins: ["https://app.example.com"], enabledClis: ["claude", "rm"] }),
+        { mode: 0o600 },
+      );
+      expect((await loadConfig(dir)).enabledClis.size).toBe(0);
     });
 
     it("denies everything when any allowlist entry is not an exact origin", async () => {
@@ -115,6 +130,19 @@ describe("store", () => {
     it("keeps the file contents as plain JSON", async () => {
       await grantConsent(dir, origin, 0, 100);
       expect(JSON.parse(await readFile(join(dir, CONSENT_FILE), "utf8"))).toEqual({ [origin]: 100 });
+    });
+
+    it("scopes CLI-specific consent strictly per (origin, cli) pair", async () => {
+      await grantConsent(dir, origin, 1_000, 5_000, "claude");
+      const consents = await readConsents(dir);
+      expect(hasActiveConsent(consents, origin, 2_000, "claude")).toBe(true);
+      expect(hasActiveConsent(consents, origin, 2_000, "codex")).toBe(false);
+      await grantConsent(dir, origin, 1_000, 5_000, "codex");
+      expect(hasActiveConsent(await readConsents(dir), origin, 2_000, "codex")).toBe(true);
+      await revokeConsent(dir, origin, "claude");
+      const after = await readConsents(dir);
+      expect(hasActiveConsent(after, origin, 2_000, "claude")).toBe(false);
+      expect(hasActiveConsent(after, origin, 2_000, "codex")).toBe(true);
     });
   });
 });

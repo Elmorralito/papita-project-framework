@@ -22,7 +22,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from papita.core.settings import reject_placeholder
 
-type ProviderKind = Literal["openai_compatible", "ollama"]
+type ProviderKind = Literal["openai_compatible", "ollama", "anthropic", "gemini"]
 
 
 class AdapterSettings(BaseModel):
@@ -30,10 +30,10 @@ class AdapterSettings(BaseModel):
 
     Attributes:
         name: Registry name (lowercase, ``[a-z0-9_-]``).
-        provider: ``openai_compatible`` or ``ollama``.
+        provider: ``openai_compatible``, ``ollama``, ``anthropic``, or ``gemini``.
         base_url: Provider base URL; validated by the SSRF guard when the adapter is built.
         model: Default model name.
-        api_key: Bearer key (``openai_compatible`` only).
+        api_key: Provider API key (forbidden for ``ollama``; required for ``anthropic`` and ``gemini``).
         timeout: Per-attempt deadline in seconds.
         max_attempts: Total attempts including retries.
         allowed_hosts: Egress allowlist; defaults to exactly the ``base_url`` host.
@@ -67,6 +67,8 @@ class AdapterSettings(BaseModel):
     def _provider_rules(self) -> AdapterSettings:
         if self.provider == "ollama" and self.api_key is not None:
             raise ValueError("ollama adapters do not take an api_key")
+        if self.provider in {"anthropic", "gemini"} and self.api_key is None:
+            raise ValueError(f"{self.provider} adapters require an api_key")
         return self
 
 

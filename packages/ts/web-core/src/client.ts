@@ -19,7 +19,14 @@ export interface ApiClientOptions {
   baseUrl: string;
   /** Fetch implementation. Defaults to `globalThis.fetch`. */
   fetch?: FetchLike;
-  /** Called (once per response) when the server answers 401, before the error is thrown. */
+  /**
+   * Optional single-flight session refresh invoked on a 401 unless `skipAuthRefresh` is set.
+   * Any request made by this callback against the same client MUST pass `skipAuthRefresh: true`.
+   * Returning `true` retries the request once (with the same `idempotencyKey`); `false` or a
+   * rejection falls through to `onUnauthorized` and rethrows the `ApiError`.
+   */
+  refreshSession?: (error: ApiError) => Promise<boolean>;
+  /** Called (once per response) when the server answers 401 (or after refresh fails), before the error is thrown. */
   onUnauthorized?: (error: ApiError) => void;
   /** Extra headers for every request; a function is evaluated per request. */
   headers?: HeadersInit | (() => HeadersInit);
@@ -32,6 +39,8 @@ export interface RequestOptions {
   headers?: HeadersInit;
   signal?: AbortSignal;
   timeoutMs?: number;
+  /** Skip `refreshSession` and retry on 401 (use on login/refresh endpoints). */
+  skipAuthRefresh?: boolean;
 }
 
 export interface MutationOptions extends RequestOptions {
@@ -48,6 +57,11 @@ export type DownloadOptions = RequestOptions & {
   fallbackFilename?: string;
 } & ({ method?: "GET" } | { method: "POST"; body?: unknown; idempotencyKey: string });
 
+export type StreamOptions = RequestOptions & {
+  /** Accept header for streaming responses. Defaults to `text/event-stream`. */
+  accept?: string;
+} & ({ method?: "GET" } | { method: "POST"; body?: unknown; idempotencyKey: string });
+
 export interface DownloadResult {
   blob: Blob;
   filename: string;
@@ -61,6 +75,8 @@ export interface ApiClient {
   patch<T = unknown>(path: string, body: unknown, options: MutationOptions): Promise<T>;
   delete<T = unknown>(path: string, options: DeleteOptions): Promise<T>;
   download(path: string, options?: DownloadOptions): Promise<DownloadResult>;
+  /** Opens a streaming HTTP response (`timeoutMs` guards connection establishment only). */
+  stream(path: string, options?: StreamOptions): Promise<Response>;
 }
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -171,6 +187,21 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
   const fetchImpl: FetchLike =
     options.fetch ?? ((input, init) => globalThis.fetch(input, init));
   const clientTimeout = checkTimeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS, "createApiClient");
+  let refreshInFlight: Promise<boolean> | null = null;
+
+  async function attemptRefresh(error: ApiError): Promise<boolean> {
+    const refresh = options.refreshSession;
+    if (!refresh) return false;
+    if (!refreshInFlight) {
+      refreshInFlight = Promise.resolve()
+        .then(() => refresh(error))
+        .catch(() => false)
+        .finally(() => {
+          refreshInFlight = null;
+        });
+    }
+    return refreshInFlight;
+  }
 
   function buildHeaders(input: SendInput, hasJsonBody: boolean, keepContentType: boolean): Headers {
     const headers = new Headers();
@@ -190,7 +221,97 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
     return headers;
   }
 
-  async function send<R>(input: SendInput, read: (response: Response) => Promise<R>): Promise<R> {
+  async function sendAttempt<R>(
+    url: string,
+    timeoutMs: number,
+    input: SendInput,
+    body: BodyInit | undefined,
+    hasJsonBody: boolean,
+    keepContentType: boolean,
+    read: (response: Response) => Promise<R>,
+    streamMode: boolean,
+  ): Promise<{ readonly ok: true; readonly value: R } | { readonly ok: false; readonly error: ApiError }> {
+    const headers = buildHeaders(input, hasJsonBody, keepContentType);
+    const userSignal = input.options.signal;
+    if (userSignal?.aborted) throw userSignal.reason;
+
+    const controller = new AbortController();
+    let timedOut = false;
+    let timer: ReturnType<typeof setTimeout> | undefined =
+      timeoutMs > 0
+        ? setTimeout(() => {
+            timedOut = true;
+            controller.abort(new DOMException("The request timed out.", "TimeoutError"));
+          }, timeoutMs)
+        : undefined;
+    const abortSignalCtor = AbortSignal as { any?: (signals: AbortSignal[]) => AbortSignal };
+    const signalAny = typeof abortSignalCtor.any === "function" ? abortSignalCtor.any : undefined;
+    const useSignalAny = userSignal !== undefined && signalAny !== undefined;
+    const requestSignal =
+      userSignal && signalAny ? signalAny([controller.signal, userSignal]) : controller.signal;
+    const onAbort = (): void => controller.abort(userSignal?.reason);
+    if (userSignal && !useSignalAny) {
+      userSignal.addEventListener("abort", onAbort, { once: true });
+    }
+
+    const translate = (error: unknown): unknown => {
+      if (isApiError(error)) return error;
+      if (timedOut) {
+        return new ApiError({ status: 0, errorCode: "TIMEOUT", message: "The request timed out.", cause: error });
+      }
+      if (userSignal?.aborted) return userSignal.reason ?? error;
+      if (error instanceof TypeError) {
+        return new ApiError({
+          status: 0,
+          errorCode: "NETWORK_ERROR",
+          message: "The network request failed.",
+          cause: error,
+        });
+      }
+      return error;
+    };
+
+    let keepAbortLink = false;
+    try {
+      let response: Response;
+      try {
+        const init: RequestInit = {
+          method: input.method,
+          headers,
+          credentials: "same-origin",
+          signal: requestSignal,
+        };
+        if (body !== undefined) init.body = body;
+        response = await fetchImpl(url, init);
+      } catch (error) {
+        throw translate(error);
+      }
+
+      if (!response.ok) {
+        return { ok: false, error: await apiErrorFromResponse(response) };
+      }
+
+      if (streamMode) {
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timer = undefined;
+        }
+        keepAbortLink = !useSignalAny;
+      }
+
+      try {
+        return { ok: true, value: await read(response) };
+      } catch (error) {
+        keepAbortLink = false;
+        throw translate(error);
+      }
+    } finally {
+      if (timer !== undefined) clearTimeout(timer);
+      if (!useSignalAny && !keepAbortLink) userSignal?.removeEventListener("abort", onAbort);
+    }
+  }
+
+  async function send<R>(input: SendInput, read: (response: Response) => Promise<R>, streamMode = false): Promise<R> {
     const unsafe = input.method !== "GET";
     if (unsafe && !isValidIdempotencyKey(input.idempotencyKey)) {
       throw new TypeError(
@@ -214,75 +335,28 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
         hasJsonBody = true;
       }
     }
-    const headers = buildHeaders(input, hasJsonBody, keepContentType);
 
-    const userSignal = input.options.signal;
-    if (userSignal?.aborted) throw userSignal.reason;
+    const first = await sendAttempt(url, timeoutMs, input, body, hasJsonBody, keepContentType, read, streamMode);
+    if (first.ok) return first.value;
 
-    const controller = new AbortController();
-    let timedOut = false;
-    const timer =
-      timeoutMs > 0
-        ? setTimeout(() => {
-            timedOut = true;
-            controller.abort(new DOMException("The request timed out.", "TimeoutError"));
-          }, timeoutMs)
-        : undefined;
-    const onAbort = (): void => controller.abort(userSignal?.reason);
-    userSignal?.addEventListener("abort", onAbort, { once: true });
-
-    const translate = (error: unknown): unknown => {
-      if (isApiError(error)) return error;
-      if (timedOut) {
-        return new ApiError({ status: 0, errorCode: "TIMEOUT", message: "The request timed out.", cause: error });
+    let finalError = first.error;
+    if (finalError.status === 401 && !input.options.skipAuthRefresh && options.refreshSession) {
+      const refreshed = await attemptRefresh(finalError);
+      if (refreshed) {
+        const retried = await sendAttempt(url, timeoutMs, input, body, hasJsonBody, keepContentType, read, streamMode);
+        if (retried.ok) return retried.value;
+        finalError = retried.error;
       }
-      if (userSignal?.aborted) return userSignal.reason ?? error;
-      if (error instanceof TypeError) {
-        return new ApiError({
-          status: 0,
-          errorCode: "NETWORK_ERROR",
-          message: "The network request failed.",
-          cause: error,
-        });
-      }
-      return error;
-    };
-
-    try {
-      let response: Response;
-      try {
-        const init: RequestInit = {
-          method: input.method,
-          headers,
-          credentials: "same-origin",
-          signal: controller.signal,
-        };
-        if (body !== undefined) init.body = body;
-        response = await fetchImpl(url, init);
-      } catch (error) {
-        throw translate(error);
-      }
-
-      if (!response.ok) {
-        const error = await apiErrorFromResponse(response);
-        if (error.status === 401 && options.onUnauthorized) {
-          try {
-            options.onUnauthorized(error);
-          } catch {
-            /* a failing handler must not mask the ApiError */
-          }
-        }
-        throw error;
-      }
-      try {
-        return await read(response);
-      } catch (error) {
-        throw translate(error);
-      }
-    } finally {
-      if (timer !== undefined) clearTimeout(timer);
-      userSignal?.removeEventListener("abort", onAbort);
     }
+
+    if (finalError.status === 401 && options.onUnauthorized) {
+      try {
+        options.onUnauthorized(finalError);
+      } catch {
+        /* a failing handler must not mask the ApiError */
+      }
+    }
+    throw finalError;
   }
 
   async function readJson<T>(response: Response): Promise<T> {
@@ -339,6 +413,21 @@ export function createApiClient(options: ApiClientOptions): ApiClient {
             "download",
           contentType: response.headers.get("Content-Type"),
         }),
+      );
+    },
+    stream: (path, opts = {}) => {
+      const isPost = opts.method === "POST";
+      return send(
+        {
+          method: isPost ? "POST" : "GET",
+          path,
+          options: opts,
+          body: isPost ? opts.body : undefined,
+          idempotencyKey: isPost ? opts.idempotencyKey : undefined,
+          accept: opts.accept ?? "text/event-stream",
+        },
+        async (response) => response,
+        true,
       );
     },
   };

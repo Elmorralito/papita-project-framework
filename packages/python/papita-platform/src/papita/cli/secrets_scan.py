@@ -30,6 +30,12 @@ SKIP_DIRS = frozenset(
         ".next",
         "coverage",
         ".papita-framework",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        ".tox",
+        ".nox",
+        ".worktrees",
     }
 )
 SKIP_SUFFIXES = frozenset(
@@ -157,22 +163,61 @@ def load_allowlist(root: Path) -> frozenset[str]:
     )
 
 
-def _walk(root: Path) -> list[Path]:
-    """Files under ``root``, never descending into :data:`SKIP_DIRS`."""
+def _has_git_ancestor(root: Path) -> bool:
+    resolved = root.resolve()
+    return any((parent / ".git").exists() for parent in (resolved, *resolved.parents))
+
+
+def _git_worktree_files(root: Path) -> list[Path] | None:
+    """Return tracked and unignored untracked files under ``root``, or ``None`` if not in git."""
+    if not _has_git_ancestor(root):
+        return None
+    try:
+        out = subprocess.run(
+            ["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"],  # noqa: S607
+            cwd=root,
+            check=True,
+            capture_output=True,
+        ).stdout.decode()
+    except (OSError, UnicodeDecodeError, subprocess.CalledProcessError):
+        return None
+    files: list[Path] = []
+    for rel in out.split("\0"):
+        if not rel:
+            continue
+        rel_path = Path(rel)
+        if SKIP_DIRS.intersection(rel_path.parts):
+            continue
+        if rel_path.suffix.lower() in SKIP_SUFFIXES:
+            continue
+        path = root / rel_path
+        if not path.is_symlink() and path.is_file():
+            files.append(path)
+    return sorted(files)
+
+
+def _walk(root: Path, *, include_ignored: bool = False) -> list[Path]:
+    """Files under ``root``, respecting ``.gitignore`` in git repos and pruning :data:`SKIP_DIRS`."""
+    if not include_ignored:
+        git_files = _git_worktree_files(root)
+        if git_files is not None:
+            return git_files
     files: list[Path] = []
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [name for name in dirnames if name not in SKIP_DIRS]
         for name in filenames:
+            if name in SKIP_DIRS:
+                continue
             path = Path(dirpath, name)
-            if path.suffix.lower() not in SKIP_SUFFIXES and path.is_file():
+            if path.suffix.lower() not in SKIP_SUFFIXES and not path.is_symlink() and path.is_file():
                 files.append(path)
     return sorted(files)
 
 
 def staged_files(root: Path) -> list[Path]:
-    """Files staged in git (added/copied/modified/renamed)."""
+    """Files staged in git (added/copied/modified/renamed), relative to ``root``."""
     out = subprocess.run(
-        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],  # noqa: S607
+        ["git", "diff", "--cached", "--name-only", "--diff-filter=ACMR", "--relative", "-z"],  # noqa: S607
         cwd=root,
         check=True,
         capture_output=True,
@@ -206,9 +251,9 @@ def _read_worktree(path: Path) -> str | None:
 
 
 def _read_staged(root: Path, path: Path) -> str | None:
-    """The staged blob (``git cat-file blob :<path>``), which is what a commit would contain."""
+    """The staged blob (``git cat-file blob :./<path>``), which is what a commit would contain."""
     blob = subprocess.run(  # noqa: S603 - fixed argv, path comes from git itself
-        ["git", "cat-file", "blob", f":{path.relative_to(root).as_posix()}"],  # noqa: S607
+        ["git", "cat-file", "blob", f":./{path.relative_to(root).as_posix()}"],  # noqa: S607
         cwd=root,
         check=True,
         capture_output=True,
@@ -221,17 +266,24 @@ def _read_staged(root: Path, path: Path) -> str | None:
         return None
 
 
-def scan_paths(root: Path, paths: Iterable[Path] | None = None, *, staged: bool = False) -> list[Finding]:
+def scan_paths(
+    root: Path,
+    paths: Iterable[Path] | None = None,
+    *,
+    staged: bool = False,
+    include_ignored: bool = False,
+) -> list[Finding]:
     """Scan ``paths`` (default: the whole tree, or every staged file with ``staged=True``).
 
     With ``staged=True`` the index version of each path is scanned instead of the working
     tree, so a value removed locally but still staged is caught; paths without a file blob in
-    the index (submodules, unstaged paths) are skipped.
+    the index (submodules, unstaged paths) are skipped. Unless ``include_ignored=True`` or
+    explicit ``paths`` are passed, gitignored files in git repositories are skipped.
     """
     allow = load_allowlist(root)
     findings: list[Finding] = []
     if paths is None:
-        paths = staged_files(root) if staged else _walk(root)
+        paths = staged_files(root) if staged else _walk(root, include_ignored=include_ignored)
     if staged:
         blobs = _staged_blob_names(root)
         paths = [path for path in paths if path.relative_to(root).as_posix() in blobs]

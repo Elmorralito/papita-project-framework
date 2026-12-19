@@ -93,7 +93,7 @@
     },
     {
       "path": ".cursor/rules/papita/components/jobs.mdc",
-      "sha256": "8bc71ecf0a12fa8e5bf4dea59908d7e8633d5582ea87a1850310c16f753d4a00"
+      "sha256": "e7c78999810411503b6817fdfb188337e6997bb3694dbce64428a06003b8f32b"
     },
     {
       "path": ".cursor/rules/papita/components/mcp.mdc",
@@ -173,7 +173,7 @@
     },
     {
       "path": ".cursor/skills/papita-framework/references/ai.md",
-      "sha256": "9b0e1893ee14f393b74e7ac3f879dabe466ed51b8f6ff5dd2ca01427def7f4eb"
+      "sha256": "d1f44d5a37428775729782cc96b53df7d5455a797a76ee415921f4badcdf3843"
     },
     {
       "path": ".cursor/skills/papita-framework/references/auth.md",
@@ -185,7 +185,7 @@
     },
     {
       "path": ".cursor/skills/papita-framework/references/cli.md",
-      "sha256": "fdb9de7f3df8eb851e4a1dd09ec3d35144ec58635af026851cb5c685aa891b34"
+      "sha256": "7497725089479b780218d0df17a12439d72bb3bf8289ea42a7359579a17f3fff"
     },
     {
       "path": ".cursor/skills/papita-framework/references/core.md",
@@ -197,7 +197,7 @@
     },
     {
       "path": ".cursor/skills/papita-framework/references/data.md",
-      "sha256": "e69c1e4473b77150d6321c43b94af18282a0324b54081c577f53b6333c4919a8"
+      "sha256": "1f88c757fb276c8b9010e4a5db47a446f678798c62f5627032fb506245c97854"
     },
     {
       "path": ".cursor/skills/papita-framework/references/design.md",
@@ -209,7 +209,7 @@
     },
     {
       "path": ".cursor/skills/papita-framework/references/jobs.md",
-      "sha256": "c4dfcd1a0673497a14f8f6ebff8f8cc80c21abb6092393fe92934efbf2eec0e6"
+      "sha256": "a98b32178b45ba997712f578df9839347b47ea9142b6d3894f3d8721e3355f1e"
     },
     {
       "path": ".cursor/skills/papita-framework/references/mcp.md",
@@ -233,7 +233,7 @@
     },
     {
       "path": ".cursor/skills/papita-framework/references/web-core.md",
-      "sha256": "0296177e18420788896a878e0d9eec1dc974abb52bcdb76acaf1ac529e921d3e"
+      "sha256": "77ba26a96ea9c92c9285a548c3fba03268b74115ecf162393690bcb19b0ab3dc"
     },
     {
       "path": ".cursor/skills/papita-framework/references/web.md",

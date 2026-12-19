@@ -11,6 +11,7 @@ export {
   type QueryParams,
   type QueryValue,
   type RequestOptions,
+  type StreamOptions,
 } from "./client.js";
 export {
   ApiError,

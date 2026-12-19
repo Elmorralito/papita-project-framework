@@ -1,0 +1,30 @@
+{
+  "manifest_version": 3,
+  "name": "Papita Local CLI Bridge",
+  "version": "0.1.0",
+  "description": "Opt-in Native Messaging bridge (ADR-0014) allowing consented local origins to run allowlisted AI CLIs.",
+  "permissions": ["nativeMessaging", "storage"],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "Papita Local CLI Bridge",
+    "default_popup": "popup.html"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self'; object-src 'none'"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://localhost/*",
+        "http://127.0.0.1/*",
+        "https://localhost/*",
+        "https://127.0.0.1/*"
+      ],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

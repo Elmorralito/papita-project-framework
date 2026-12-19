@@ -31,17 +31,19 @@ from papita.ai.guard import (
     build_policy,
     validate_outbound_url,
 )
-from papita.ai.models import AIAdapter, AIMessage, AIRequest, AIResponse, AIUsage
+from papita.ai.models import AIAdapter, AIMessage, AIRequest, AIResponse, AIUsage, StreamingAIAdapter
 from papita.ai.registry import AdapterRegistry
 from papita.ai.retry import RetryPolicy, is_retryable, is_retryable_status, parse_retry_after
 from papita.ai.settings import AdapterSettings, AISettings
 from papita.ai.sidecar import DEFAULT_SIDECAR_HEADER, SidecarAuth
 
 if TYPE_CHECKING:
-    from papita.ai.adapters import OllamaAdapter, OpenAICompatibleAdapter
+    from papita.ai.adapters import AnthropicAdapter, GeminiAdapter, OllamaAdapter, OpenAICompatibleAdapter
     from papita.ai.pinning import PinnedAsyncTransport, PinnedTransport, pinned_async_client
 
 _LAZY: dict[str, str] = {
+    "AnthropicAdapter": "papita.ai.adapters",
+    "GeminiAdapter": "papita.ai.adapters",
     "OllamaAdapter": "papita.ai.adapters",
     "OpenAICompatibleAdapter": "papita.ai.adapters",
     "PinnedAsyncTransport": "papita.ai.pinning",
@@ -76,6 +78,8 @@ __all__ = [
     "AdapterRegistry",
     "AdapterSettings",
     "AdvisoryResult",
+    "AnthropicAdapter",
+    "GeminiAdapter",
     "OllamaAdapter",
     "OpenAICompatibleAdapter",
     "OutboundPolicy",
@@ -84,6 +88,7 @@ __all__ = [
     "ResolvedTarget",
     "RetryPolicy",
     "SidecarAuth",
+    "StreamingAIAdapter",
     "UnsafeURLError",
     "blocked_reason",
     "build_policy",

@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import enum
 import json
 import os
 import secrets
@@ -43,11 +42,6 @@ class FakeNonRetryable(Exception):
     pass
 
 
-class FakeStrategy(enum.Enum):
-    GROUP_ROUND_ROBIN = "GROUP_ROUND_ROBIN"
-    CANCEL_NEWEST = "CANCEL_NEWEST"
-
-
 class FakeHatchet:
     def __init__(self, config: Any = None) -> None:
         self.config = config
@@ -60,17 +54,23 @@ class FakeHatchet:
 
         return decorator
 
-    def worker(self, name: str, slots: int | None = None, workflows: list[Any] | None = None) -> Any:
-        return SimpleNamespace(name=name, slots=slots, workflows=workflows)
+    def worker(
+        self,
+        name: str,
+        slots: int | None = None,
+        workflows: list[Any] | None = None,
+        labels: list[Any] | None = None,
+    ) -> Any:
+        return SimpleNamespace(name=name, slots=slots, workflows=workflows, labels=labels)
 
 
 def _fake_sdk() -> SimpleNamespace:
     return SimpleNamespace(
         Hatchet=FakeHatchet,
         ClientConfig=SimpleNamespace,
-        ConcurrencyExpression=SimpleNamespace,
-        ConcurrencyLimitStrategy=FakeStrategy,
-        NonRetryableException=FakeNonRetryable,
+        ConcurrencyStrategy=SimpleNamespace,
+        WorkerLabel=SimpleNamespace,
+        NonRetryableError=FakeNonRetryable,
     )
 
 
@@ -127,8 +127,10 @@ class TestSettings:
             HatchetSettings()  # type: ignore[call-arg]
         with pytest.raises(ValidationError):
             HatchetSettings(token="short.jwt.x")  # type: ignore[arg-type]
-        with pytest.raises(ValidationError):
-            HatchetSettings(token=secrets.token_urlsafe(48).replace(".", ""))  # type: ignore[arg-type]
+        bad_secret = secrets.token_urlsafe(48).replace(".", "")
+        with pytest.raises(ValidationError) as exc_info:
+            HatchetSettings(token=bad_secret)  # type: ignore[arg-type]
+        assert bad_secret not in str(exc_info.value)
 
     def test_no_host_defaults(self) -> None:
         settings = HatchetSettings(token=_token())  # type: ignore[arg-type]
@@ -194,6 +196,29 @@ class TestSettings:
             {"namespace": "Bad Space"},
             {"tls_strategy": "none"},
             {"tls_strategy": "none", "host_port": "hatchet.example.com:7077"},
+            {
+                "tls_strategy": "none",
+                "host_port": "hatchet.example.com:7077",
+                "allow_cluster_plaintext": True,
+            },
+            {
+                "tls_strategy": "none",
+                "host_port": ".".join(["10", "0", "0", "5"]) + ":7077",
+                "allow_cluster_plaintext": True,
+            },
+            {
+                "tls_strategy": "none",
+                "host_port": "hatchet-lite.orchestrator.svc.cluster.local:7070",
+                "server_url": "http://hatchet.example.com:8080",
+                "allow_cluster_plaintext": True,
+            },
+            {
+                "tls_strategy": "tls",
+                "host_port": "hatchet-lite.orchestrator.svc.cluster.local:7070",
+                "server_url": "http://hatchet-lite.orchestrator.svc.cluster.local:8080",
+                "allow_cluster_plaintext": True,
+            },
+            {"tls_strategy": "none", "host_port": "hatchet-lite.orchestrator.svc.cluster.local:7070"},
             {"tls_strategy": "mtls", "tls_cert_file": "c.pem", "tls_key_file": "k.pem"},
             {"tls_server_name": ""},
             {"worker_slots": 0},
@@ -212,6 +237,32 @@ class TestSettings:
             tls_strategy="none",
         )
         assert settings.client_config_kwargs()["tls_config"]["strategy"] == "none"
+
+    @pytest.mark.parametrize(
+        ("host_port", "server_url"),
+        [
+            (
+                "hatchet-lite-grpc.orchestrator.svc.cluster.local:7070",
+                "http://hatchet-lite-api.orchestrator.svc.cluster.local:8080",
+            ),
+            (
+                "hatchet.orchestrator.svc:7070",
+                "https://hatchet.example.com",
+            ),
+        ],
+    )
+    def test_plaintext_allowed_on_cluster_svc_with_opt_in(self, host_port: str, server_url: str) -> None:
+        settings = HatchetSettings(
+            token=_token(),  # type: ignore[arg-type]
+            host_port=host_port,
+            server_url=server_url,
+            tls_strategy="none",
+            allow_cluster_plaintext=True,
+        )
+        kwargs = settings.client_config_kwargs()
+        assert kwargs["tls_config"]["strategy"] == "none"
+        assert kwargs["host_port"] == host_port
+        assert kwargs["server_url"] == server_url
 
     def test_kwargs_fit_real_client_config(self, monkeypatch: pytest.MonkeyPatch) -> None:
         sdk = pytest.importorskip("hatchet_sdk")
@@ -336,9 +387,10 @@ class TestAdapter:
         expr = adapter.tenant_concurrency(max_runs=2)
         assert expr.expression == '"tenant:" + input.tenant_id'
         assert expr.max_runs == 2
-        assert expr.limit_strategy is FakeStrategy.GROUP_ROUND_ROBIN
+        assert expr.strategy == "GROUP_ROUND_ROBIN"
         custom = adapter.tenant_concurrency(strategy="CANCEL_NEWEST", field="org_id")
         assert custom.expression == '"tenant:" + input.org_id'
+        assert custom.strategy == "CANCEL_NEWEST"
         with pytest.raises(ValueError):
             adapter.tenant_concurrency(field="input.x || true")
         with pytest.raises(ValueError):
@@ -412,8 +464,14 @@ class TestAdapter:
         settings = HatchetSettings(token=_token(), worker_slots=7)  # type: ignore[arg-type]
         adapter = HatchetAdapter(settings, client=FakeHatchet(), sdk=_fake_sdk())
         worker = adapter.worker("jobs-worker", ["task-a"])
-        assert (worker.name, worker.slots, worker.workflows) == ("jobs-worker", 7, ["task-a"])
-        assert adapter.worker("jobs-worker", iter(["t"]), slots=2).slots == 2
+        assert (worker.name, worker.slots, worker.workflows, worker.labels) == (
+            "jobs-worker",
+            7,
+            ["task-a"],
+            None,
+        )
+        labeled = adapter.worker("jobs-worker", iter(["t"]), slots=2, labels={"tier": "ingestion"})
+        assert (labeled.slots, labeled.labels) == (2, [SimpleNamespace(key="tier", value="ingestion")])
         bare = HatchetAdapter(client=FakeHatchet(), sdk=_fake_sdk())
         assert bare.worker("w", ["t"]).slots is None
         with pytest.raises(ValueError):
@@ -426,10 +484,11 @@ class TestAdapter:
         adapter = HatchetAdapter(client=FakeHatchet())
         assert adapter.sdk is sdk
         expr = adapter.tenant_concurrency(max_runs=3)
-        assert isinstance(expr, sdk.ConcurrencyExpression)
-        assert expr.limit_strategy is sdk.ConcurrencyLimitStrategy.GROUP_ROUND_ROBIN
+        assert isinstance(expr, sdk.ConcurrencyStrategy)
+        assert expr.strategy == "GROUP_ROUND_ROBIN"
+        assert expr.max_runs == 3
         exc = adapter.non_retryable("invalid job input")
-        assert isinstance(exc, sdk.NonRetryableException)
+        assert isinstance(exc, sdk.NonRetryableError)
 
 
 class TestRealSdkCallPath:
@@ -448,12 +507,10 @@ class TestRealSdkCallPath:
             return {"count": payload.count}
 
         task = adapter.task(process, name="process-items", input_model=Payload, retries=3)
-        assert task._task.call(SimpleNamespace(_workflow_input={"tenant_id": "tenant-a", "count": 2})) == {
-            "count": 2
-        }
+        assert task.mock_run({"tenant_id": "tenant-a", "count": 2}) == {"count": 2}
         marker = secrets.token_hex(8)
-        with pytest.raises(adapter.sdk.NonRetryableException) as info:
-            task._task.call(SimpleNamespace(_workflow_input={"tenant_id": "tenant-a", "count": marker}))
+        with pytest.raises(adapter.sdk.NonRetryableError) as info:
+            task.mock_run({"tenant_id": "tenant-a", "count": marker})
         assert str(info.value) == "invalid job input: 1 validation error(s)"
         assert marker not in str(info.value)
         assert info.value.__cause__ is None
@@ -463,15 +520,11 @@ class TestRealSdkCallPath:
             return payload.count
 
         task = adapter.task(process, name="process-async", input_model=Payload)
-        assert (
-            await task._task.aio_call(SimpleNamespace(_workflow_input={"tenant_id": "t1", "count": 1})) == 1
-        )
-        with pytest.raises(adapter.sdk.NonRetryableException):
-            await task._task.aio_call(
-                SimpleNamespace(_workflow_input={"tenant_id": "bad tenant", "count": 1})
-            )
+        assert await task.aio_mock_run({"tenant_id": "t1", "count": 1}) == 1
+        with pytest.raises(adapter.sdk.NonRetryableError):
+            await task.aio_mock_run({"tenant_id": "bad tenant", "count": 1})
 
     def test_run_input_still_serialises_the_model(self, adapter: HatchetAdapter) -> None:
         task = adapter.task(lambda payload, ctx: None, name="serialise", input_model=Payload)
-        dumped = task._workflow._serialize_input(Payload(tenant_id="tenant-a", count=9), target="dict")
+        dumped = task._serialize_input(Payload(tenant_id="tenant-a", count=9), target="dict")
         assert dumped == {"tenant_id": "tenant-a", "count": 9}

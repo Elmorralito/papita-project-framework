@@ -111,8 +111,34 @@ def test_walk_prunes_skipped_directories(tmp_path: Path, monkeypatch: pytest.Mon
 def test_walk_skips_the_framework_checkout(tmp_path: Path) -> None:
     (tmp_path / ".papita-framework" / "docs").mkdir(parents=True)
     (tmp_path / ".papita-framework" / "docs" / "x.md").write_text(f"ip {PRIVATE}\n")
+    (tmp_path / ".mypy_cache" / "3.14").mkdir(parents=True)
+    (tmp_path / ".mypy_cache" / "3.14" / "x.meta.json").write_text(f"ip {PRIVATE}\n")
+    (tmp_path / ".worktrees" / "wt1").mkdir(parents=True)
+    (tmp_path / ".worktrees" / "wt1" / "x.py").write_text(f"ip {PRIVATE}\n")
     (tmp_path / "app.py").write_text(f"a = '{PRIVATE}'\n")
     assert [str(f.path) for f in scan_paths(tmp_path)] == ["app.py"]
+
+
+def test_git_scan_respects_gitignore_unless_include_ignored(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    (tmp_path / ".gitignore").write_text("cache/\n*.tmp.json\n", encoding="utf-8")
+    (tmp_path / "cache").mkdir()
+    (tmp_path / "cache" / "leak.txt").write_text(f"ip {PRIVATE}\n", encoding="utf-8")
+    (tmp_path / "hook.tmp.json").write_text(f"ip {PRIVATE}\n", encoding="utf-8")
+    (tmp_path / "tracked_ignored.tmp.json").write_text(f"ip {PRIVATE}\n", encoding="utf-8")
+    _git(tmp_path, "add", "-f", "tracked_ignored.tmp.json")
+    (tmp_path / "untracked.py").write_text(f"a = '{PRIVATE}'\n", encoding="utf-8")
+    assert sorted(str(f.path) for f in scan_paths(tmp_path)) == [
+        "tracked_ignored.tmp.json",
+        "untracked.py",
+    ]
+    included = [str(f.path) for f in scan_paths(tmp_path, include_ignored=True)]
+    assert sorted(included) == [
+        "cache/leak.txt",
+        "hook.tmp.json",
+        "tracked_ignored.tmp.json",
+        "untracked.py",
+    ]
 
 
 def test_staged_scan_reads_the_index(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -364,3 +390,23 @@ def test_project_checks(tmp_path: Path) -> None:
     assert "must ignore .env" in messages
     assert "environment file is tracked by git" in messages
     assert "required file missing" in messages
+
+
+def test_staged_scan_supports_subdirectory_root(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    sub = tmp_path / "packages" / "svc"
+    sub.mkdir(parents=True)
+    (sub / "app.py").write_text(f"ip = '{PRIVATE}'\n")
+    _git(tmp_path, "add", "packages/svc/app.py")
+
+    findings = scan_paths(sub, staged=True)
+    assert [(f.path.as_posix(), f.line) for f in findings] == [("app.py", 1)]
+
+
+def test_walk_skips_git_worktree_pointer_file(tmp_path: Path) -> None:
+    # Git worktrees store a regular .git file pointing to the main repo path.
+    gitdir = "/".join(["", "home", "alice", "repo", ".git", "worktrees", "wt"])
+    (tmp_path / ".git").write_text(f"gitdir: {gitdir}\n")
+    (tmp_path / "app.py").write_text("ok = True\n")
+
+    assert scan_paths(tmp_path, include_ignored=True) == []

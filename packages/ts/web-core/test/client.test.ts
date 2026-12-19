@@ -5,6 +5,7 @@ import {
   apiPath,
   createApiClient,
   CORRELATION_HEADER,
+  type FetchLike,
   IDEMPOTENCY_HEADER,
   isApiError,
   withIdempotency,
@@ -447,5 +448,136 @@ describe("createApiClient + withIdempotency", () => {
     await withIdempotency((key) => api.post("/items", {}, { idempotencyKey: key }));
     await withIdempotency((key) => api.post("/items", {}, { idempotencyKey: key }));
     expect(mock.headers(0).get(IDEMPOTENCY_HEADER)).not.toBe(mock.headers(1).get(IDEMPOTENCY_HEADER));
+  });
+});
+
+describe("createApiClient: refreshSession & stream", () => {
+  it("deduplicates concurrent 401 refreshes, retries with the same idempotency key, and skips onUnauthorized", async () => {
+    let calls = 0;
+    let headersVersion = 1;
+    const onUnauthorized = vi.fn();
+    const refreshSession = vi.fn(async () => {
+      await Promise.resolve();
+      headersVersion = 2;
+      return true;
+    });
+    const fetchMock: FetchLike = async (_url, init) => {
+      calls += 1;
+      const version = new Headers(init.headers).get("X-Session-Gen");
+      if (version !== "2") {
+        return envelope(401, "UNAUTHORIZED", "Expired.");
+      }
+      return json({ ok: true, id: calls });
+    };
+
+    const api = createApiClient({
+      baseUrl: "/api",
+      fetch: fetchMock,
+      headers: () => ({ "X-Session-Gen": String(headersVersion) }),
+      refreshSession,
+      onUnauthorized,
+    });
+
+    const [a, b] = await Promise.all([
+      api.get<{ ok: boolean }>("/one"),
+      api.post<{ ok: boolean }>("/two", { x: 1 }, { idempotencyKey: KEY }),
+    ]);
+
+    expect(a.ok).toBe(true);
+    expect(b.ok).toBe(true);
+    expect(refreshSession).toHaveBeenCalledTimes(1);
+    expect(onUnauthorized).not.toHaveBeenCalled();
+  });
+
+  it("reuses the original idempotencyKey when retrying after refresh", async () => {
+    const mock = mockFetch(envelope(401, "UNAUTHORIZED", "Expired."), json({ saved: true }));
+    const refreshSession = vi.fn(async () => true);
+    const api = createApiClient({ baseUrl: "/api", fetch: mock.fetch, refreshSession });
+    await expect(api.post("/items", { a: 1 }, { idempotencyKey: KEY })).resolves.toEqual({ saved: true });
+    expect(mock.headers(0).get(IDEMPOTENCY_HEADER)).toBe(KEY);
+    expect(mock.headers(1).get(IDEMPOTENCY_HEADER)).toBe(KEY);
+  });
+
+  it("calls onUnauthorized when refresh fails, throws, is skipped, or retry still returns 401", async () => {
+    const onUnauthorized = vi.fn();
+    const failingRefresh = vi.fn(async () => {
+      throw new Error("network down");
+    });
+    const mock = mockFetch(
+      envelope(401, "UNAUTHORIZED", "Expired."),
+      envelope(401, "UNAUTHORIZED", "Expired."),
+      envelope(401, "UNAUTHORIZED", "Still expired."),
+    );
+
+    const api = createApiClient({
+      baseUrl: "/api",
+      fetch: mock.fetch,
+      refreshSession: failingRefresh,
+      onUnauthorized,
+    });
+
+    await expect(caught(api.get("/me"))).resolves.toMatchObject({ status: 401 });
+    await expect(caught(api.get("/me", { skipAuthRefresh: true }))).resolves.toMatchObject({ status: 401 });
+    expect(failingRefresh).toHaveBeenCalledTimes(1);
+    expect(onUnauthorized).toHaveBeenCalledTimes(2);
+
+    const always401 = createApiClient({
+      baseUrl: "/api",
+      fetch: mockFetch(envelope(401, "UNAUTHORIZED", "a"), envelope(401, "UNAUTHORIZED", "b")).fetch,
+      refreshSession: async () => true,
+      onUnauthorized,
+    });
+    await expect(caught(always401.get("/me"))).resolves.toMatchObject({ status: 401, message: "b" });
+    expect(onUnauthorized).toHaveBeenCalledTimes(3);
+  });
+
+  it("streams SSE responses on GET and POST and clears the connect timeout after headers arrive", async () => {
+    vi.useFakeTimers();
+    const streamBody = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode("data: hello\n\n"));
+        setTimeout(() => {
+          controller.enqueue(new TextEncoder().encode("data: [DONE]\n\n"));
+          controller.close();
+        }, 200);
+      },
+    });
+    const mock = mockFetch(
+      new Response(streamBody, { status: 200, headers: { "Content-Type": "text/event-stream" } }),
+      envelope(503, "UNAVAILABLE", "Down."),
+    );
+    const api = createApiClient({ baseUrl: "/api", fetch: mock.fetch, timeoutMs: 50 });
+
+    const res = await api.stream("/ai/chat/stream", {
+      method: "POST",
+      body: { prompt: "hi" },
+      idempotencyKey: KEY,
+    });
+    expect(mock.calls[0]!.init.method).toBe("POST");
+    expect(mock.headers(0).get("Accept")).toBe("text/event-stream");
+    expect(mock.headers(0).get(IDEMPOTENCY_HEADER)).toBe(KEY);
+
+    await vi.advanceTimersByTimeAsync(250);
+    const text = await res.text();
+    expect(text).toContain("data: [DONE]");
+
+    const err = (await caught(api.stream("/ai/events"))) as ApiError;
+    expect(err.errorCode).toBe("UNAVAILABLE");
+  });
+
+  it("links user abort signal into stream response signal after headers arrive", async () => {
+    const controller = new AbortController();
+    let seenSignal: AbortSignal | undefined;
+    const api = createApiClient({
+      baseUrl: "/api",
+      fetch: async (_url, init) => {
+        seenSignal = init.signal ?? undefined;
+        return new Response("data: x\n\n", { status: 200 });
+      },
+    });
+    await api.stream("/events", { signal: controller.signal });
+    expect(seenSignal?.aborted).toBe(false);
+    controller.abort("done");
+    expect(seenSignal?.aborted).toBe(true);
   });
 });

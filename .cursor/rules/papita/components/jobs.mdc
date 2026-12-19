@@ -22,4 +22,5 @@ Guide: `.cursor/skills/papita-framework/references/jobs.md`.
 - Loops use `PollingWorker` / `run_outbox_relay` with SIGTERM wired to `stop()` or a
   `stop_event`; no bare `while True` loops.
 - No secrets in job input; never log task exception messages; `tls_strategy="none"` only on
-  loopback.
+  loopback (or `*.svc` / `*.svc.cluster.local` when `allow_cluster_plaintext=True` under
+  NetworkPolicy/mesh mTLS).
