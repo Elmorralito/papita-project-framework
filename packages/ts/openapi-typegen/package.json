@@ -1,6 +1,6 @@
 {
   "name": "@papita/openapi-typegen",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Generates TypeScript API types from an OpenAPI document and fails CI when the committed types drift.",
   "type": "module",
   "license": "MIT",
@@ -43,6 +43,6 @@
     "typescript": "5.9.3"
   },
   "devDependencies": {
-    "@types/node": "26.6.11"
+    "@types/node": "26.6.12"
   }
 }

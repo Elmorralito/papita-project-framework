@@ -1,6 +1,6 @@
 {
   "name": "@papita/ui",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Accessible, token-driven React primitives.",
   "type": "module",
   "sideEffects": [
@@ -40,13 +40,13 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@papita/web-core": "^0.1.0",
+    "@papita/web-core": "^0.1.1",
     "react": ">=19",
     "react-dom": ">=19"
   },
   "devDependencies": {
     "@papita/web-core": "workspace:*",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
     "typescript": "7.0.2"

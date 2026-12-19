@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "papita_version": "0.1.0",
+  "papita_version": "0.0.0+unknown",
   "harnesses": [
     "cursor",
     "claude"
@@ -129,7 +129,7 @@
     },
     {
       "path": ".cursor/rules/papita/core/architecture.mdc",
-      "sha256": "beea6039731b285716a83d8c8285d117e5963f2680baa64c911f701b8ca44253"
+      "sha256": "ec95ed23f0c378af609219368821ba4319ba6a03702984142d2e6fd89c458f13"
     },
     {
       "path": ".cursor/rules/papita/core/conventions.mdc",

@@ -13,7 +13,7 @@ alwaysApply: true
 |---|---|---|
 | `domain` | entities, value objects, domain errors, ports (Protocols) | stdlib, `papita.core` |
 | `application` | use cases, transactions boundaries, DTOs | `domain` |
-| `infrastructure` | SQLAlchemy repos, Redis, HTTP clients, outbox publishers | `application`, `domain`, `papita.data`, `papita.redis` |
+| `infrastructure` | SQLAlchemy repos, Redis, auth adapters, HTTP clients, outbox publishers | `application`, `domain`, `papita.data`, `papita.redis`, `papita.auth` |
 | `presentation` | FastAPI routers, request/response schemas, dependencies | `application`, `papita.web` |
 
 - Routers validate, authorize, map schemas and call a use case. No business rules,

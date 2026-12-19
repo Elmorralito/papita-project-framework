@@ -29,7 +29,7 @@ lint: ## Backend lint and types
 requirements: ## Re-export backend/requirements/ after poetry lock
 	scripts/export-requirements.sh
 
-vendor-chart: ## Vendor papita-app-lib v0.1.0 into the chart
+vendor-chart: ## Vendor papita-app-lib v0.1.1 into the chart
 	scripts/vendor-chart.sh
 
 helm-check: ## Lint and render every values overlay

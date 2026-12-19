@@ -113,6 +113,6 @@ def assert_layer_imports(
         outer = [f"{root_package}.{name}" for name in layers[index + 1 :]]
         if index == 0:
             outer += list(domain_forbidden_extra)
-            outer += ["papita.web", "papita.data", "papita.redis"]
+            outer += ["papita.web", "papita.data", "papita.redis", "papita.auth"]
         forbidden[layer] = outer
     assert_no_imports(root, root_package, forbidden)

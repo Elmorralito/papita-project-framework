@@ -1,6 +1,6 @@
 {
   "name": "@papita/web-data",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Zod schemas for API envelopes and pages, TanStack Query defaults, and idempotent mutations.",
   "type": "module",
   "sideEffects": false,
@@ -40,13 +40,13 @@
     "zod": "4.6.7"
   },
   "peerDependencies": {
-    "@papita/web-core": "^0.1.0",
+    "@papita/web-core": "^0.1.1",
     "@tanstack/react-query": ">=5"
   },
   "devDependencies": {
     "@papita/web-core": "workspace:*",
     "@tanstack/react-query": "5.108.7",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "typescript": "7.0.2"
   }
 }
