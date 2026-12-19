@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Vendor the papita-app-lib library chart of framework v0.1.0 into
+# Vendor the papita-app-lib library chart of framework v0.1.1 into
 # deploy/chart/vendor/ and refresh Chart.lock. Commit both; deploy/chart/charts/ stays ignored.
 # `copier update` rewrites the version and commit below when you move to a new release.
 set -euo pipefail
 
-readonly VERSION="0.1.0"
+readonly VERSION="0.1.1"
 readonly EXPECTED_COMMIT="0000000000000000000000000000000000000000"
 readonly REPOSITORY="https://github.com/Elmorralito/papita-project-framework.git"
 

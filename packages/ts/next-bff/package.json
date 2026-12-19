@@ -1,6 +1,6 @@
 {
   "name": "@papita/next-bff",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Hardened BFF proxy, session cookies, CSRF, safe redirects, sealed cookies, PKCE and CSP for Next.js.",
   "type": "module",
   "sideEffects": false,
@@ -45,7 +45,7 @@
     }
   },
   "devDependencies": {
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "typescript": "7.0.2"
   }
 }
