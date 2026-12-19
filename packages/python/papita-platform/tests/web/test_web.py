@@ -4,18 +4,28 @@ import threading
 import time
 from collections.abc import Iterator
 from types import SimpleNamespace
-from typing import Any
+from typing import Annotated, Any
 
 import anyio
 import pytest
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from fastapi.testclient import TestClient
 from pydantic import BaseModel
 from starlette.requests import Request
 
-from papita.core.errors import ErrorRegistry, NotFoundError
+from papita.core.errors import ErrorRegistry, ForbiddenError, NotFoundError
 from papita.core.settings import PlatformSettings
-from papita.web import CsrfConfig, HealthRegistry, IdempotencyKey, TrustedProxies, create_app
+from papita.web import (
+    AccessZone,
+    CsrfConfig,
+    HealthRegistry,
+    IdempotencyKey,
+    NetworkZone,
+    TrustedProxies,
+    access_zone,
+    create_app,
+    require_zones,
+)
 from papita.web.dependencies import ClientIp, client_ip
 from papita.web.middleware import MetricsMiddleware, TrustedHostMiddleware
 
@@ -397,3 +407,84 @@ class TestClientIp:
     def test_dependency_ignores_header_without_trusted_proxies(self, client: TestClient) -> None:
         res = client.get("/api/v1/whoami", headers={"X-Forwarded-For": "198.51.100.7"})
         assert res.json()["ip"] != "198.51.100.7"
+
+
+class TestAccessZone:
+    @staticmethod
+    def _request(
+        peer: str | None,
+        headers: list[tuple[bytes, bytes]],
+        trusted: list[str] | None = None,
+    ) -> Request:
+        app = SimpleNamespace(
+            state=SimpleNamespace(trusted_proxies=TrustedProxies(trusted or ["192.0.2.0/24"]))
+        )
+        scope = {
+            "type": "http",
+            "headers": headers,
+            "client": (peer, 443) if peer is not None else None,
+            "app": app,
+        }
+        return Request(scope)
+
+    def test_trusted_proxy_accepts_known_zones(self) -> None:
+        for zone in ("public", "VPN", " lan "):
+            req = self._request("192.0.2.10", [(b"x-papita-zone", zone.encode())])
+            assert access_zone(req) == zone.strip().lower()
+
+    def test_untrusted_peer_fails_closed(self) -> None:
+        req = self._request("203.0.113.5", [(b"x-papita-zone", b"lan")])
+        with pytest.raises(ForbiddenError) as info:
+            access_zone(req)
+        assert info.value.code == "UNTRUSTED_NETWORK_ZONE"
+
+    def test_missing_duplicate_or_unknown_zone_fails_closed(self) -> None:
+        for headers in (
+            [],
+            [(b"x-papita-zone", b"vpn"), (b"x-papita-zone", b"public")],
+            [(b"x-papita-zone", b"dmz")],
+        ):
+            req = self._request("192.0.2.10", headers)
+            with pytest.raises(ForbiddenError) as info:
+                access_zone(req)
+            assert info.value.code == "UNTRUSTED_NETWORK_ZONE"
+            assert "dmz" not in info.value.public_message
+
+    def test_require_zones_enforces_allowed_subset_in_fastapi(self) -> None:
+        router = APIRouter()
+
+        @router.get("/v1/zone-echo")
+        def zone_echo(zone: AccessZone) -> dict[str, str]:
+            return {"zone": zone}
+
+        @router.get("/v1/admin/ping")
+        def admin_ping(
+            zone: Annotated[NetworkZone, Depends(require_zones("vpn", "lan"))],
+        ) -> dict[str, str]:
+            return {"zone": zone}
+
+        settings = PlatformSettings(environment="ci", trusted_proxies=["127.0.0.0/8", "::1/128"])
+        app = create_app(settings, routers=[router], metrics="off")
+        with TestClient(app, client=("127.0.0.1", 50000), raise_server_exceptions=False) as tc:
+            pub_echo = tc.get("/api/v1/zone-echo", headers={"X-Papita-Zone": "public"})
+            assert pub_echo.status_code == 200
+            assert pub_echo.json() == {"zone": "public"}
+
+            ok = tc.get("/api/v1/admin/ping", headers={"X-Papita-Zone": "vpn"})
+            assert ok.status_code == 200
+            assert ok.json() == {"zone": "vpn"}
+
+            denied = tc.get("/api/v1/admin/ping", headers={"X-Papita-Zone": "public"})
+            assert denied.status_code == 403
+            assert denied.json()["error"]["error_code"] == "NETWORK_ZONE_FORBIDDEN"
+
+            spoofed_missing = tc.get("/api/v1/admin/ping")
+            assert spoofed_missing.status_code == 403
+            assert spoofed_missing.json()["error"]["error_code"] == "UNTRUSTED_NETWORK_ZONE"
+
+    def test_require_zones_validates_arguments(self) -> None:
+        with pytest.raises(ValueError, match="at least one"):
+            require_zones()
+        with pytest.raises(ValueError, match="unknown network zone"):
+            require_zones("dmz")  # type: ignore[arg-type]
+
