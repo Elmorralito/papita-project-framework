@@ -492,3 +492,95 @@ class TestPrincipalMapping:
         with pytest.raises(InvalidTokenError) as info:
             verified.to_principal(auth_method=AuthMethod.PASSWORD, scopes_claim="scp")
         assert info.value.reason == "claims"
+
+
+class TestPublicJwks:
+    def test_asymmetric_tokens_carry_kid_and_verify_via_exported_jwks(
+        self,
+        ec_pair: Any,
+        rsa_pair: Any,
+        rsa_pair_2: Any,
+        new_secret: Callable[[], str],
+    ) -> None:
+        service = TokenService(
+            {
+                "sso": hs_spec(new_secret(), "api.example.com/sso"),
+                "channel": KeySpec(
+                    issuer=ISS,
+                    audience="papita.channel",
+                    ttl=timedelta(minutes=15),
+                    algorithm="ES256",
+                    private_key=ec_pair.private_pem,
+                ),
+                "app_id": KeySpec(
+                    issuer=ISS,
+                    audience="app.example.com",
+                    ttl=timedelta(minutes=5),
+                    algorithm="RS256",
+                    private_key=rsa_pair_2.private_pem,
+                    previous_public_keys=(rsa_pair.public_pem,),
+                ),
+            }
+        )
+        hs_token = service.issue("sso", "u-1").token
+        assert "kid" not in jwt.get_unverified_header(hs_token)
+
+        channel_token = service.issue(
+            "channel",
+            "principal-1",
+            claims={"app": "piggies-vetpharma", "zone": "public"},
+        ).token
+        channel_header = jwt.get_unverified_header(channel_token)
+        assert isinstance(channel_header.get("kid"), str)
+
+        old_app_service = TokenService(
+            {
+                "app_id": KeySpec(
+                    issuer=ISS,
+                    audience="app.example.com",
+                    ttl=timedelta(minutes=5),
+                    algorithm="RS256",
+                    private_key=rsa_pair.private_pem,
+                )
+            }
+        )
+        old_app_token = old_app_service.issue("app_id", "principal-1").token
+
+        jwks = service.public_jwks()
+        assert len(jwks["keys"]) == 3
+        jwk_set = jwt.PyJWKSet.from_dict(jwks)
+
+        channel_jwk = jwk_set[channel_header["kid"]]
+        decoded_channel = jwt.decode(
+            channel_token,
+            channel_jwk.key,
+            algorithms=["ES256"],
+            audience="papita.channel",
+            issuer=ISS,
+        )
+        assert decoded_channel["app"] == "piggies-vetpharma"
+        assert decoded_channel["zone"] == "public"
+        assert decoded_channel["pur"] == "channel"
+
+        old_header = jwt.get_unverified_header(old_app_token)
+        old_jwk = jwk_set[old_header["kid"]]
+        decoded_old = jwt.decode(
+            old_app_token,
+            old_jwk.key,
+            algorithms=["RS256"],
+            audience="app.example.com",
+            issuer=ISS,
+        )
+        assert decoded_old["sub"] == "principal-1"
+
+        channel_only = service.public_jwks("channel")
+        assert [k["kid"] for k in channel_only["keys"]] == [channel_header["kid"]]
+        assert channel_only["keys"][0]["use"] == "sig"
+        assert channel_only["keys"][0]["alg"] == "ES256"
+
+    def test_public_jwks_rejects_explicit_hs256_or_unknown_purpose(self, service: TokenService) -> None:
+        assert service.public_jwks() == {"keys": []}
+        with pytest.raises(ValueError, match="HS256"):
+            service.public_jwks("access")
+        with pytest.raises(ValueError, match="unknown token purpose"):
+            service.public_jwks("missing")

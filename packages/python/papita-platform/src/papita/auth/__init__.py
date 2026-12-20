@@ -1,9 +1,9 @@
 """Authentication and authorization (extra ``auth``).
 
-Names are imported lazily: RBAC, :class:`Principal` and API tokens use only the
-standard library, while :class:`TokenService` / OIDC need ``pyjwt[crypto]`` and
-:class:`Argon2PasswordHasher` needs ``argon2-cffi``. Touching one of those names without
-the extra raises ``MissingExtraError`` naming ``papita-platform[auth]``.
+Names are imported lazily: RBAC, :mod:`papita.auth.contract`, :class:`Principal` and API
+tokens use only the standard library and Pydantic, while :class:`TokenService` / OIDC need
+``pyjwt[crypto]`` and :class:`Argon2PasswordHasher` needs ``argon2-cffi``. Touching one of
+those names without the extra raises ``MissingExtraError`` naming ``papita-platform[auth]``.
 """
 
 from __future__ import annotations
@@ -12,8 +12,23 @@ import importlib
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from papita.auth import api_tokens
+    from papita.auth import api_tokens, contract
     from papita.auth.api_tokens import GeneratedToken
+    from papita.auth.contract import (
+        AppAccessManifest,
+        AppCapabilitiesSpec,
+        ContractZone,
+        CustomRoleSyncItem,
+        GrantSyncBatch,
+        ModuleSpec,
+        PrincipalGrantSnapshot,
+        RoleTemplateSpec,
+        ScopeInstanceEvent,
+        ScopeTypeSpec,
+        SubmoduleSpec,
+        SyncedGrantItem,
+        check_manifest_compatibility,
+    )
     from papita.auth.errors import IdentityRejectedError, InvalidTokenError, TokenExpiredError
     from papita.auth.oidc import (
         OidcIdentity,
@@ -40,6 +55,20 @@ if TYPE_CHECKING:
 
 _EXPORTS: dict[str, str] = {
     "api_tokens": "papita.auth",
+    "contract": "papita.auth",
+    "AppAccessManifest": "papita.auth.contract",
+    "AppCapabilitiesSpec": "papita.auth.contract",
+    "ContractZone": "papita.auth.contract",
+    "CustomRoleSyncItem": "papita.auth.contract",
+    "GrantSyncBatch": "papita.auth.contract",
+    "ModuleSpec": "papita.auth.contract",
+    "PrincipalGrantSnapshot": "papita.auth.contract",
+    "RoleTemplateSpec": "papita.auth.contract",
+    "ScopeInstanceEvent": "papita.auth.contract",
+    "ScopeTypeSpec": "papita.auth.contract",
+    "SubmoduleSpec": "papita.auth.contract",
+    "SyncedGrantItem": "papita.auth.contract",
+    "check_manifest_compatibility": "papita.auth.contract",
     "GeneratedToken": "papita.auth.api_tokens",
     "IdentityRejectedError": "papita.auth.errors",
     "InvalidTokenError": "papita.auth.errors",
@@ -70,29 +99,43 @@ _EXPORTS: dict[str, str] = {
 }
 
 __all__ = [
+    "AppAccessManifest",
+    "AppCapabilitiesSpec",
     "Argon2PasswordHasher",
     "AuthMethod",
     "Authorizer",
+    "ContractZone",
+    "CustomRoleSyncItem",
     "GeneratedToken",
     "Grant",
     "GrantRepository",
+    "GrantSyncBatch",
     "IdentityRejectedError",
     "InvalidTokenError",
     "IssuedToken",
     "KeySpec",
+    "ModuleSpec",
     "OidcIdTokenVerifier",
     "OidcIdentity",
     "OidcProviderConfig",
     "PermissionCatalog",
     "PkcePair",
     "Principal",
+    "PrincipalGrantSnapshot",
+    "RoleTemplateSpec",
     "ScopeAccess",
+    "ScopeInstanceEvent",
     "ScopeResolver",
+    "ScopeTypeSpec",
+    "SubmoduleSpec",
+    "SyncedGrantItem",
     "TokenExpiredError",
     "TokenService",
     "UnknownPermissionError",
     "VerifiedToken",
     "api_tokens",
+    "check_manifest_compatibility",
+    "contract",
     "new_session_id",
     "pkce_challenge",
     "pkce_pair",

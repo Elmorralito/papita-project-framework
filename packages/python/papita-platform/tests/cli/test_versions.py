@@ -65,6 +65,7 @@ def repo(tmp_path: Path) -> Path:
     _write(tmp_path, "package.json", '{\n  "private": true\n}\n')
     _write(tmp_path, "tools/pyproject.toml", '[project]\nname = "dyn"\ndynamic = ["version"]\n')
     _write(tmp_path, "examples/app/package.json", '{"version": "3.0.0"}\n')
+    _write(tmp_path, "deploy/chart/vendor/papita-app-lib/Chart.yaml", "name: lib\nversion: 9.9.9\n")
     _write(tmp_path, "packages/ts/web/node_modules/dep/package.json", '{"version": "5.0.0"}\n')
     return tmp_path
 
