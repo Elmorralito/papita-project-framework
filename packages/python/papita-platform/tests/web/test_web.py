@@ -487,4 +487,3 @@ class TestAccessZone:
             require_zones()
         with pytest.raises(ValueError, match="unknown network zone"):
             require_zones("dmz")  # type: ignore[arg-type]
-

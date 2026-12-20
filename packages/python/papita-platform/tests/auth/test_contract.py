@@ -106,7 +106,9 @@ class TestAppAccessManifest:
             AppAccessManifest(
                 app_slug="save-ma-money",
                 display_name="Save Ma Money",
-                modules=(ModuleSpec(code="accounts", display_name="Accounts", permissions=("accounts:read",)),),
+                modules=(
+                    ModuleSpec(code="accounts", display_name="Accounts", permissions=("accounts:read",)),
+                ),
                 builtin_roles=(
                     RoleTemplateSpec(
                         code="owner",

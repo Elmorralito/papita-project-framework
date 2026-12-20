@@ -578,12 +578,9 @@ class TestPublicJwks:
         assert channel_only["keys"][0]["use"] == "sig"
         assert channel_only["keys"][0]["alg"] == "ES256"
 
-    def test_public_jwks_rejects_explicit_hs256_or_unknown_purpose(
-        self, service: TokenService
-    ) -> None:
+    def test_public_jwks_rejects_explicit_hs256_or_unknown_purpose(self, service: TokenService) -> None:
         assert service.public_jwks() == {"keys": []}
         with pytest.raises(ValueError, match="HS256"):
             service.public_jwks("access")
         with pytest.raises(ValueError, match="unknown token purpose"):
             service.public_jwks("missing")
-

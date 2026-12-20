@@ -227,9 +227,7 @@ class AppAccessManifest(BaseModel):
             by_code[spec.code] = spec
         for spec in self.scope_types:
             if spec.parent_code is not None and spec.parent_code not in by_code:
-                raise ValueError(
-                    f"scope type {spec.code!r} references unknown parent {spec.parent_code!r}"
-                )
+                raise ValueError(f"scope type {spec.code!r} references unknown parent {spec.parent_code!r}")
             visited = {spec.code}
             cursor = spec.parent_code
             while cursor is not None:
@@ -280,9 +278,7 @@ def check_manifest_compatibility(
     """
     issues: list[str] = []
     if previous.app_slug != candidate.app_slug:
-        issues.append(
-            f"app_slug changed from {previous.app_slug!r} to {candidate.app_slug!r}"
-        )
+        issues.append(f"app_slug changed from {previous.app_slug!r} to {candidate.app_slug!r}")
     candidate_roles = {role.code for role in candidate.builtin_roles}
     for role_code in sorted(set(referenced_roles)):
         if role_code not in candidate_roles and role_code not in candidate.role_migrations:
