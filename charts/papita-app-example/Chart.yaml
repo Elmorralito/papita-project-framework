@@ -4,8 +4,8 @@ description: >-
   Example application chart built on the papita-app-lib library chart: an API, a web frontend,
   a background worker, a nightly CronJob and a pre-sync migration Job, all hardened by default.
 type: application
-version: 0.1.1
-appVersion: "0.1.1"
+version: 0.2.0
+appVersion: "0.2.0"
 dependencies:
   - name: papita-app-lib
     # A range, not an exact pin: release stamping rewrites only the top-level versions, so the

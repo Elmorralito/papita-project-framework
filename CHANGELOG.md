@@ -5,6 +5,28 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.2.0 (2026-12-20)
+
+### Breaking changes
+
+- **jobs:** target hatchet-sdk v2 (`fb0042f`)
+
+### Features
+
+- **auth:** add app access manifest and grant sync contracts (`c411385`)
+- **web:** add network zone header guard and require_zones (`60ba470`)
+- **auth:** add deterministic key ids and public JWKS export (`9f21dd5`)
+- **browser-cli-bridge:** add opt-in CLIs, per-origin consent and MV3 extension (`0f3be4e`)
+- **web-core:** refresh session on 401 and add streaming requests (`6137fed`)
+- **data:** add shared-null select and partition RLS options (`7748c59`)
+- **cli:** scan git worktrees and staged subdirectories in doctor secrets (`caa3c19`)
+- **ai:** add Anthropic and Gemini adapters with streaming (`d9f67ad`)
+
+### Bug fixes
+
+- **cli:** skip vendored manifests in versions discovery (`0eb423e`)
+- **browser-cli-bridge:** sync extension consent to the native host (`0ea47e1`)
+
 ## v0.1.1 (2026-12-19)
 
 ### Bug fixes

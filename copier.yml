@@ -88,7 +88,7 @@ env_prefix:
 framework_version:
   type: str
   help: Framework release to depend on (SemVer, without the leading v)
-  default: "0.1.1"
+  default: "0.2.0"
   validator: >-
     {% if not (framework_version | regex_search('^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$')) %}
     Use a SemVer version such as 1.2.3.
