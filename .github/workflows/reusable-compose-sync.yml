@@ -1,0 +1,151 @@
+# Push a Compose-on-Proxmox bundle to one guest and wait for status. The guest ForceCommand
+# accepts only deploy, status and rollback. Guest host comes from COMPOSE_GUEST_HOST (environment
+# variable or secret), never from a free-form input that would bake lab names into the workflow.
+name: reusable-compose-sync
+
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: GitHub Environment the job runs in (holds the deploy key and guest host)
+        type: string
+        required: true
+      app:
+        description: App label matching the guest allowlist entry (client_id / project)
+        type: string
+        required: true
+      env-name:
+        description: Contract environment name (preprod or prod)
+        type: string
+        required: true
+      expected-revision:
+        description: Full commit SHA recorded in the bundle manifest and asserted by status
+        type: string
+        required: true
+      ref:
+        description: Git ref to check out before render (usually release/<env>)
+        type: string
+        required: true
+      root:
+        description: Repository subdirectory that holds `.papita/compose.yaml`
+        type: string
+        default: .
+      runs-on:
+        description: JSON runner labels; the runner must reach the guest over SSH
+        type: string
+        default: '["self-hosted"]'
+    secrets:
+      COMPOSE_SSH_KEY:
+        description: Private key for the guest deploy user (ForceCommand reconcile only)
+        required: true
+      COMPOSE_KNOWN_HOSTS:
+        description: Pinned known_hosts line for the guest
+        required: true
+      COMPOSE_GUEST_HOST:
+        description: Guest SSH host (user@host or host); prefer environment secret
+        required: false
+
+permissions: {}
+
+jobs:
+  sync:
+    name: Compose sync ${{ inputs.app }}/${{ inputs.env-name }}
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 45
+    environment: ${{ inputs.environment }}
+    concurrency:
+      group: compose-sync-${{ inputs.app }}-${{ inputs.env-name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+    steps:
+      - name: Validate inputs
+        env:
+          ENVIRONMENT: ${{ inputs.environment }}
+          APP: ${{ inputs.app }}
+          ENV_NAME: ${{ inputs.env-name }}
+          EXPECTED: ${{ inputs.expected-revision }}
+          REF: ${{ inputs.ref }}
+          ROOT: ${{ inputs.root }}
+          HOST: ${{ secrets.COMPOSE_GUEST_HOST }}
+          HAS_KEY: ${{ secrets.COMPOSE_SSH_KEY != '' }}
+          HAS_KNOWN: ${{ secrets.COMPOSE_KNOWN_HOSTS != '' }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [ -n "$ENVIRONMENT" ] || fail "environment is required"
+          [[ "$APP" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || fail "app must be a lowercase DNS label"
+          [[ "$ENV_NAME" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || fail "env-name must be a lowercase DNS label"
+          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$|^[0-9a-f]{64}$ ]] || fail "expected-revision must be a full commit SHA"
+          [ -n "$REF" ] || fail "ref is required"
+          if [ -n "$ROOT" ] && { [[ ! "$ROOT" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$ROOT" == /* ]] || [[ "/$ROOT/" == */../* ]]; }; then
+            fail "root must be a relative path without .."
+          fi
+          [ "$HAS_KEY" = true ] || fail "COMPOSE_SSH_KEY secret is required"
+          [ "$HAS_KNOWN" = true ] || fail "COMPOSE_KNOWN_HOSTS secret is required"
+          [ -n "$HOST" ] || fail "COMPOSE_GUEST_HOST secret or environment secret is required"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      # compose render imports pydantic and PyYAML; a bare PYTHONPATH on the runner is not enough.
+      - uses: ./.papita-framework/.github/actions/setup-python-poetry
+        with:
+          working-directory: .papita-framework/packages/python/papita-platform
+          install-args: --no-interaction
+
+      - name: Render and deploy
+        env:
+          APP: ${{ inputs.app }}
+          ENV_NAME: ${{ inputs.env-name }}
+          EXPECTED: ${{ inputs.expected-revision }}
+          ROOT: ${{ inputs.root }}
+          HOST: ${{ secrets.COMPOSE_GUEST_HOST }}
+          SSH_KEY: ${{ secrets.COMPOSE_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.COMPOSE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          py=.papita-framework/packages/python/papita-platform/.venv/bin/python
+          key="$(mktemp)"
+          known="$(mktemp)"
+          bundle="$(mktemp -d)"
+          cleanup() { rm -rf -- "$key" "$known" "$bundle"; }
+          trap cleanup EXIT
+          printf '%s\n' "$SSH_KEY" >"$key"
+          printf '%s\n' "$KNOWN_HOSTS" >"$known"
+          chmod 600 "$key"
+
+          "$py" -m papita.cli.main compose render \
+            --root "$ROOT" \
+            --env "$ENV_NAME" \
+            --out "$bundle" \
+            --revision "$EXPECTED"
+
+          ssh -i "$key" \
+            -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$known" \
+            -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes \
+            "$HOST" \
+            deploy "$APP" "$ENV_NAME" \
+            < <(tar -C "$bundle" -cf - .)
+
+          status_out="$(ssh -i "$key" \
+            -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$known" \
+            -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes \
+            "$HOST" \
+            status "$APP" "$ENV_NAME")"
+          printf '%s\n' "$status_out"
+          printf '%s\n' "$status_out" | grep -Fq "$EXPECTED" \
+            || fail "guest status does not report expected revision"

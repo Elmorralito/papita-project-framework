@@ -1,0 +1,120 @@
+# Read-only Compose drift check. Calls guest `status` and compares revision / digests to the
+# `release/<env>` head. Schedule this from the app repo; it never deploys.
+name: reusable-compose-drift
+
+on:
+  workflow_call:
+    inputs:
+      app:
+        description: App label matching the guest allowlist entry
+        type: string
+        required: true
+      env-name:
+        description: Contract environment name (preprod or prod)
+        type: string
+        required: true
+      env-branch:
+        description: Deploy pointer branch (release/<env>)
+        type: string
+        required: true
+      root:
+        description: Repository subdirectory that holds `.papita/compose.yaml`
+        type: string
+        default: .
+      runs-on:
+        description: JSON runner labels; the runner must reach the guest over SSH
+        type: string
+        default: '["self-hosted"]'
+    secrets:
+      COMPOSE_SSH_KEY:
+        description: Private key for the guest deploy user (status only)
+        required: true
+      COMPOSE_KNOWN_HOSTS:
+        description: Pinned known_hosts line for the guest
+        required: true
+      COMPOSE_GUEST_HOST:
+        description: Guest SSH host (user@host or host)
+        required: false
+
+permissions: {}
+
+jobs:
+  drift:
+    name: Compose drift ${{ inputs.app }}/${{ inputs.env-name }}
+    runs-on: ${{ fromJSON(inputs.runs-on) }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Validate inputs
+        env:
+          APP: ${{ inputs.app }}
+          ENV_NAME: ${{ inputs.env-name }}
+          BRANCH: ${{ inputs.env-branch }}
+          ROOT: ${{ inputs.root }}
+          HOST: ${{ secrets.COMPOSE_GUEST_HOST }}
+          HAS_KEY: ${{ secrets.COMPOSE_SSH_KEY != '' }}
+          HAS_KNOWN: ${{ secrets.COMPOSE_KNOWN_HOSTS != '' }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          [[ "$APP" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || fail "app must be a lowercase DNS label"
+          [[ "$ENV_NAME" =~ ^[a-z][a-z0-9-]{0,39}$ ]] || fail "env-name must be a lowercase DNS label"
+          [ -n "$BRANCH" ] || fail "env-branch is required"
+          if [ -n "$ROOT" ] && { [[ ! "$ROOT" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$ROOT" == /* ]] || [[ "/$ROOT/" == */../* ]]; }; then
+            fail "root must be a relative path without .."
+          fi
+          [ "$HAS_KEY" = true ] || fail "COMPOSE_SSH_KEY secret is required"
+          [ "$HAS_KNOWN" = true ] || fail "COMPOSE_KNOWN_HOSTS secret is required"
+          [ -n "$HOST" ] || fail "COMPOSE_GUEST_HOST secret is required"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.env-branch }}
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      # compose check imports pydantic and PyYAML; a bare PYTHONPATH on the runner is not enough.
+      - uses: ./.papita-framework/.github/actions/setup-python-poetry
+        with:
+          working-directory: .papita-framework/packages/python/papita-platform
+          install-args: --no-interaction
+
+      - name: Compare guest status to env branch
+        env:
+          APP: ${{ inputs.app }}
+          ENV_NAME: ${{ inputs.env-name }}
+          ROOT: ${{ inputs.root }}
+          HOST: ${{ secrets.COMPOSE_GUEST_HOST }}
+          SSH_KEY: ${{ secrets.COMPOSE_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.COMPOSE_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          fail() { echo "::error::$1"; exit 1; }
+          key="$(mktemp)"
+          known="$(mktemp)"
+          cleanup() { rm -f -- "$key" "$known"; }
+          trap cleanup EXIT
+          printf '%s\n' "$SSH_KEY" >"$key"
+          printf '%s\n' "$KNOWN_HOSTS" >"$known"
+          chmod 600 "$key"
+
+          expected="$(git rev-parse HEAD)"
+          status_out="$(ssh -i "$key" \
+            -o IdentitiesOnly=yes \
+            -o UserKnownHostsFile="$known" \
+            -o StrictHostKeyChecking=yes \
+            -o BatchMode=yes \
+            "$HOST" \
+            status "$APP" "$ENV_NAME")"
+          printf '%s\n' "$status_out"
+          printf '%s\n' "$status_out" | grep -Fq "$expected" \
+            || fail "guest revision drifted from $BRANCH head $expected"
+
+          # Local contract must still pass for the env branch tip.
+          .papita-framework/packages/python/papita-platform/.venv/bin/python -m papita.cli.main compose check --root "$ROOT" --env "$ENV_NAME"

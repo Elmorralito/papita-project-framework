@@ -2,9 +2,11 @@
 SHELL := /usr/bin/env bash
 .SHELLFLAGS := -euo pipefail -c
 
+{%- if deploy_target == 'helm' %}
 CHART := deploy/chart
+{%- endif %}
 
-.PHONY: help up down logs test lint requirements vendor-chart helm-check deploy-plan
+.PHONY: help up down logs test lint requirements{% if deploy_target == 'helm' %} vendor-chart helm-check deploy-plan{% else %} compose-check{% endif %}
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-14s %s\n", $$1, $$2}'
@@ -29,6 +31,7 @@ lint: ## Backend lint and types
 requirements: ## Re-export backend/requirements/ after poetry lock
 	scripts/export-requirements.sh
 
+{%- if deploy_target == 'helm' %}
 vendor-chart: ## Vendor papita-app-lib v{{ framework_version }} into the chart
 	scripts/vendor-chart.sh
 
@@ -43,3 +46,7 @@ helm-check: ## Lint and render every values overlay
 
 deploy-plan: ## Plan a guarded lab deploy (read-only)
 	deploy/scripts/papita-deploy.sh plan
+{%- else %}
+compose-check: ## Check the Compose-on-Proxmox contract
+	papita compose check
+{%- endif %}

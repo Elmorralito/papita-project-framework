@@ -1,0 +1,71 @@
+# Compose-on-Proxmox contract check. Runs `papita compose check` for every env (or one named
+# env). Never talks to a guest or a registry.
+name: reusable-compose-check
+
+on:
+  workflow_call:
+    inputs:
+      env:
+        description: One environment name; empty checks every env in `.papita/compose.yaml`
+        type: string
+        default: ""
+      root:
+        description: Repository subdirectory that holds `.papita/compose.yaml`
+        type: string
+        default: .
+      runs-on:
+        description: Runner label
+        type: string
+        default: ubuntu-24.04
+
+permissions: {}
+
+jobs:
+  check:
+    name: Compose check
+    runs-on: ${{ inputs.runs-on }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .papita-framework
+          persist-credentials: false
+
+      # compose check imports pydantic and PyYAML; a bare PYTHONPATH on the runner is not enough.
+      - uses: ./.papita-framework/.github/actions/setup-python-poetry
+        with:
+          working-directory: .papita-framework/packages/python/papita-platform
+          install-args: --no-interaction
+
+      - name: Validate inputs
+        env:
+          ROOT: ${{ inputs.root }}
+          ENV: ${{ inputs.env }}
+        run: |
+          fail() { echo "::error::$1"; exit 1; }
+          if [ -n "$ROOT" ] && { [[ ! "$ROOT" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$ROOT" == /* ]] || [[ "/$ROOT/" == */../* ]]; }; then
+            fail "root must be a relative path without .."
+          fi
+          if [ -n "$ENV" ] && [[ ! "$ENV" =~ ^[a-z][a-z0-9-]{0,39}$ ]]; then
+            fail "env must be a lowercase DNS label"
+          fi
+
+      - name: Check Compose contract
+        env:
+          ROOT: ${{ inputs.root }}
+          ENV: ${{ inputs.env }}
+        run: |
+          py=.papita-framework/packages/python/papita-platform/.venv/bin/python
+          if [ -n "$ENV" ]; then
+            "$py" -m papita.cli.main compose check --root "$ROOT" --env "$ENV"
+          else
+            "$py" -m papita.cli.main compose check --root "$ROOT"
+          fi

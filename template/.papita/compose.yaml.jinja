@@ -1,0 +1,42 @@
+{%- set web = frontend_profile != "none" -%}
+# Compose-on-Proxmox delivery contract. See schemas/compose-contract.schema.json.
+client_id: {{ client_id }}
+target: compose-pve
+project: {{ project_slug }}
+registry_prefix: ghcr.io/{{ owner }}/
+files:
+  - deploy/compose/compose.deploy.yaml
+wait_timeout: 120s
+migrate:
+  service: migrate
+images:
+  api:
+    repository: ghcr.io/{{ owner }}/{{ project_slug }}-api
+{%- if web %}
+  web:
+    repository: ghcr.io/{{ owner }}/{{ project_slug }}-web
+{%- endif %}
+ingress:
+{%- if web %}
+  - service: web
+    port: 8080
+    host: {{ project_slug }}.example.com
+    exposure: tailnet
+{%- else %}
+  - service: api
+    port: 8000
+    host: {{ project_slug }}.example.com
+    exposure: tailnet
+{%- endif %}
+secrets:
+  - name: app
+    file: /run/papita-secrets/app.env
+envs:
+  preprod:
+    overlay: deploy/compose/compose.preprod.yaml
+    pins: deploy/compose/images.preprod.yaml
+    power: daytime
+  prod:
+    overlay: deploy/compose/compose.prod.yaml
+    pins: deploy/compose/images.prod.yaml
+    power: core

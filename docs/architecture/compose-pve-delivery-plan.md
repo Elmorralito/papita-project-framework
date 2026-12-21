@@ -5,12 +5,14 @@
 
 Add a Compose-on-Proxmox delivery target to papita-project-framework: a contract, CLI, reusable workflows and a guest-side reconcile script, with Helm kept as opt-in. Then adopt it in Piggies-VetPharma-Track and save-ma-money. The hub repo only consumes the contract. First stabilize the cluster, harden the TrueNAS storage layer (3-2-1 backups, smaller blast radius) and set up an attended operations routine.
 
+**Out of scope (2026-12-21):** Piggies preprod. Ignore the existing K8s preprod environment. Do not create `CT-PREPROD`, do not migrate preprod, and do not use preprod as a rehearsal. Existing K8s preprod stays untouched until P5 retires the cluster. App cutover order is save-ma-money, then Piggies prod.
+
 Placeholder key:
 
 - `node-1` to `node-4`: the Proxmox cluster nodes.
-- LXC guests: `CT-PG` (shared Postgres), `CT-MON` (monitoring), `CT-RUNNER` (CI runner), `CT-SYNC` (Argo CD sync runner), `CT-HATCHET` (Hatchet Lite), `CT-EDGE-A`/`CT-EDGE-B` (`edge-a`/`edge-b`), `CT-PREPROD` (Piggies preprod) and `CT-SMM` (save-ma-money).
+- LXC guests: `CT-PG` (shared Postgres), `CT-MON` (monitoring), `CT-RUNNER` (CI runner), `CT-SYNC` (Argo CD sync runner), `CT-HATCHET` (Hatchet Lite), `CT-EDGE-A`/`CT-EDGE-B` (`edge-a`/`edge-b`) and `CT-SMM` (save-ma-money).
 - `vm:CP`, `vm:W1`, `vm:W2`: the K8s control-plane and worker VMs.
-- `PIGGIES_PROD`, `PIGGIES_PREPROD`, `SMA_PROD`: Hatchet tenants and the guests or environments named after them.
+- `PIGGIES_PROD`, `SMA_PROD`: Hatchet tenants and the guests or environments named after them.
 
 ## Research state (2026-12-16)
 
@@ -39,7 +41,7 @@ is in three states.
   `deploy_target=helm` ("Decisions (locked)").
 - node-2 stays as a 4th node, so the nightly partial shutdown keeps a core pair awake. The sleep is
   suspended until gate G0 passes (section 16.2).
-- C17, option A: Piggies preprod gets a guest-local Hatchet; prod tenants share CT-HATCHET behind
+- C17 is unused: Piggies preprod is out of scope. Prod tenants share CT-HATCHET behind
   Caddy TLS (section 17.4).
 - NAS tier 1 is approved, plus a small LAN replication box; the UPS work is NUT configuration only
   (section 14.3).
@@ -47,8 +49,8 @@ is in three states.
   (section 17.6).
 - C2: one `PIGGIES_PROD` guest at P4; the contract gets the optional `guests[]` field in P0 so a
   2x active/active move later is not a breaking change.
-- C5: `PIGGIES_PROD` is a QEMU VM (public-facing, kernel isolation); `CT-PREPROD` and `CT-SMM`
-  stay unprivileged LXC.
+- C5: `PIGGIES_PROD` is a QEMU VM (public-facing, kernel isolation); `CT-SMM` stays an
+  unprivileged LXC.
 - C6, option (b): the AWS relay gets two upstreams with health checks, as a hub-plan change.
 - save-ma-money: it runs in the lab K8s today (owner, 2026-12-16), so P2 is a migration; it
   consumes only the pinned `papita` CLI (no `.papita/project.toml`, no agent sync); and the Qwen
@@ -93,7 +95,7 @@ is in three states.
 | `template` | Add deploy_target to copier.yml, compose-pve template files, gate the helm files, branch the deploy/release callers; regenerate the example; template-drift for both targets | pending |
 | `docs-agents` | Write ADR 0015, the deploy-compose-pve guide, the UPGRADING note, and the compose component rule plus skill reference | pending |
 | `release` | Cut a minor framework release via papita release (approval required) | pending |
-| `piggies` | Adopt in Piggies (replaces deferred Step 8 G2-G5): .papita/compose.yaml + deploy/compose/* (BFF :3000, api :8000 with B4 ALLOWED_HOSTS=api, Redis, Hatchet heavy/realtime, per-service /run/papita-secrets split, 180r/m edge limit, local PG18 on CT-PREPROD), deploy.yml + compose-check in CI, rewrite deploy-preprod.sh, D10/D2 hygiene | pending |
+| `piggies` | Adopt in Piggies (replaces deferred Step 8 G2-G5): .papita/compose.yaml + deploy/compose/* for prod only (BFF :3000, api :8000 with B4 ALLOWED_HOSTS=api, Redis, Hatchet heavy/realtime, per-service /run/papita-secrets split, 180r/m edge limit), deploy.yml + compose-check in CI, D10/D2 hygiene. Preprod overlays and deploy-preprod.sh rewrite are out of scope | pending |
 | `sma` | Adopt in save-ma-money: PPT issue + .strata pairing, .papita/compose.yaml + deploy/compose/* targeting save-ma-money-backend (UID 10001) & save-ma-money-web (nginx UID 101 :8080, external ALLOWED_HOSTS, outbound 443 for Gmail), DB on CT-PG, SHA-pinned deploy.yml + compose-check | pending |
 | `hub-handoff` | Draft a separate hub plan: compose clients registry, guest provisioning, reconcile/ssm-sync install, Caddy routes | pending |
 | `contract-dryrun` | P0 step 11: dry-run papita compose check/render on scratch contracts for both apps before the framework release | pending |
@@ -101,10 +103,10 @@ is in three states.
 | `hatchet-move` | P1c: Hatchet Lite to CT-HATCHET on the same CT-PG hatchet DB and the same signing keys (via SSM); repoint the K8s workers; acceptance-check | pending |
 | `hatchet-preflight` | P1c preflight (section 17.2, read-only): engine version >= v0.80 for SDK v2, CT-PG timezone is UTC, current msgqueue kind, keysets exportable as files, SERVER_ENFORCE_LIMITS stays false | pending |
 | `hatchet-tls` | P1c (section 17.3): Caddy TLS in front of Hatchet gRPC and dashboard on CT-HATCHET (DNS-01 cert), stable LAN DNS names, re-issue every tenant token with the new broadcast address and server URL | pending |
-| `hatchet-placement` | C17 decided (option A): build the Piggies preprod guest-local Hatchet Lite + Postgres in CT-PREPROD during P3; limit the save-ma-money cron to awake hours (UTC) in P2; rehearse the shared TLS path once from preprod | pending |
+| `hatchet-placement` | Preprod guest-local Hatchet is out of scope. Limit the save-ma-money cron to awake hours (UTC) in P2. Prod uses the shared CT-HATCHET TLS path | pending |
 | `hatchet-framework` | P0 (section 17.6): compose-pve template emits Hatchet TLS env by default; decide the papita.jobs.hatchet plaintext rule for Compose service names | pending |
-| `guests-provision` | P1: provision empty CT-SMM, CT-PREPROD and Piggies prod guests on local-lvm with Docker, reconcile, ssm-sync, firewall negative tests | pending |
-| `cutover-p2-p4` | P2 save-ma-money, then P3 Piggies preprod, then P4 Piggies prod (live digests, Hatchet worker handover, edge upstream flip, 24h warm rollback) | pending |
+| `guests-provision` | P1: provision empty CT-SMM and Piggies prod guests on local-lvm with Docker, reconcile, ssm-sync, firewall negative tests. Do not provision CT-PREPROD | pending |
+| `cutover-p2-p4` | P2 save-ma-money, then P4 Piggies prod (live digests, Hatchet worker handover, edge upstream flip, 24h warm rollback). P3 preprod is skipped | pending |
 | `k8s-retire` | P5: soak 7-14 days with the K8s VMs off, then approved PRs and destroys for Helm/Argo/ESO/k8s-ha/CT-SYNC/k8s-csi and cleanup | pending |
 | `power-import` | P-1 daily power: nightly sleep suspended by the operator since 2026-12-16 (4-node cluster); capture the uncommitted live sleep/wake cron (Pi or node) read-only, re-run QDevice setup after the node-2 join, verify the 4-node gate G0 (core pair + QDevice quorate), fix node-3 WoL, pause K8s-maintenance HA recovery inside 23:00-07:00 | pending |
 | `power-contract` | P0: optional `envs.<env>.power` (`core`, `daytime`, or `on-demand`) in `.papita/compose.yaml`; compose check requires restart policy and `stop_grace_period` on workers | pending |
@@ -128,13 +130,12 @@ flowchart TD
   p1 --> p1h["P1c Hatchet to CT-HATCHET"]
   p1e --> p2["P2 save-ma-money"]
   p1h --> p2
-  p2 --> p3["P3 Piggies preprod"]
-  p3 --> p4["P4 Piggies prod"]
+  p2 --> p4["P4 Piggies prod"]
   p4 --> p5["P5 Soak and retire K8s"]
   p5 --> post["Post: NAS tier 1 and 2, docs, metrics review"]
 ```
 
-Rough duration (estimate): P-1 about 1 week, with P0 running in parallel over 1 to 2 weeks; P1 1 to 2 weeks; P2 about 1 week including soak; P3 about 1 week; P4 1 day plus 1 week of soak; P5 1 to 2 weeks. About 6 to 8 weeks end to end.
+Rough duration (estimate): P-1 about 1 week, with P0 running in parallel over 1 to 2 weeks; P1 1 to 2 weeks; P2 about 1 week including soak; P3 skipped; P4 1 day plus 1 week of soak; P5 1 to 2 weeks. About 5 to 7 weeks end to end.
 
 ### P-1. Stabilize the cluster and the NAS (papita-proxmox-lab; gate for P1)
 1. **Triage the live incidents.**
@@ -184,7 +185,7 @@ Rough duration (estimate): P-1 about 1 week, with P0 running in parallel over 1 
 13. **Hub groundwork.**
     - Do: the `connectors/compose.clients.registry.yaml` schema; pve-firewall security groups (edge, app, stateful, runner, monitor); a reusable `lxc-guest` profile for Compose guests (Debian 13, `nesting=1,keyctl=1`, Docker and containerd pinned, `userland-proxy: false`); an installer for `papita-ssm-sync` (systemd ordered before Docker) and the pinned reconcile script; per-environment SSH deploy keys stored as GitHub Environment secrets.
     - Gate: `terraform plan`, shown to you, then approval, then Atlantis apply.
-14. **Decisions before provisioning app guests (all decided 2026-12-16):** C2, one prod guest with the optional `guests[]` field; C5, `PIGGIES_PROD` as a QEMU VM and the other app guests as LXC; C6, the relay gets two upstreams. C17 is decided: preprod uses a guest-local Hatchet, so size CT-PREPROD with about 1 GiB more RAM.
+14. **Decisions before provisioning app guests (all decided 2026-12-16):** C2, one prod guest with the optional `guests[]` field; C5, `PIGGIES_PROD` as a QEMU VM and `CT-SMM` as LXC; C6, the relay gets two upstreams. C17 and `CT-PREPROD` are out of scope.
 15. **P1b. edge-gw in front of K8s (strangler).**
     - Do: build CT-EDGE-A/B (Caddy with route53 and ratelimit modules, Tailscale with persistent state, Keepalived VIP). Routes initially point at the existing K8s ingress, so nothing behind it changes. Add LAN DNS records.
     - Flip: change the relay upstream list (C6) from the K8s public gateway to edge-gw, keeping `X-Origin-Verify` and the 180 req/min limit.
@@ -192,16 +193,16 @@ Rough duration (estimate): P-1 about 1 week, with P0 running in parallel over 1 
     - Rollback: point the relay upstream back at the K8s Tailscale gateway, which stays running.
 16. **P1c. Hatchet Lite to CT-HATCHET** (shared by both apps, so it moves once; details in section 17).
     - Preflight (read-only, section 17.2): engine version, CT-PG timezone, message-queue kind, keyset export, limits flag.
-    - Do: CT-HATCHET runs a digest-pinned `hatchet-lite` (never `hatchet-lite-dev`) against the **same `hatchet` database on CT-PG**, with the **same keysets** loaded through `SERVER_ENCRYPTION_*_KEYSET_FILE` from `/run/papita-secrets` (SSM). That keeps the tenants (`PIGGIES_PROD`, `PIGGIES_PREPROD`, `SMA_PROD`) and their run history.
-    - Tokens: the signatures stay valid, but every existing token embeds the in-cluster addresses (`hatchet-lite-grpc.orchestrator.svc.cluster.local:7070` and an in-cluster `server_url`), and Hatchet requires re-issuing tokens after the broadcast address or server URL changes. **Re-issue one token per tenant** after CT-HATCHET is configured, store them in SSM, and retire the old ones.
+    - Do: CT-HATCHET runs a digest-pinned `hatchet-lite` (never `hatchet-lite-dev`) against the **same `hatchet` database on CT-PG**, with the **same keysets** loaded through `SERVER_ENCRYPTION_*_KEYSET_FILE` from `/run/papita-secrets` (SSM). That keeps the tenants (`PIGGIES_PROD`, `SMA_PROD`) and their run history. Ignore the `PIGGIES_PREPROD` tenant.
+    - Tokens: the signatures stay valid, but every existing token embeds the in-cluster addresses (`hatchet-lite-grpc.orchestrator.svc.cluster.local:7070` and an in-cluster `server_url`), and Hatchet requires re-issuing tokens after the broadcast address or server URL changes. **Re-issue one token per in-scope tenant** (`PIGGIES_PROD`, `SMA_PROD`) after CT-HATCHET is configured, store them in SSM, and retire the old ones.
     - TLS (section 17.3): Caddy on CT-HATCHET terminates TLS for gRPC and the dashboard with a DNS-01 certificate. Hatchet listens only on loopback inside the guest.
     - Cutover: scale the K8s `hatchet-lite` to 0, start CT-HATCHET, and repoint the K8s workers to `hatchet-grpc.<LAB_DOMAIN>:443` with `HATCHET_CLIENT_TLS_STRATEGY=tls` and the new token. Through the hub Helm path, this is a values and Secret change plus a NetworkPolicy egress rule to CT-HATCHET:443. Cron ticks that come due while neither engine is up are skipped, not replayed (section 17.1), so do this outside the daily 06:00 UTC run.
     - Gate: approval for each step.
-    - Verify: `acceptance-check.sh` passes, workers in all 3 tenants pick up tasks, a worker stream survives 1 hour and a Caddy reload, and `SCHEDULING_TIMED_OUT` stays flat for the core tenants.
+    - Verify: `acceptance-check.sh` passes, workers in `PIGGIES_PROD` and `SMA_PROD` pick up tasks, a worker stream survives 1 hour and a Caddy reload, and `SCHEDULING_TIMED_OUT` stays flat for the core tenants.
     - Rollback: stop CT-HATCHET, scale the K8s Hatchet back up, and revert the host, TLS strategy and token (keep the old tokens until the 24-hour soak ends).
 17. **Monitoring before any app moves.** CT-MON scrapes edge-gw, CT-HATCHET and the future guests. Deploy the `papita-lab-health` exporter and alert rules (section 15.1).
 18. **Provision empty app guests.**
-    - Do: CT-SMM (save-ma-money), CT-PREPROD (PIGGIES_PREPROD) and PIGGIES_PROD (one QEMU VM, per C2 and C5; the other two are LXC), all on `local-lvm`, with Docker, the reconcile allowlist and secrets synced from the existing `/papita/lab/<app>/<env>/*` SSM paths (the same parameters ESO uses today).
+    - Do: CT-SMM (save-ma-money) and PIGGIES_PROD (one QEMU VM, per C2 and C5; CT-SMM is LXC), both on `local-lvm`, with Docker, the reconcile allowlist and secrets synced from the existing `/papita/lab/<app>/<env>/*` SSM paths (the same parameters ESO uses today). Do not provision CT-PREPROD.
     - Verify: reconcile `status` answers on each guest. Firewall negative tests: forbidden sources cannot reach the app ports, and egress to RFC1918 is blocked except the allowed services.
 18b. **Daily power controller** (section 16.3 and 16.4).
     - Do: place the core guests on the core node (HA node-affinity), set `onboot` and the startup order, move the job calendar (section 16.5), and install the versioned `papita-lab-power.sh` with the sleep and wake timers on the QDevice Pi. That replaces the live cron.
@@ -224,24 +225,13 @@ Rough duration (estimate): P-1 about 1 week, with P0 running in parallel over 1 
     - Rollback: route back and scale K8s up.
 24. **Soak for 3 days:** drift check green, no alerts, S1 to S4 rehearsed on this app.
 
-### P3. Piggies preprod (CT-PREPROD)
-25. **Repo changes** (section 7.2).
-    - Do: `.papita/compose.yaml` and `deploy/compose/*` with D10 placeholder hygiene; B4 `ALLOWED_HOSTS` set to `api` and `127.0.0.1`; the per-service secret split; tmpfs entries; the rewritten `deploy-preprod.sh` and `preprod-deploy` skill; `sync-barely-ai-preprod.sh` writing to SSM.
-    - Gate: approval for the edits and the commit.
-26. **Deploy to CT-PREPROD.**
-    - Do: refresh the local PG18 from a prod dump using the preprod mirror procedure (`piggies_app` grants). The Hatchet tenant is `PIGGIES_PREPROD`.
-    - Verify: the database restores and `alembic current` equals head.
-27. **Preprod checklist.**
-    - Every login provider (password, Cognito, Google, GitHub, API token).
-    - A 10 MiB receipt PDF upload, a PO attachment, insights, downloads.
-    - Hatchet heavy and realtime jobs, and barely-ai parity.
-    - Deploy scenarios S1 to S5, plus a planned failover drill (S6).
-28. **Retire the K8s preprod namespace:** scale it to 0 and keep the manifests until P5.
+### P3. Piggies preprod
+25–28. **Skipped.** Preprod is out of scope. Leave the existing K8s preprod namespace as-is until P5. Piggies Compose contract and `deploy.yml` land with P4, not here.
 
 ### P4. Piggies prod (single window)
 29. **Prerequisites.**
     - The C2, C5 and C6 decisions are applied.
-    - The prod overlay has `ENVIRONMENT` and `ALLOWED_HOSTS`, and `deploy.yml` is merged.
+    - `.papita/compose.yaml`, the prod overlay (`ENVIRONMENT`, `ALLOWED_HOSTS`) and `deploy.yml` are merged.
     - The window is announced. Sessions live in Redis and Redis moves, so every user signs in again once.
 30. **Pre-flight.**
     - A fresh CT-PG backup, with the WAL archive verified.
@@ -276,7 +266,7 @@ Rough duration (estimate): P-1 about 1 week, with P0 running in parallel over 1 
 - **Helm/Argo:** stays as `deploy_target=helm` (opt-in). The default for new repos becomes `compose-pve`.
 - **Reuse what already exists:** `reusable-gitops-promote.yml` (moves `release/<env>` behind the environment approval), `papita gitops pin` / `check-commit` (these already edit any YAML file, so they work with a Compose image pins file), and `reusable-http-smoke.yml`.
 - **Hatchet off K8s (2026-12-16, section 17):**
-  - PIGGIES_PREPROD runs a guest-local Hatchet Lite plus Postgres in CT-PREPROD (option A).
+  - Piggies preprod is out of scope. Ignore the `PIGGIES_PREPROD` tenant.
   - prod tenants share CT-HATCHET behind Caddy TLS with a DNS-01 certificate.
   - The `papita.jobs.hatchet` plaintext rule for Compose service names is deferred to the P0 compose-pve work; the branch `feat/save-ma-money-extensions` stays as is.
 - **Cluster membership (2026-12-16, sections 14.1 and 16.2):** node-2 stays as a 4th node. The nightly partial shutdown therefore keeps a core pair awake (G0 redone for 4 nodes), and it stays suspended until G0 passes.
@@ -373,14 +363,11 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
   - Legacy polling workers (`outbox`, `projector`, `scans`, `receipt-extract`) stay absent; Hatchet workers own those roles.
   - Read-only filesystem adjustments: `frontend` gets `tmpfs: [/tmp, /app/.next/cache]`; `api` and workers get `tmpfs: [/tmp]`.
   - Backing services: external Postgres 18 on `CT-PG` (`piggies` DB, RLS via `piggies_app`), shared Hatchet Lite on `CT-HATCHET` (`hatchet-grpc.<LAB_DOMAIN>:443` over TLS, re-issued token, tenant `PIGGIES_PROD`; section 17.3), AWS S3 `<object-bucket>` (`DOCUMENT_STORE_BACKEND=s3`), Cognito user pool, and optional `barely-ai-agent` (`:8009` Kev, `:8080` FinSentQwen) with `/etc/piggies/ai/finsentqwen-score-head.json` mounted read-only from the bundle.
-- **Preprod guest (`CT-PREPROD`, `local-lvm`, 2c / 3 GiB, stoppable when idle):**
-  - Same app services at 1 replica, plus an in-guest `postgres:18-alpine` service with a persistent local Docker volume (upgrades today's `emptyDir` workaround from stale `nfs-csi` without putting preprod I/O on the USB NAS).
-  - Hatchet per decision C17 (section 17.4, decided): a guest-local Hatchet Lite plus Postgres in CT-PREPROD, so crons stop when the guest sleeps. The `PIGGIES_PREPROD` tenant on CT-HATCHET is retired after one P3 rehearsal of the shared TLS path.
+- **Preprod guest:** out of scope. Do not provision `CT-PREPROD`.
 - **Ingress and auth edge:**
   - Prod (`exposure: public`): CloudFront -> AWS IPv6 relay -> Tailscale -> `edge-gw` Caddy (`X-Origin-Verify` check, `caddy-ratelimit` at **180 req/min/client** matching `deploy/edge/public-rate-limit.yaml`, proxy to `frontend:3000`). Next.js BFF keeps owning `/login`, `vp_session` (`httpOnly`, `SameSite=Strict`), and Cognito Hosted UI callbacks.
-  - Preprod (`exposure: tailnet`): `edge-gw` serves `https://<preprod-host>.<tailnet>` (Tailscale cert for Google/GitHub OAuth public-TLD requirement, replacing `deploy/preprod/tailscale-https-gw.yaml`) and LAN `https://<preprod-host>.<LAB_DOMAIN>`, restricted to LAN + tailnet CIDRs.
 - **Trusted-host (`B4`) nuance:**
-  - `frontend` calls `API_ORIGIN=http://api:8000`, sending `Host: api:8000` (not `piggies-vetpharma-backend`). Set `ENVIRONMENT=preprod|prod` and `ALLOWED_HOSTS='["api","api:8000","127.0.0.1"]'` in the Compose overlays so `papita.web.create_app` boots cleanly and passes B4.
+  - `frontend` calls `API_ORIGIN=http://api:8000`, sending `Host: api:8000` (not `piggies-vetpharma-backend`). Set `ENVIRONMENT=prod` and `ALLOWED_HOSTS='["api","api:8000","127.0.0.1"]'` in the prod Compose overlay so `papita.web.create_app` boots cleanly and passes B4.
 - **Per-service secret isolation (preserves K8s Secret least privilege):**
   - `papita-ssm-sync` renders separate `0400` files under `/run/papita-secrets/` from `/papita/lab/piggies/<env>/*`:
     - `app.env` -> `migrate`, `api`, `orchestrator-realtime`, `orchestrator-heavy`
@@ -388,16 +375,16 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
     - `oauth-state.env` (`OAUTH_STATE_SECRET`) -> **`frontend` only**
     - `hatchet.env` (`HATCHET_CLIENT_TOKEN`) -> `api`, `orchestrator-realtime`, `orchestrator-heavy`
     - `barely-ai.env` -> `api`, `orchestrator-realtime`, `orchestrator-heavy`
-- **Firewall (`pve-firewall` on `PIGGIES_PROD` / `PIGGIES_PREPROD`):**
+- **Firewall (`pve-firewall` on `PIGGIES_PROD`):**
   - Ingress: TCP `3000` from `edge-gw` IPs only; TCP `22` from `CT-RUNNER`; TCP `9100`/`8080` metrics from `CT-MON`.
-  - Egress: TCP `5432` to `CT-PG` (prod only), TCP `443` to `CT-HATCHET` (Caddy TLS; the engine listens on loopback only), TCP `8009,8080` to `barely-ai-agent`, TCP `443` to public internet (Cognito, OAuth, S3) with RFC1918/tailnet blocked.
+  - Egress: TCP `5432` to `CT-PG`, TCP `443` to `CT-HATCHET` (Caddy TLS; the engine listens on loopback only), TCP `8009,8080` to `barely-ai-agent`, TCP `443` to public internet (Cognito, OAuth, S3) with RFC1918/tailnet blocked.
 
 ### 7.2 Repo changes and cutover steps
 1. Complete D10 hygiene while writing the new files: `.papita/compose.yaml` and `deploy/compose/` use placeholders/env-injected hosts rather than hardcoded private IPs, pool IDs or tailnet names, unblocking `papita doctor secrets`.
-2. Add `.papita/compose.yaml`, `deploy/compose/compose.deploy.yaml`, `deploy/compose/compose.{preprod,prod}.yaml`, and `deploy/compose/images.{preprod,prod}.yaml`.
+2. Add `.papita/compose.yaml`, `deploy/compose/compose.deploy.yaml`, `deploy/compose/compose.prod.yaml`, and `deploy/compose/images.prod.yaml`. Preprod overlays are out of scope.
 3. Update `ci.yml` to run `reusable-compose-check.yml` alongside `papita-helm.yml` during the transition.
 4. Add `.github/workflows/deploy.yml` (resolve -> `reusable-gitops-promote` -> `reusable-compose-sync` -> `reusable-http-smoke`) and update `docker-release.yml` handoff; keep `argo-prod-deploy.yml` and `papita-helm.yml` until P5 retirement.
-5. Rewrite `deploy/scripts/deploy-preprod.sh` (and `.cursor/skills/preprod-deploy`) around `papita compose render` + SSH reconcile (`--from-local` builds, pushes a dev digest, and deploys to `CT-PREPROD`); update `sync-barely-ai-preprod.sh` to push score-head/SSM secrets instead of K8s ConfigMaps.
+5. Leave `deploy/scripts/deploy-preprod.sh`, `.cursor/skills/preprod-deploy`, and `sync-barely-ai-preprod.sh` unchanged. Preprod tooling is out of scope.
 6. Align versions (`D2`: `papita versions set`) once `Chart.yaml` is retired in P5, add `compose` to `.papita/project.toml`, and run `papita agents sync` (human approval required for `deploy/`, `.papita/`, `.github/workflows/`, `agents.lock.json`).
 
 ## 8. Adoption: save-ma-money (Compose-native consolidation)
@@ -441,9 +428,9 @@ Steps 0 to 5 of `docs/migration/papita-framework-adoption.md` are already on `ma
 Each scenario names its trigger, what happens, the expected result, and the plan piece it exercises. These become acceptance tests (bats or workflow dry-runs) or runbook entries in `docs/guides/deploy-compose-pve.md`.
 
 ### Delivery scenarios
-- **S1. Normal release, preprod then prod.**
-  - Trigger: a `vX.Y.Z` tag. `release.yml` resolves digests, promote pins `deploy/compose/images.preprod.yaml` on `release/preprod`, compose-sync deploys, smoke passes. The same steps then run for prod behind the `prod` environment approval.
-  - Expected: no image is rebuilt and prod runs the exact digests preprod ran. Pieces: sections 2, 3 and 4.
+- **S1. Normal release, prod.**
+  - Trigger: a `vX.Y.Z` tag. `release.yml` resolves digests, promote pins `deploy/compose/images.prod.yaml` on `release/prod` behind the `prod` environment approval, compose-sync deploys, smoke passes.
+  - Expected: no image is rebuilt and prod runs the exact resolved digests. Pieces: sections 2, 3 and 4.
 - **S2. Migration fails.**
   - Trigger: step 5 of the reconcile exits non-zero. No service is recreated, `current` keeps pointing at the old release, the workflow fails, and smoke is skipped.
   - Expected: no downtime, though the database may be partly migrated if the migration is not transactional. Alembic on PostgreSQL runs each migration in a transaction by default; anything non-transactional (for example `CREATE INDEX CONCURRENTLY`) needs a manual review step.
@@ -469,7 +456,7 @@ Each scenario names its trigger, what happens, the expected result, and the plan
   - Expected: the guest boots with the last known secrets and a stale-cache alert fires. With no cache (a first boot), the guest fails closed and does not start containers with empty secrets.
 - **S9. CT-RUNNER runner down.**
   - Trigger: the runner LXC is stopped or broken. Deploys queue or fail; running apps are unaffected because nothing runtime-critical depends on the runner.
-  - Expected: preprod break-glass through `deploy-preprod.sh --from-local` (allowed). Prod has no laptop path (guardrail), so the fix is restoring CT-RUNNER from its vzdump backup.
+  - Expected: prod has no laptop path (guardrail), so the fix is restoring CT-RUNNER from its vzdump backup.
 
 ### Operations scenarios
 - **S10. Manual drift (someone runs `docker compose up` on a guest).**
@@ -478,10 +465,10 @@ Each scenario names its trigger, what happens, the expected result, and the plan
 - **S11. Secret rotation.**
   - Trigger: the SSM parameter is updated. `papita-ssm-sync` runs on a timer, or through the reconcile `status` hook, rewrites the tmpfs file, and restarts only the services that mount that secret.
   - Expected: no image change and no promote. Pieces: `secrets[]` in the contract (section 1) and the hub's ssm-sync config.
-- **S12. Preprod guest stopped when idle.**
-  - Trigger: deploying to a stopped CT-PREPROD. compose-sync fails fast with a clear "guest unreachable" error. Starting guests is a PVE write action, so it stays human-gated and is not automated here.
+- **S12. Guest stopped.**
+  - Trigger: deploying to a stopped guest. compose-sync fails fast with a clear "guest unreachable" error. Starting guests is a PVE write action, so it stays human-gated and is not automated here.
 - **S13. Onboarding a third app (the extensibility test).**
-  - Steps: `copier copy` with `deploy_target=compose-pve`, then `papita hub-snippets --target compose-pve`, then a hub PR (registry entry, guest, Caddy route, SSM paths), then the first preprod deploy.
+  - Steps: `copier copy` with `deploy_target=compose-pve`, then `papita hub-snippets --target compose-pve`, then a hub PR (registry entry, guest, Caddy route, SSM paths), then the first gated deploy.
   - Expected: no change to the framework or the hub code, only data. If anything app-specific needs code, the contract is missing a field.
 - **S14. An existing helm consumer runs `copier update`.**
   - Trigger: an answers file without `deploy_target`. Copier asks the new question with the `compose-pve` default.
@@ -537,8 +524,8 @@ flowchart LR
 ### How to measure (capture the baseline before cutover)
 - PVE node CPU and memory through the RRD API or `pve_get_node_status` (a read-only MCP tool), over 7 days before and 7 days after.
 - Latency: `curl -w '%{time_connect} %{time_starttransfer} %{time_total}'` through the CloudFront URL, 500 samples, reporting p50, p95 and p99 before and after. Compare the Caddy `http_request_duration` histogram with the Envoy and nginx metrics.
-- Deploy duration: GitHub Actions job timings for 10 preprod deploys on each path.
-- Failover: a planned shutdown of the node hosting preprod during the soak, timing first failure to first passing smoke.
+- Deploy duration: GitHub Actions job timings for 10 prod deploys on each path after cutover, plus save-ma-money deploys during P2.
+- Failover: a planned shutdown of the node hosting `PIGGIES_PROD` during the soak, timing first failure to first passing smoke.
 
 ## 12. Architecture caveats
 Each caveat lists its mitigation and where that mitigation lives in this plan.
@@ -562,9 +549,9 @@ Each caveat lists its mitigation and where that mitigation lives in this plan.
 ### Security and isolation
 - **C5. Docker in an unprivileged LXC.**
   - Problem: it needs `nesting=1,keyctl=1`, it shares the host kernel, and runc and AppArmor security updates have broken Docker-in-LXC on Proxmox before.
-  - Mitigation: pin the Docker and containerd versions on the guests, test PVE and runc upgrades on preprod first, and keep `apparmor` profiles default.
+  - Mitigation: pin the Docker and containerd versions on the guests, test PVE and runc upgrades on `CT-SMM` first, and keep `apparmor` profiles default.
   - Alternative for prod: a QEMU VM (about 300 to 500 MiB more overhead) for full kernel isolation.
-  - Decision (2026-12-16): `PIGGIES_PROD` is a QEMU VM; `CT-PREPROD` and `CT-SMM` stay unprivileged LXC with the mitigations above.
+  - Decision (2026-12-16): `PIGGIES_PROD` is a QEMU VM; `CT-SMM` stays an unprivileged LXC with the mitigations above.
 - **C9. Isolation is coarser in some places and stronger in others.**
   - pve-firewall enforces L3/L4 between guests, which is an upgrade over today, where Flannel never enforced NetworkPolicy.
   - Inside one guest, though, Compose networks are the only boundary between services.
@@ -620,8 +607,7 @@ flowchart LR
   pm1["P-1 stabilize cluster and NAS"] --> p0["P0 framework release"]
   p0 --> p1["P1 hub: guests, edge-gw, ssm-sync"]
   p1 --> p2["P2 save-ma-money on Compose"]
-  p2 --> p3["P3 Piggies preprod on Compose"]
-  p3 --> p4["P4 Piggies prod cutover"]
+  p2 --> p4["P4 Piggies prod cutover"]
   p4 --> p5["P5 soak, then retire K8s"]
 ```
 - **P-1:** stabilize the cluster and the NAS (sections 14.1 and 14.3, tier 0). The migration moves more guests onto NFS and adds image pulls, so the storage layer must be sound first. Framework work (P0) can run in parallel, but no hub guest is created until this gate passes.
@@ -630,11 +616,10 @@ flowchart LR
 - **P0:** framework release, with the baseline metrics from section 11 captured.
   - Go: all tests green, and both template targets render.
 - **P1 (hub plan):** guests, edge-gw pair, firewall groups and ssm-sync, running alongside K8s on spare RAM (about 22 GiB free).
-  - Go: S7 and S8 pass on preprod.
+  - Go: S7 and S8 pass on the spike guest or `CT-SMM`.
 - **P2:** save-ma-money first, because it has the lowest traffic and already runs on Compose.
   - Go: S1 to S4 pass, and drift check is green for 3 days.
-- **P3:** Piggies preprod.
-  - Go: S1 to S6 pass, latency is within baseline plus 10%, and the BFF `/login` flow works through Caddy.
+- **P3:** skipped. Piggies preprod is out of scope.
 - **P4:** Piggies prod, flipped by changing the Caddy and relay upstream. The K8s ingress stays warm so the flip back takes minutes.
   - No-go triggers: smoke failures, p95 latency over baseline plus 25%, or a failed migration.
 - **P5:** a 7 to 14 day soak with the K8s VMs powered off but not destroyed. Then retire `stacks/k8s-ha`, CT-SYNC and the Piggies Helm workflows. Each destroy is a separate human-approved `terraform destroy`.
@@ -848,7 +833,7 @@ Decision: **partial** nightly shutdown. An always-on core keeps Piggies prod ser
   - CT-RUNNER (the runner, so prod stays deployable 24/7).
   - Estimated allocation: about 20 GiB of the node's ~31 GiB.
 - **Day only (peers):** edge-b, prod guest 2 (under C2), CT-SMM save-ma-money (its Gmail ingest catches up at 07:00 through the 24-hour lookback), and the K8s VMs until P5.
-- **On demand:** CT-PREPROD Piggies preprod (`onboot=0`).
+- **On demand:** none in this program. `CT-PREPROD` is not provisioned.
 - **The NAS is not power-cycled daily.** That protects the USB disks from daily spin cycles and USB re-enumeration (section 14.3a), and keeps CT-PG's hard NFS mounts valid.
 - **Trade-off:** overnight, the core pair plus the QDevice hold exactly the quorum, so losing **either** pair node drops quorum and the survivor self-fences through its watchdog. That is two overnight single points of failure instead of one. Mitigation: when a pair node goes offline at night, the power controller sends WoL to both peers at once; quorum returns after a 2 to 4 minute boot and HA recovers the NFS-backed guests.
 - **Gate G0 (must pass before any nightly peer shutdown):** the core pair plus the QDevice must be quorate on their own.
@@ -979,6 +964,7 @@ Decision: **partial** nightly shutdown. An always-on core keeps Piggies prod ser
 - **Framework adapter:** the re-issued tokens carry an `https` server URL and the TLS host, so they pass `papita.jobs.hatchet` validation. The old in-cluster tokens would fail it.
 
 ### 17.4 Which engine each tenant uses (decision C17)
+- **Scope (2026-12-21):** Piggies preprod is out of scope. Do not build a guest-local preprod Hatchet and do not place `PIGGIES_PREPROD` on CT-HATCHET. The notes below stay as the earlier analysis only. save-ma-money still stays on CT-HATCHET with its cron limited to awake hours.
 - **The problem, in numbers:**
   - PIGGIES_PREPROD is on demand (`onboot=0`), so it can be off for days. On the shared engine, its crons (two every 60 s, one every 5 minutes, two hourly, one daily) create about 3,200 runs a day. These end `FAILED` (scheduling timeout) or `CANCELLED` (`CANCEL_NEWEST`).
   - At the default 30-day retention (`SERVER_LIMITS_DEFAULT_TENANT_RETENTION_PERIOD=720h`), that is about 95,000 dead runs in the shared `hatchet` database on CT-PG, the database the Piggies settings already describe as strained under dual-environment load.
@@ -1040,4 +1026,5 @@ Decision: **partial** nightly shutdown. An always-on core keeps Piggies prod ser
 
 ## Verification
 - `poetry run pytest` (CLI) in the framework, plus bats and shellcheck for the reconcile script, actionlint through `reusable-actions-lint`, template-drift for both targets, and `papita doctor project` on the example.
-- In each app: `papita compose check` and `papita compose render --env preprod` locally, then one preprod deploy through the gated workflow before any prod cutover. That deploy needs approval.
+- In Piggies: `papita compose check` and `papita compose render --env prod` locally, then the gated prod cutover. Preprod deploy is out of scope.
+- In save-ma-money: `papita compose check` and `papita compose render --env prod` locally, then the gated P2 deploy.

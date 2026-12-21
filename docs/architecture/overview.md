@@ -99,6 +99,7 @@ There is one SemVer line for the whole monorepo (tags `vX.Y.Z`, ADR-0012), cut b
 | Reusable quality and delivery workflows, composite actions, the framework's own `ci.yml`, example caller set | Available | [ci.md](ci.md), ADR-0010, `examples/github-workflows/` |
 | Reusable CodeQL, supply-chain, web E2E, IaC scan, shell security, GitOps validate and IaC workflows | Planned | [ci.md](ci.md#status) |
 | Copier template, `examples/minimal-app`, template drift check | Available | ADR-0001, [adopting.md](../adopting.md), [examples](../../examples/README.md) |
+| Compose-on-Proxmox contract, CLI, Copier `deploy_target`, guest reconcile | Partial; reusable workflows and release gated | [ADR-0015](../adr/0015-compose-on-proxmox.md), [deploy-compose-pve.md](../guides/deploy-compose-pve.md) |
 | Container recipes, Compose, guarded local deploy script (in the template) | Available; the framework's CI does not build the images or run Compose | [platform.md](platform.md) |
 | Dependabot and CODEOWNERS | Available (this repo) | `.github/` |
 | Pre-commit base, Dependabot and CODEOWNERS for apps (in the template); `.gitleaks.toml` | Available; `.gitleaks.toml` planned | [ci.md](ci.md), ADR-0013 |

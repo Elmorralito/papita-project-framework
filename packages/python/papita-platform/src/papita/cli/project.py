@@ -7,7 +7,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-REQUIRED_FILES = (".papita/helm.yaml", ".gitignore", "README.md")
+REQUIRED_FILES = (".gitignore", "README.md")
+DELIVERY_CONTRACTS = (".papita/helm.yaml", ".papita/compose.yaml")
 RECOMMENDED_FILES = (".pre-commit-config.yaml", ".github/CODEOWNERS", "SECURITY.md")
 _USES = re.compile(r"^\s*-?\s*uses:\s*['\"]?([^'\"\s#]+)")
 _SHA = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")  # SHA-1 or SHA-256 repositories
@@ -153,6 +154,10 @@ def run_project_checks(root: Path) -> list[Check]:
     """Run every check against the repo at ``root``."""
     checks: list[Check] = []
     checks += [Check("error", f, "required file missing") for f in REQUIRED_FILES if not (root / f).exists()]
+    if not any((root / name).is_file() for name in DELIVERY_CONTRACTS):
+        checks.append(
+            Check("error", " | ".join(DELIVERY_CONTRACTS), "required file missing: helm or compose contract")
+        )
     checks += [
         Check("warn", f, "recommended file missing") for f in RECOMMENDED_FILES if not (root / f).exists()
     ]

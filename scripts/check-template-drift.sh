@@ -36,7 +36,8 @@ if [ -e "$render" ]; then
 fi
 mkdir -p "$root/.tmp"
 
-copier copy --defaults --quiet \
+# Latest tag would hide unreleased template edits; HEAD is the checkout under test.
+copier copy --defaults --quiet --vcs-ref HEAD \
   --data project_name="Minimal App" \
   --data owner=example-org \
   --data strictness=strict \
@@ -44,6 +45,7 @@ copier copy --defaults --quiet \
   --data use_postgres=false \
   --data use_redis=false \
   --data frontend_profile=none \
+  --data deploy_target=compose-pve \
   --data framework_root=../.. \
   "$root" "$render"
 

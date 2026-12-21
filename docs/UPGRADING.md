@@ -3,6 +3,12 @@
 Every release tag `vX.Y.Z` covers the Python package, the TypeScript packages and the Helm
 library chart, plus the reusable workflows and the Copier template (ADR-0012). Upgrade them together. How releases are cut: [releasing.md](releasing.md).
 
+## Compose-on-Proxmox default
+
+From the Compose-on-PVE release, `copier update` applies `deploy_target=compose-pve` unless the
+answers file already records a target. Existing Helm repositories must pass
+`-d deploy_target=helm`, otherwise the new default applies and Helm plumbing is omitted.
+
 ## Procedure
 
 The detailed checklist, with commands for each artifact, is in

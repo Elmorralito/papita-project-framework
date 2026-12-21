@@ -1,0 +1,11 @@
+{%- set web = frontend_profile != "none" -%}
+{%- set zero = "0000000000000000000000000000000000000000000000000000000000000000" -%}
+services:
+  api:
+    image: ghcr.io/{{ owner }}/{{ project_slug }}-api:0.0.0@sha256:{{ zero }}
+  migrate:
+    image: ghcr.io/{{ owner }}/{{ project_slug }}-api:0.0.0@sha256:{{ zero }}
+{%- if web %}
+  web:
+    image: ghcr.io/{{ owner }}/{{ project_slug }}-web:0.0.0@sha256:{{ zero }}
+{%- endif %}

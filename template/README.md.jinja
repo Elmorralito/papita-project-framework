@@ -16,8 +16,13 @@ chart, Dockerfiles, hygiene files) and leaves the starter code (`backend/src`, `
 {%- if web %}
 | `frontend/` | {% if frontend_profile == "next-bff" %}Next.js app with a backend-for-frontend that holds the session{% else %}Vite single-page app served by nginx{% endif %} |
 {%- endif %}
+{%- if deploy_target == 'helm' %}
 | `deploy/chart/` | Helm chart on the papita-app-lib library chart, with dev, preprod and prod overlays |
 | `deploy/scripts/papita-deploy.sh` | Guarded deploy to the lab; preprod and prod deploy only through GitOps |
+{%- else %}
+| `.papita/compose.yaml` | Compose-on-Proxmox delivery contract |
+| `deploy/compose/` | Hardened guest Compose files and digest pins for preprod and prod |
+{%- endif %}
 | `compose.yaml` | Local stack{% if use_postgres %}: PostgreSQL{% endif %}{% if use_redis %}, Valkey{% endif %}, the API{% if web %} and the frontend{% endif %} |
 | `.github/workflows/` | CI (one required check, `CI gate`), release and manual deploy |
 
@@ -32,7 +37,11 @@ scripts/export-requirements.sh      # hash-pinned requirements for the image
 {%- if web %}
 cd frontend && pnpm install && cd ..   # writes pnpm-lock.yaml; commit it, the image installs frozen
 {%- endif %}
+{%- if deploy_target == 'helm' %}
 scripts/vendor-chart.sh             # vendors papita-app-lib into deploy/chart/vendor
+{%- else %}
+papita compose check                # Compose-on-Proxmox contract and guest invariants
+{%- endif %}
 papita agents init --root . && papita agents verify --root .
 cp .env.example .env                # fill every value with: openssl rand -hex 32
 make up
@@ -50,9 +59,15 @@ For frontend work, run the API with `make up` and the dev server with `cd fronte
 
 ```bash
 make test lint                      # backend tests, lint and types
+{%- if deploy_target == 'helm' %}
 make helm-check                     # lint the chart and render every overlay
+{%- else %}
+make compose-check                  # check the Compose-on-Proxmox contract
+{%- endif %}
 make requirements                   # after any dependency change and poetry lock
+{%- if deploy_target == 'helm' %}
 make deploy-plan                    # what a lab deploy would change (read-only)
+{%- endif %}
 {%- if web %}
 cd frontend && pnpm typecheck && pnpm test && pnpm build
 {%- endif %}
@@ -60,10 +75,17 @@ cd frontend && pnpm typecheck && pnpm test && pnpm build
 
 ## Before the first release
 
+{%- if deploy_target == 'helm' %}
 - Replace the placeholders: `<org>`, `<cluster>` and the secret store in `deploy/chart/values*.yaml`,
   the hosts (`*.example.internal`), the CIDRs (`192.0.2.0/24`) and `<runner-label>` in the workflows.
 - Do the one-time GitHub and Argo CD setup described in the framework's
   `examples/github-workflows/README.md`.
+{%- else %}
+- Replace the digest placeholders in `deploy/compose/images.*.yaml` and the host in
+  `.papita/compose.yaml` before the first guest deploy.
+- Guest deploy uses the pinned reconcile script; reusable compose workflows land with the
+  framework release that ships them.
+{%- endif %}
 - `papita doctor project --root .` and `papita doctor secrets --root .` are clean.
 
 Report vulnerabilities as described in [SECURITY.md](SECURITY.md).

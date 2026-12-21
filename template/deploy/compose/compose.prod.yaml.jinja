@@ -1,0 +1,11 @@
+{%- set web = frontend_profile != "none" -%}
+services:
+{%- if web %}
+  web:
+    ports:
+      - "127.0.0.1:8080:8080"
+{%- else %}
+  api:
+    ports:
+      - "127.0.0.1:8000:8000"
+{%- endif %}

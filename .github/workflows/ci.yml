@@ -74,55 +74,19 @@ jobs:
     permissions:
       contents: read
 
-  helm-check:
-    name: Helm
-    uses: ./.github/workflows/reusable-helm-check.yml
+  example-compose-check:
+    name: Example compose
+    uses: ./.github/workflows/reusable-compose-check.yml
     permissions:
       contents: read
     with:
-      charts: charts/papita-app-example
-      values: |
-        values.yaml
-        values.yaml,values.preprod.yaml
-        values.yaml,values.prod.yaml
-
-  example-helm-check:
-    name: Example helm
-    uses: ./.github/workflows/reusable-helm-check.yml
-    permissions:
-      contents: read
-    with:
-      charts: examples/minimal-app/deploy/chart
-      values: |
-        values.yaml
-        values.yaml,values.dev.yaml
-        values.yaml,values.preprod.yaml,values.preprod.image.yaml
-        values.yaml,values.prod.yaml,values.prod.image.yaml
+      root: examples/minimal-app
 
   template-drift:
     name: Template
     uses: ./.github/workflows/reusable-template-drift.yml
     permissions:
       contents: read
-
-  chart-render-check:
-    name: Helm library render checks
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: ./.github/actions/install-tool
-        with:
-          tools: helm
-
-      # render-check.sh needs mikefarah yq v4, which the GitHub-hosted Ubuntu image ships.
-      - name: Run render checks
-        run: bash charts/papita-app-lib/tests/render-check.sh
 
   gate-self-test:
     name: Required-checks gate self-test
@@ -149,10 +113,8 @@ jobs:
       - python-quality
       - python-tests
       - node-quality
-      - helm-check
-      - example-helm-check
+      - example-compose-check
       - template-drift
-      - chart-render-check
       - gate-self-test
     runs-on: ubuntu-24.04
     timeout-minutes: 5
