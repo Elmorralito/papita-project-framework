@@ -234,6 +234,53 @@ def test_target_tag_on_another_branch_is_an_error(repo: Path) -> None:
         plan_release(repo)
 
 
+def _write_example_refresh(repo: Path, body: str) -> None:
+    script = repo / "scripts" / "check-template-drift.sh"
+    script.parent.mkdir()
+    script.write_text("#!/usr/bin/env bash\nset -euo pipefail\n" + body, encoding="utf-8")
+    script.chmod(0o755)
+
+
+def test_release_regenerates_the_example_after_stamping(repo: Path) -> None:
+    (repo / "copier.yml").write_text(
+        'framework_version:\n  type: str\n  default: "0.0.0"\n',
+        encoding="utf-8",
+    )
+    _write_example_refresh(
+        repo,
+        """
+root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+[ "${1:-}" = --update ] || { echo "expected --update" >&2; exit 1; }
+version="$(sed -n 's/^  default: "\\(.*\\)"/\\1/p' "$root/copier.yml" | head -n 1)"
+mkdir -p "$root/examples/minimal-app"
+printf 'framework_version: %s\\n' "$version" >"$root/examples/minimal-app/.copier-answers.yml"
+""",
+    )
+    (repo / "examples" / "minimal-app").mkdir(parents=True)
+    (repo / "examples" / "minimal-app" / ".copier-answers.yml").write_text(
+        "framework_version: 0.0.0\n", encoding="utf-8"
+    )
+    _commit(repo, "feat(cli): stamp copier and refresh the example")
+    plan = prepare_release(repo, today=TODAY)
+    assert plan.version == "0.1.0"
+    assert (repo / "examples" / "minimal-app" / ".copier-answers.yml").read_text(encoding="utf-8") == (
+        "framework_version: 0.1.0\n"
+    )
+    names = _git(repo, "show", "--name-only", "--format=", "HEAD")
+    assert "examples/minimal-app/.copier-answers.yml" in names
+    assert _git(repo, "status", "--porcelain").strip() == ""
+
+
+def test_release_stops_when_the_example_refresh_fails(repo: Path) -> None:
+    _write_example_refresh(repo, 'echo "copier is not on PATH" >&2\nexit 1\n')
+    _commit(repo, "feat: first")
+    head = _git(repo, "rev-parse", "HEAD")
+    with pytest.raises(VersionError, match="regenerate examples/minimal-app"):
+        prepare_release(repo, today=TODAY)
+    assert _git(repo, "rev-parse", "HEAD") == head
+    assert _git(repo, "tag").strip() == ""
+
+
 def test_cli_plan_and_prepare(repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _commit(repo, "feat(ui): add button")
     notes = tmp_path / "notes.md"

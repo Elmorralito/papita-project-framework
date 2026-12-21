@@ -20,6 +20,8 @@ TAG_PREFIX = "v"
 RELEASE_SUBJECT = "chore(release): "
 CHANGELOG_FLAG = "<!-- version list -->"
 PRERELEASE_CHANNELS = ("alpha", "beta", "rc")
+EXAMPLE_REFRESH_SCRIPT = Path("scripts/check-template-drift.sh")
+EXAMPLE_DIR = Path("examples/minimal-app")
 _HEADER = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[^()\r\n]+)\))?(?P<bang>!)?: (?P<subject>\S.*)$")
 _BREAKING_FOOTER = re.compile(r"^BREAKING[ -]CHANGE: ", re.MULTILINE)
 _VERSION = re.compile(r"^(\d+)\.(\d+)\.(\d+)(?:-([a-z]+)\.(\d+))?$")
@@ -195,6 +197,35 @@ def _changelog_path(root: Path, changelog: str) -> Path:
     return path
 
 
+def refresh_generated_example(root: Path) -> Path | None:
+    """Regenerate ``examples/minimal-app`` from the stamped template, when the drift script exists.
+
+    ``examples/`` is excluded from line-level version stamps, but the example is rendered from
+    ``copier.yml``'s ``framework_version``. After a stamp the example would otherwise lag the
+    template and fail the template-drift check on the release commit.
+    """
+    script = root / EXAMPLE_REFRESH_SCRIPT
+    if not script.is_file():
+        return None
+    try:
+        subprocess.run(  # noqa: S603 - fixed argv, script path is repo-relative
+            ["bash", str(script), "--update"],  # noqa: S607
+            cwd=root,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError as exc:
+        raise VersionError("template drift refresh needs bash on PATH") from exc
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or exc.stdout or "").strip() or f"exit {exc.returncode}"
+        raise VersionError(f"failed to regenerate examples/minimal-app: {detail}") from exc
+    example = root / EXAMPLE_DIR
+    if not example.is_dir():
+        raise VersionError("examples/minimal-app is missing after the template refresh")
+    return example
+
+
 def prepare_release(
     root: Path,
     *,
@@ -221,7 +252,8 @@ def prepare_release(
         notes_file.write_text(render_notes(plan), encoding="utf-8")
     changed = set_version(discover(root, excludes), plan.version, root=root)
     update_changelog(changelog_path, plan, today or dt.datetime.now(dt.UTC).date())
-    stage(root, [*changed, changelog_path])
+    example = refresh_generated_example(root)
+    stage(root, [*changed, changelog_path, *([example] if example is not None else [])])
     _git(root, "commit", "--quiet", "-m", f"{RELEASE_SUBJECT}{plan.tag}")
     _git(root, "tag", "--annotate", str(plan.tag), "-m", str(plan.tag))
     return plan

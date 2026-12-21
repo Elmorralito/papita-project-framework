@@ -300,7 +300,10 @@ def _add_release(sub: Any) -> None:
     release_sub = release.add_subparsers(dest="release_command", required=True)
     for name, text in (
         ("plan", "print the next version as key=value lines (changes nothing)"),
-        ("prepare", "stamp manifests, update the changelog, commit and tag locally (never pushes)"),
+        (
+            "prepare",
+            "stamp manifests, refresh the example, update the changelog, commit and tag locally (never pushes)",
+        ),
     ):
         cmd = release_sub.add_parser(name, help=text)
         cmd.add_argument("--root", default=".")

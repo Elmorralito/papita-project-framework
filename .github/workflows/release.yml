@@ -132,6 +132,26 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      - name: Set up Python
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      # copier regenerates examples/minimal-app after the version stamp (same pin as template drift).
+      - name: Install copier (hash-pinned)
+        env:
+          PYTHON_PATH: ${{ steps.python.outputs.python-path }}
+        run: | # zizmor: ignore[github-env]
+          venv="$RUNNER_TEMP/papita-copier-venv"
+          bin="$RUNNER_TEMP/papita-copier-bin"
+          "$PYTHON_PATH" -m venv "$venv"
+          "$venv/bin/python" -m pip install --quiet --disable-pip-version-check \
+            --require-hashes --only-binary=:all: -r scripts/template-drift.requirements.txt
+          mkdir -p "$bin"
+          ln -sf "$venv/bin/copier" "$bin/copier"
+          echo "$bin" >>"$GITHUB_PATH"
+
       - name: Create the release commit and tag
         id: prepare
         env:
