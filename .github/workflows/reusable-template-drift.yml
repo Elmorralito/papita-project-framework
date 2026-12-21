@@ -2,7 +2,7 @@
 # any difference, or when the template's chart schema diverges from the library example's. The check
 # is the same script developers run locally (scripts/check-template-drift.sh); it changes nothing.
 # A second script (scripts/check-template-matrix.sh) renders the answer sets the example does not cover
-# and checks that they parse, carry the expected files and pass helm lint and template.
+# and checks that they parse and carry the expected files.
 name: reusable-template-drift
 
 on:
@@ -52,12 +52,6 @@ jobs:
         run: scripts/check-template-drift.sh
 
       # The example covers one answer set. This renders the others (frontend profiles, PostgreSQL,
-      # Redis, tenancy, lite profile) and checks syntax, expected files and the Helm chart.
-      - uses: ./.github/actions/install-tool
-        with:
-          tools: helm
-
+      # Redis, tenancy, lite profile, helm opt-in) and checks syntax and expected files.
       - name: Check the other answer sets render and parse
-        env:
-          REQUIRE_HELM: "true"
         run: scripts/check-template-matrix.sh

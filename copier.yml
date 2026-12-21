@@ -15,7 +15,7 @@ _exclude:
   - "**/__pycache__"
   - "**/.DS_Store"
   - "{% if deploy_target != 'helm' %}deploy/chart{% endif %}"
-  - "{% if deploy_target != 'helm' %}deploy/scripts/papita-deploy.sh{% endif %}"
+  - "{% if deploy_target != 'helm' %}deploy/scripts{% endif %}"
   - "{% if deploy_target != 'helm' %}scripts/vendor-chart.sh{% endif %}"
   - "{% if deploy_target != 'helm' %}.papita/helm.yaml{% endif %}"
   - "{% if deploy_target != 'compose-pve' %}deploy/compose{% endif %}"

@@ -39,9 +39,9 @@ commit header the release reads.
 The release is gated on the framework's own CI ([ci.md](architecture/ci.md)): when there is
 something to release, the plan job requires the `CI gate` check of `ci.yml` to have passed on the
 exact commit being released (`required-checks-gate` in commit mode). `CI gate` covers the secret
-scan, Actions lint, Trivy, the Python and TypeScript suites, the Helm checks and the chart render
-checks. Dispatch only after CI on `main` is green; otherwise the plan job fails before anything is
-tagged.
+scan, Actions lint, Trivy, the Python and TypeScript suites, the example Compose check and
+template drift. Dispatch only after CI on `main` is green; otherwise the plan job fails before
+anything is tagged.
 
 1. Open **Actions → release → Run workflow** on `main`. Keep **dry-run** checked.
 2. Read the job summary: it shows the next tag and the release notes.

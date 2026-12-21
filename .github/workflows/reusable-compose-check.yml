@@ -58,6 +58,7 @@ jobs:
           ENV: ${{ inputs.env }}
           PYTHONPATH: ${{ github.workspace }}/.papita-framework/packages/python/papita-platform/src
         run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet --disable-pip-version-check 'pyyaml>=6.0.2,<7'
           if [ -n "$ENV" ]; then
             python3 -m papita.cli.main compose check --root "$ROOT" --env "$ENV"
           else

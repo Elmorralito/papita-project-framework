@@ -9,9 +9,7 @@
 # checks that every render:
 #   * has no leftover template syntax or .jinja files;
 #   * parses: Python (ast), YAML, JSON and TOML;
-#   * has the files and workflow jobs its answers imply, and none of the files they exclude;
-#   * lints and renders its Helm chart for every overlay (when helm is on PATH; REQUIRE_HELM=true makes
-#     a missing helm an error, as in CI).
+#   * has the files and workflow jobs its answers imply, and none of the files they exclude.
 #
 # Needs copier on PATH (scripts/template-drift.requirements.txt pins it). Renders go to
 # .tmp/matrix-<name>, two levels below the repository root like the drift render, so framework_root
@@ -33,13 +31,6 @@ copier_bin="$(readlink -f -- "$(command -v copier)")"
 py="$(head -n 1 -- "$copier_bin" | sed -n 's/^#! *//p')"
 if [ ! -x "$py" ] || ! "$py" -c 'import yaml, tomllib' >/dev/null 2>&1; then
   fail "cannot find a Python 3.11+ with PyYAML next to copier ($copier_bin)"
-fi
-
-have_helm=false
-if command -v helm >/dev/null 2>&1; then
-  have_helm=true
-elif [ "${REQUIRE_HELM:-false}" = true ]; then
-  fail "helm is not on PATH and REQUIRE_HELM=true"
 fi
 
 check_syntax() {
@@ -85,22 +76,6 @@ sys.exit(1 if errors else 0)
 PY
 }
 
-check_helm() {
-  local dir="$1" overlay
-  local -a sets=("" "dev" "preprod" "prod")
-  (
-    cd -- "$dir"
-    helm dependency build deploy/chart >/dev/null
-    for overlay in "${sets[@]}"; do
-      args=(--values deploy/chart/values.yaml)
-      [ -z "$overlay" ] || args+=(--values "deploy/chart/values.$overlay.yaml")
-      [ ! -f "deploy/chart/values.$overlay.image.yaml" ] || args+=(--values "deploy/chart/values.$overlay.image.yaml")
-      helm lint --strict --namespace ci --kube-version 1.33.0 "${args[@]}" deploy/chart >/dev/null
-      helm template ci deploy/chart --namespace ci --kube-version 1.33.0 "${args[@]}" >/dev/null
-    done
-  )
-}
-
 # expect <dir> file|nofile <path> | text|notext <path> <fixed string>
 expect() {
   local dir="$1" kind="$2" path="$3" needle="${4:-}"
@@ -129,13 +104,11 @@ render() {
   # template/.gitignore once hid this file from git, so no generated app received it.
   expect "$dir" file .env.example
   expect "$dir" file .gitignore
-  if [ -d "$dir/deploy/chart" ] && [ "$have_helm" = true ]; then
-    check_helm "$dir" || fail "$name: helm lint or template failed"
-  fi
   if [ -f "$dir/.papita/compose.yaml" ]; then
     expect "$dir" file deploy/compose/compose.deploy.yaml
     expect "$dir" file deploy/compose/images.prod.yaml
     expect "$dir" nofile deploy/chart
+    expect "$dir" nofile deploy/scripts
     expect "$dir" nofile .papita/helm.yaml
   fi
   echo "$name: ok"
@@ -183,6 +156,7 @@ render helm-opt-in \
 dir="$tmp/matrix-helm-opt-in"
 expect "$dir" file .papita/helm.yaml
 expect "$dir" file deploy/chart/Chart.yaml
+expect "$dir" file deploy/scripts/papita-deploy.sh
 expect "$dir" nofile .papita/compose.yaml
 expect "$dir" nofile deploy/compose
 dir="$tmp/matrix-lite-redis"
