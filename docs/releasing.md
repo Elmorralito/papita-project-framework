@@ -38,27 +38,31 @@ commit header the release reads.
 
 ## Cutting a release
 
-The release is gated on the framework's own CI ([ci.md](architecture/ci.md)): when there is
-something to release, the plan job requires the `CI gate` check of `ci.yml` to have passed on the
-exact commit being released (`required-checks-gate` in commit mode). `CI gate` covers the secret
-scan, Actions lint, Trivy, the Python and TypeScript suites, the example Compose check and
-template drift. Dispatch only after CI on `main` is green; otherwise the plan job fails before
-anything is tagged.
+A merge to `main` starts `.github/workflows/release.yml`. `papita release` reads Conventional
+Commits since the last tag — the same SemVer decision python-semantic-release makes on Piggies —
+and tags only when a `feat`, `fix`, `perf` or breaking commit is waiting. A `chore(release):`
+commit is skipped so the tag push does not plan again.
 
-1. Open **Actions → release → Run workflow** on `main`. Keep **dry-run** checked.
-2. Read the job summary: it shows the next tag and the release notes.
-3. Run it again with **dry-run** unchecked. The `Tag and release` job waits for a reviewer
-   on the `release` environment.
-4. After approval the job:
-   - stamps the version into every manifest;
-   - prepends the notes to `CHANGELOG.md`;
-   - regenerates `examples/minimal-app` from the stamped template;
-   - commits `chore(release): vX.Y.Z` and creates an annotated tag;
-   - pushes both atomically, so neither lands if `main` moved;
-   - creates the GitHub release.
+The release is gated on the framework's own CI ([ci.md](architecture/ci.md)). A push to `main`
+evaluates the merged pull request's `CI gate` (`required-checks-gate` in merged-pr mode), because
+`ci.yml` no longer re-runs the suite on `main`. A manual dispatch still requires `CI gate` on the
+exact commit (commit mode). `CI gate` covers the secret scan, Actions lint, Trivy, the Python and
+TypeScript suites, the example Compose check and template drift.
 
-For a pre-release, check **prerelease** and pick a channel. Repeated runs give
-`X.Y.Z-rc.1`, `X.Y.Z-rc.2` and so on. A later stable run promotes the line to `X.Y.Z`.
+The `Tag and release` job waits for a reviewer on the `release` environment when reviewers are
+configured. After approval the job:
+
+1. stamps the version into every manifest;
+2. prepends the notes to `CHANGELOG.md`;
+3. regenerates `examples/minimal-app` from the stamped template;
+4. commits `chore(release): vX.Y.Z` and creates an annotated tag;
+5. pushes both atomically, so neither lands if `main` moved;
+6. creates the GitHub release.
+
+To inspect the next version without tagging, open **Actions → release → Run workflow** on
+`main` with **dry-run** checked. For a pre-release, check **prerelease** and pick a channel.
+Repeated runs give `X.Y.Z-rc.1`, `X.Y.Z-rc.2` and so on. A later stable run promotes the line
+to `X.Y.Z`.
 
 The same steps work locally, without pushing:
 
@@ -84,8 +88,8 @@ python3 -m papita.cli.main release prepare   # commit + tag locally, never pushe
 
    Tags pushed with `GITHUB_TOKEN` do not trigger other workflows. Publishing therefore
    belongs in the release workflow itself, or must be triggered by the App token.
-4. **Required check:** require `CI gate` on `main` so the commit the release evaluates already
-   passed it.
+4. **Required check:** require `CI gate` on pull requests so the merge commit the release
+   evaluates already passed it.
 
 Apps release with `reusable-release` instead of copying this workflow; the
 [example caller set](../examples/github-workflows/README.md) chains it to publish, promote and sync.
