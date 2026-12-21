@@ -96,6 +96,12 @@ jobs:
           path: .papita-framework
           persist-credentials: false
 
+      # compose render imports pydantic and PyYAML; a bare PYTHONPATH on the runner is not enough.
+      - uses: ./.papita-framework/.github/actions/setup-python-poetry
+        with:
+          working-directory: .papita-framework/packages/python/papita-platform
+          install-args: --no-interaction
+
       - name: Render and deploy
         env:
           APP: ${{ inputs.app }}
@@ -105,10 +111,10 @@ jobs:
           HOST: ${{ secrets.COMPOSE_GUEST_HOST }}
           SSH_KEY: ${{ secrets.COMPOSE_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.COMPOSE_KNOWN_HOSTS }}
-          PYTHONPATH: ${{ github.workspace }}/.papita-framework/packages/python/papita-platform/src
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
+          py=.papita-framework/packages/python/papita-platform/.venv/bin/python
           key="$(mktemp)"
           known="$(mktemp)"
           bundle="$(mktemp -d)"
@@ -118,7 +124,7 @@ jobs:
           printf '%s\n' "$KNOWN_HOSTS" >"$known"
           chmod 600 "$key"
 
-          python3 -m papita.cli.main compose render \
+          "$py" -m papita.cli.main compose render \
             --root "$ROOT" \
             --env "$ENV_NAME" \
             --out "$bundle" \

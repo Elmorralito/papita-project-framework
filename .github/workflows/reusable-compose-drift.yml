@@ -79,6 +79,12 @@ jobs:
           path: .papita-framework
           persist-credentials: false
 
+      # compose check imports pydantic and PyYAML; a bare PYTHONPATH on the runner is not enough.
+      - uses: ./.papita-framework/.github/actions/setup-python-poetry
+        with:
+          working-directory: .papita-framework/packages/python/papita-platform
+          install-args: --no-interaction
+
       - name: Compare guest status to env branch
         env:
           APP: ${{ inputs.app }}
@@ -87,7 +93,6 @@ jobs:
           HOST: ${{ secrets.COMPOSE_GUEST_HOST }}
           SSH_KEY: ${{ secrets.COMPOSE_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.COMPOSE_KNOWN_HOSTS }}
-          PYTHONPATH: ${{ github.workspace }}/.papita-framework/packages/python/papita-platform/src
         run: |
           set -euo pipefail
           fail() { echo "::error::$1"; exit 1; }
@@ -112,4 +117,4 @@ jobs:
             || fail "guest revision drifted from $BRANCH head $expected"
 
           # Local contract must still pass for the env branch tip.
-          python3 -m papita.cli.main compose check --root "$ROOT" --env "$ENV_NAME"
+          .papita-framework/packages/python/papita-platform/.venv/bin/python -m papita.cli.main compose check --root "$ROOT" --env "$ENV_NAME"
