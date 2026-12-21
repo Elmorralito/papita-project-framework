@@ -1,10 +1,12 @@
 # Cut a framework release: one `vX.Y.Z` tag covers every Python, TypeScript and Helm package.
-# Run it from the Actions tab. The default is a dry run that only shows the next version and
-# notes. A release needs the `CI gate` check green on the commit, and tagging waits for a
-# reviewer on the `release` environment.
+# A push to main plans from Conventional Commits (`papita release`, the framework equivalent of
+# semantic-release) and tags when there is a feat/fix/perf/breaking change. Manual dispatch
+# defaults to a dry run. Tagging still waits on the `release` environment when reviewers are set.
 name: release
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       dry-run:
@@ -54,28 +56,46 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          fetch-tags: true
           persist-credentials: false
 
+      # The release commit push must not plan the next version. Same subject `prepare` writes.
+      - name: Skip the release commit
+        id: classify
+        run: |
+          subject="$(git log -1 --format=%s HEAD)"
+          while IFS= read -r tag; do
+            if [ -n "$tag" ] && [ "$subject" = "chore(release): $tag" ]; then
+              echo "::notice::HEAD is the release commit of $tag; nothing to release."
+              echo "skip=release-commit" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done < <(git tag --points-at HEAD --list 'v*')
+          echo "skip=" >> "$GITHUB_OUTPUT"
+
       - name: Check that all manifests share one version
+        if: steps.classify.outputs.skip == ''
         run: python3 -m papita.cli.main versions check
 
       - name: Plan the release
         id: plan
+        if: steps.classify.outputs.skip == ''
         env:
-          PRERELEASE: ${{ inputs.prerelease }}
-          CHANNEL: ${{ inputs.channel }}
+          PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+          CHANNEL: ${{ inputs.channel || 'rc' }}
         run: |
           args=(--notes-file "$RUNNER_TEMP/notes.md")
           if [ "$PRERELEASE" = "true" ]; then args+=(--prerelease --channel "$CHANNEL"); fi
           python3 -m papita.cli.main release plan "${args[@]}" | tee -a "$GITHUB_OUTPUT"
 
-      # This workflow's own jobs (this run and earlier dry runs on the same commit) are not CI.
-      - name: Require a green CI gate on this commit
-        if: steps.plan.outputs.release == 'true'
+      # Push to main races ci.yml, so gate on the merged PR head (already green), like Piggies.
+      # Manual dispatch still requires CI gate on this exact commit.
+      - name: Require a green CI gate
+        if: steps.classify.outputs.skip == '' && steps.plan.outputs.release == 'true'
         uses: ./.github/actions/required-checks-gate
         with:
           sha: ${{ github.sha }}
-          mode: commit
+          mode: ${{ github.event_name == 'push' && 'merged-pr' || 'commit' }}
           required-checks: CI gate
           ignore-checks: |
             Plan
@@ -84,10 +104,15 @@ jobs:
 
       - name: Summary
         env:
+          SKIP: ${{ steps.classify.outputs.skip }}
           RELEASE: ${{ steps.plan.outputs.release }}
           TAG: ${{ steps.plan.outputs.tag }}
           PREVIOUS: ${{ steps.plan.outputs.previous }}
         run: |
+          if [ -n "$SKIP" ]; then
+            echo "HEAD is a $SKIP; nothing to release." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ "$RELEASE" != "true" ]; then
             echo "No feat, fix, perf or breaking commits since ${PREVIOUS:-the first commit}; nothing to release." >> "$GITHUB_STEP_SUMMARY"
             exit 0
@@ -101,7 +126,7 @@ jobs:
   release:
     name: Tag and release
     needs: plan
-    if: needs.plan.outputs.release == 'true' && !inputs.dry-run
+    if: needs.plan.outputs.release == 'true' && (github.event_name == 'push' || !inputs.dry-run)
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     # Configure required reviewers on this environment so a human approves every tag.
@@ -124,6 +149,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          fetch-tags: true
           token: ${{ steps.app.outputs.token || github.token }}
           persist-credentials: true
 
@@ -155,8 +181,8 @@ jobs:
       - name: Create the release commit and tag
         id: prepare
         env:
-          PRERELEASE: ${{ inputs.prerelease }}
-          CHANNEL: ${{ inputs.channel }}
+          PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
+          CHANNEL: ${{ inputs.channel || 'rc' }}
           PLANNED_TAG: ${{ needs.plan.outputs.tag }}
         run: |
           args=(--notes-file "$RUNNER_TEMP/notes.md")
@@ -180,7 +206,7 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           TAG: ${{ steps.prepare.outputs.tag }}
-          PRERELEASE: ${{ steps.prepare.outputs.prerelease }}
+          PRERELEASE: ${{ github.event_name == 'workflow_dispatch' && inputs.prerelease || false }}
         run: |
           flags=(--latest)
           if [ "$PRERELEASE" = "true" ]; then flags=(--prerelease --latest=false); fi
