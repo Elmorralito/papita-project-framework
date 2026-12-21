@@ -3,7 +3,7 @@
 Minimal App service
 
 Built on the [papita framework](https://github.com/Elmorralito/papita-project-framework)
-v0.2.0. Pull template changes with `copier update`: it updates the plumbing (CI,
+v0.3.0. Pull template changes with `copier update`: it updates the plumbing (CI,
 chart, Dockerfiles, hygiene files) and leaves the starter code (`backend/src`, `backend/tests`,
 `frontend/src`, `compose.yaml` and the READMEs) to you.
 

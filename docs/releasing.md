@@ -3,10 +3,12 @@
 Every release is one tag, `vX.Y.Z`, that covers all packages in the monorepo: the Python
 package, the TypeScript packages, the Helm library chart and the reusable workflows and
 composite actions under `.github/` (ADR-0012). The Copier template (`template/`) and the example
-app (`examples/minimal-app/`) are part of the same tag. The release does not stamp
-`framework_version` in `copier.yml` yet, so a generated app keeps the template's default until it does.
+app (`examples/minimal-app/`) are part of the same tag. The release stamps
+`framework_version` in `copier.yml`, then regenerates the example from the template.
 The release stamps versions and creates the tag and GitHub release; it does not publish
 artifacts to registries yet (pushing the chart to `oci://ghcr.io/elmorralito/charts` is planned).
+After the stamp, `papita release prepare` regenerates `examples/minimal-app` with
+`scripts/check-template-drift.sh --update` so the example tracks the new `framework_version`.
 
 Stamping rewrites top-level `version`/`appVersion` fields, plus `^`, `~` or exact ranges in
 a `package.json` `peerDependencies` object that point at a sibling package of the same
@@ -50,6 +52,7 @@ anything is tagged.
 4. After approval the job:
    - stamps the version into every manifest;
    - prepends the notes to `CHANGELOG.md`;
+   - regenerates `examples/minimal-app` from the stamped template;
    - commits `chore(release): vX.Y.Z` and creates an annotated tag;
    - pushes both atomically, so neither lands if `main` moved;
    - creates the GitHub release.
@@ -94,6 +97,7 @@ current version (`versions check` prints it) and it joins the release line. The 
 `copier.yml` joins it through its `framework_version` default, so the template always
 depends on the release it ships with; its other questions are never touched.
 
-These paths are never stamped: `examples/`, `template/`, test fixtures, `node_modules` and
+These paths are never line-stamped: `examples/`, `template/`, test fixtures, `node_modules` and
 virtualenvs, plus manifests without a static version (for example `dynamic = ["version"]`
-or a private workspace root).
+or a private workspace root). `examples/minimal-app` is regenerated from `template/` after
+the stamp instead.

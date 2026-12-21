@@ -1,7 +1,9 @@
 # CI/CD catalogue
 
 The framework ships reusable GitHub Actions workflows (`.github/workflows/reusable-*.yml`) and the
-composite actions they use (`.github/actions/*`). App repositories call them with
+composite actions they use (`.github/actions/*`). Pull requests run the full suite. A push to
+`main` does not re-run those jobs: `ci.yml` only checks that the merged pull request's `CI gate`
+was green. App repositories call them with
 
 ```yaml
 uses: Elmorralito/papita-project-framework/.github/workflows/reusable-<name>.yml@<commit-sha> # vX.Y.Z

@@ -67,7 +67,7 @@ jobs:
   promote:
     name: promote
     needs: resolve
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@0000000000000000000000000000000000000000 # v0.2.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@0000000000000000000000000000000000000000 # v0.3.0
     permissions:
       contents: write
       pull-requests: write
@@ -85,7 +85,7 @@ jobs:
   sync:
     name: sync
     needs: promote
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-compose-sync.yml@0000000000000000000000000000000000000000 # v0.2.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-compose-sync.yml@0000000000000000000000000000000000000000 # v0.3.0
     permissions:
       contents: read
     with:
@@ -103,7 +103,7 @@ jobs:
   smoke:
     name: smoke
     needs: sync
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@0000000000000000000000000000000000000000 # v0.2.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@0000000000000000000000000000000000000000 # v0.3.0
     permissions: {}
     with:
       urls: ${{ inputs.environment == 'prod' && vars.PROD_SMOKE_URLS || vars.PREPROD_SMOKE_URLS }}

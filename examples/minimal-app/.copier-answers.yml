@@ -5,7 +5,7 @@ deploy_target: compose-pve
 description: Minimal App service
 env_prefix: MINIMAL_APP_
 framework_commit: '0000000000000000000000000000000000000000'
-framework_version: 0.2.0
+framework_version: 0.3.0
 frontend_profile: none
 owner: example-org
 package_name: minimal_app

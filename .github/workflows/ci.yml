@@ -1,5 +1,8 @@
 # Framework CI: calls the same reusable workflows that consumer repositories pin, through local
 # references. Branch protection needs only one required check: "CI gate".
+# Pull requests and workflow_dispatch run the full suite. A push to main does not re-run those
+# jobs: it only asserts that the merged pull request's CI gate (and every other check on that
+# head) already passed, matching the app-repo pattern of gating releases on the merged PR.
 name: ci
 
 on:
@@ -17,12 +20,14 @@ concurrency:
 jobs:
   secret-scan:
     name: Secrets
+    if: github.event_name != 'push'
     uses: ./.github/workflows/reusable-secret-scan.yml
     permissions:
       contents: read
 
   actions-lint:
     name: Actions
+    if: github.event_name != 'push'
     uses: ./.github/workflows/reusable-actions-lint.yml
     permissions:
       contents: read
@@ -38,6 +43,7 @@ jobs:
 
   trivy:
     name: Trivy
+    if: github.event_name != 'push'
     uses: ./.github/workflows/reusable-trivy.yml
     permissions:
       contents: read
@@ -48,6 +54,7 @@ jobs:
 
   python-quality:
     name: Python
+    if: github.event_name != 'push'
     uses: ./.github/workflows/reusable-python-quality.yml
     permissions:
       contents: read
@@ -58,6 +65,7 @@ jobs:
 
   python-tests:
     name: Python
+    if: github.event_name != 'push'
     uses: ./.github/workflows/reusable-python-tests.yml
     permissions:
       contents: read
@@ -70,12 +78,14 @@ jobs:
 
   node-quality:
     name: Node
+    if: github.event_name != 'push'
     uses: ./.github/workflows/reusable-node-quality.yml
     permissions:
       contents: read
 
   example-compose-check:
     name: Example compose
+    if: github.event_name != 'push'
     uses: ./.github/workflows/reusable-compose-check.yml
     permissions:
       contents: read
@@ -84,12 +94,14 @@ jobs:
 
   template-drift:
     name: Template
+    if: github.event_name != 'push'
     uses: ./.github/workflows/reusable-template-drift.yml
     permissions:
       contents: read
 
   gate-self-test:
     name: Required-checks gate self-test
+    if: github.event_name != 'push'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -101,6 +113,33 @@ jobs:
 
       - name: Run gate self-test
         run: bash .github/actions/required-checks-gate/gate.sh --self-test
+
+  # Do not re-run the suite on main: release.yml still requires CI gate on this commit, so this
+  # job republishes that check after proving the merged PR head was already green.
+  merged-pr-gate:
+    name: Merged PR
+    if: >-
+      github.event_name == 'push' &&
+      !startsWith(github.event.head_commit.message, 'chore(release):')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read # required-checks-gate reads check runs
+      statuses: read # required-checks-gate reads commit statuses
+      pull-requests: read # required-checks-gate finds the merged pull request
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Require the merged pull request checks to be green
+        uses: ./.github/actions/required-checks-gate
+        with:
+          sha: ${{ github.sha }}
+          mode: merged-pr
+          required-checks: CI gate
+          token: ${{ github.token }}
 
   ci-gate:
     name: CI gate
@@ -116,6 +155,7 @@ jobs:
       - example-compose-check
       - template-drift
       - gate-self-test
+      - merged-pr-gate
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}
@@ -124,12 +164,24 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           EVENT_NAME: ${{ github.event_name }}
+          HEAD_MESSAGE: ${{ github.event.head_commit.message }}
         run: |
           pr_only=" branch-sync "
+          push_skip=" secret-scan actions-lint branch-sync trivy python-quality python-tests node-quality example-compose-check template-drift gate-self-test "
           failed=0
+          release_push=false
+          if [ "$EVENT_NAME" = push ] && [[ "${HEAD_MESSAGE}" == chore\(release\):* ]]; then
+            release_push=true
+          fi
           while IFS=$'\t' read -r job result; do
             if [ "$result" = success ]; then
               echo "$job: success"
+            elif [ "$result" = skipped ] && [ "$release_push" = true ]; then
+              echo "$job: skipped (release commit)"
+            elif [ "$result" = skipped ] && [ "$EVENT_NAME" = push ] && [[ "$push_skip" == *" $job "* ]]; then
+              echo "$job: skipped (push to main; merged PR already ran the suite)"
+            elif [ "$result" = skipped ] && [ "$EVENT_NAME" != push ] && [ "$job" = merged-pr-gate ]; then
+              echo "$job: skipped (merged-PR gate is for pushes to main)"
             elif [ "$result" = skipped ] && [ "$EVENT_NAME" != pull_request ] && [[ "$pr_only" == *" $job "* ]]; then
               echo "$job: skipped (pull requests only)"
             else
