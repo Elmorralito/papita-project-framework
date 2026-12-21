@@ -9,6 +9,7 @@ what to do, in which order, and how to tell that a step is done.
 | [Adopt the framework in an existing repository](adopt-existing-repo.md) | An app already exists and should move onto the framework one layer at a time |
 | [Start a new project](new-project.md) | You are creating an app repository from scratch |
 | [Update to a new framework release](updating.md) | Your app is on the framework and a new `vX.Y.Z` tag is out |
+| [Deploy with Compose on Proxmox VE](deploy-compose-pve.md) | The app uses `deploy_target=compose-pve` and needs a local check or render |
 | [Extend and customise the framework](extending.md) | Your app needs behaviour the framework does not ship, or needs a framework component to behave differently |
 
 ## Conventions used in every guide

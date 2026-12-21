@@ -18,3 +18,4 @@ Format: Context, Decision, Consequences. Status is one of Proposed, Accepted or 
 | [0012](0012-versioning.md) | One SemVer line cut by `papita release`; consumption via git tags and OCI | Accepted | Partial: release and git tags; OCI planned |
 | [0013](0013-secret-exposure-policy.md) | Public-repo exposure policy | Accepted | Partial: `papita doctor secrets` and gitleaks in CI and the template's pre-commit; `.gitleaks.toml` and the weekly full-history run planned |
 | [0014](0014-browser-cli-bridge.md) | Hardened browser-to-CLI bridge (opt-in) | Accepted | Partial: native host, policy and installer; MV3 extension planned |
+| [0015](0015-compose-on-proxmox.md) | Compose-on-Proxmox delivery target; Helm stays opt-in | Accepted | Partial: contract, CLI, Copier target and reconcile script; reusable workflows and release gated |

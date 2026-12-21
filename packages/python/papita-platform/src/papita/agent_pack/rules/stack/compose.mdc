@@ -1,0 +1,24 @@
+---
+description: Compose-on-Proxmox delivery contract and guest reconcile rules
+globs: ".papita/compose.yaml,deploy/compose/**"
+alwaysApply: false
+---
+
+<!-- managed by `papita agents sync`; put project rules in .cursor/rules/project/ -->
+
+# Compose on Proxmox VE
+
+- `.papita/compose.yaml` is the delivery contract. Do not invent service names, ports,
+  or image repositories in workflows.
+- Guest files live under `deploy/compose/`. Local `compose.yaml` stays the developer stack.
+- Every service uses a numeric non-root user, `read_only: true`, `cap_drop: [ALL]`,
+  `no-new-privileges`, and a memory limit. Long-running services need a healthcheck and
+  `restart: unless-stopped`. Workers need `stop_grace_period`.
+- Images are digest-pinned (`repository:tag@sha256:…`) and must match the contract
+  repository and registry prefix.
+- Only ingress services publish ports, and only on `127.0.0.1` or a specific guest address.
+- Secrets are file paths under `/run/`, never values in git.
+- Run `papita compose check` before proposing a contract change. `papita compose render`
+  is local. Guest deploy, rollback, and secret copy need explicit human approval.
+- Do not contact a guest, run `docker compose up` on a lab host, or edit reconcile
+  allowlists unless the human asked for that action in the current turn.

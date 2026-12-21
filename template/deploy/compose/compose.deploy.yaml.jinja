@@ -1,0 +1,63 @@
+{%- set web = frontend_profile != "none" -%}
+# Hardened defaults for the Compose-on-Proxmox guest. Local `compose.yaml` stays for development.
+# Datastores stay outside this file: connection strings arrive in the secret file.
+services:
+  api:
+    command: [api]
+    user: "10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    restart: unless-stopped
+    tmpfs: [/tmp]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    env_file:
+      - /run/papita-secrets/app.env
+  migrate:
+    profiles: [migrate]
+{%- if use_postgres %}
+    command: [migrate]
+{%- else %}
+    command: [--version]
+{%- endif %}
+    user: "10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    tmpfs: [/tmp]
+    env_file:
+      - /run/papita-secrets/app.env
+{%- if web %}
+  web:
+    user: "{% if frontend_profile == 'vite-spa' %}101{% else %}10001{% endif %}"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    restart: unless-stopped
+{%- if frontend_profile == 'vite-spa' %}
+    tmpfs: [/tmp, /var/cache/nginx, /var/run]
+{%- else %}
+    tmpfs: [/tmp, /app/.next/cache]
+    environment:
+      UPSTREAM_API_ORIGIN: http://api:8000
+{%- endif %}
+    healthcheck:
+{%- if frontend_profile == 'vite-spa' %}
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:8080/healthz"]
+{%- else %}
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:8080/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+{%- endif %}
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    depends_on:
+      api:
+        condition: service_healthy
+{%- endif %}

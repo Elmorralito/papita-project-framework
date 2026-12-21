@@ -133,6 +133,7 @@ jobs:
       working-directory: frontend
 {%- endif %}
 
+{%- if deploy_target == 'helm' %}
   helm-check:
     name: Helm
     uses: {{ fw }}/workflows/reusable-helm-check.yml@{{ pin }}
@@ -145,6 +146,13 @@ jobs:
         values.yaml,values.dev.yaml
         values.yaml,values.preprod.yaml,values.preprod.image.yaml
         values.yaml,values.prod.yaml,values.prod.image.yaml
+{%- else %}
+  compose-check:
+    name: Compose
+    uses: {{ fw }}/workflows/reusable-compose-check.yml@{{ pin }}
+    permissions:
+      contents: read
+{%- endif %}
 
   ci-gate:
     name: CI gate
@@ -165,7 +173,11 @@ jobs:
 {%- if web %}
       - frontend-quality
 {%- endif %}
+{%- if deploy_target == 'helm' %}
       - helm-check
+{%- else %}
+      - compose-check
+{%- endif %}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

@@ -120,7 +120,7 @@ render() {
   [ "$dir" = "$tmp/matrix-$name" ] && [ -n "$name" ] || fail "refusing to clear $dir"
   rm -rf -- "$dir"
   mkdir -p "$tmp"
-  copier copy --defaults --quiet \
+  copier copy --defaults --quiet --vcs-ref HEAD \
     --data owner=example-org \
     --data framework_root=../.. \
     --data framework_commit=0000000000000000000000000000000000000000 \
@@ -129,8 +129,14 @@ render() {
   # template/.gitignore once hid this file from git, so no generated app received it.
   expect "$dir" file .env.example
   expect "$dir" file .gitignore
-  if [ "$have_helm" = true ]; then
+  if [ -d "$dir/deploy/chart" ] && [ "$have_helm" = true ]; then
     check_helm "$dir" || fail "$name: helm lint or template failed"
+  fi
+  if [ -f "$dir/.papita/compose.yaml" ]; then
+    expect "$dir" file deploy/compose/compose.deploy.yaml
+    expect "$dir" file deploy/compose/images.prod.yaml
+    expect "$dir" nofile deploy/chart
+    expect "$dir" nofile .papita/helm.yaml
   fi
   echo "$name: ok"
 }
@@ -138,7 +144,8 @@ render() {
 # 1. Next.js BFF, PostgreSQL, multi-tenant, strict.
 render next-pg-multi \
   --data project_name="Next Pg" --data strictness=strict --data frontend_profile=next-bff \
-  --data use_postgres=true --data tenancy=multi --data use_redis=false
+  --data use_postgres=true --data tenancy=multi --data use_redis=false \
+  --data deploy_target=compose-pve
 dir="$tmp/matrix-next-pg-multi"
 expect "$dir" file frontend/src/proxy.ts
 expect "$dir" nofile frontend/nginx/nginx.conf
@@ -152,7 +159,8 @@ expect "$dir" text backend/pyproject.toml "[tool.interrogate]"
 # 2. Vite SPA, PostgreSQL, single owner, Redis, strict.
 render vite-pg-single-redis \
   --data project_name="Vite Pg" --data strictness=strict --data frontend_profile=vite-spa \
-  --data use_postgres=true --data tenancy=single_owner --data use_redis=true
+  --data use_postgres=true --data tenancy=single_owner --data use_redis=true \
+  --data deploy_target=compose-pve
 dir="$tmp/matrix-vite-pg-single-redis"
 expect "$dir" file frontend/nginx/nginx.conf
 expect "$dir" nofile frontend/src/proxy.ts
@@ -164,7 +172,19 @@ expect "$dir" text .github/workflows/ci.yml "dockerfiles:"
 # 3. Lite profile, Redis only, no frontend.
 render lite-redis \
   --data project_name="Lite Redis" --data strictness=lite --data frontend_profile=none \
-  --data use_postgres=false --data use_redis=true
+  --data use_postgres=false --data use_redis=true \
+  --data deploy_target=compose-pve
+
+# 4. Helm remains opt-in.
+render helm-opt-in \
+  --data project_name="Helm Opt" --data strictness=lite --data frontend_profile=none \
+  --data use_postgres=false --data use_redis=false \
+  --data deploy_target=helm
+dir="$tmp/matrix-helm-opt-in"
+expect "$dir" file .papita/helm.yaml
+expect "$dir" file deploy/chart/Chart.yaml
+expect "$dir" nofile .papita/compose.yaml
+expect "$dir" nofile deploy/compose
 dir="$tmp/matrix-lite-redis"
 expect "$dir" nofile frontend
 expect "$dir" nofile backend/alembic.ini

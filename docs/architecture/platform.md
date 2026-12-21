@@ -15,6 +15,10 @@
 - **Vite:** build on node, serve with `nginxinc/nginx-unprivileged` pinned by digest. It includes the SPA CSP, an SSE location and emptyDir-friendly temp paths (`/tmp`).
 - **Build hygiene:** every build context has a `.dockerignore` with `**/.env*` and `!**/.env.example`.
 
+## Compose on Proxmox VE
+
+> **Status: partial.** Copier defaults to `deploy_target=compose-pve`. `papita compose check|render` and the guest reconcile script are in the repository. Reusable compose workflows and a release tag are still gated. See [ADR-0015](../adr/0015-compose-on-proxmox.md) and [deploy-compose-pve.md](../guides/deploy-compose-pve.md).
+
 ## Compose (local development)
 
 > **Status: available in the Copier template** (`compose.yaml`, rendered into every generated app). The framework repository has no Compose file of its own.

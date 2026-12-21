@@ -14,6 +14,12 @@ _answers_file: .copier-answers.yml
 _exclude:
   - "**/__pycache__"
   - "**/.DS_Store"
+  - "{% if deploy_target != 'helm' %}deploy/chart{% endif %}"
+  - "{% if deploy_target != 'helm' %}deploy/scripts/papita-deploy.sh{% endif %}"
+  - "{% if deploy_target != 'helm' %}scripts/vendor-chart.sh{% endif %}"
+  - "{% if deploy_target != 'helm' %}.papita/helm.yaml{% endif %}"
+  - "{% if deploy_target != 'compose-pve' %}deploy/compose{% endif %}"
+  - "{% if deploy_target != 'compose-pve' %}.papita/compose.yaml{% endif %}"
 _skip_if_exists:
   - backend/src/**
   - backend/tests/**
@@ -160,12 +166,25 @@ use_redis:
   help: Use Redis-compatible storage (idempotency, rate limits, sessions)?
   default: false
 
+deploy_target:
+  type: str
+  help: Delivery target. compose-pve is the default; existing Helm repos must keep helm.
+  choices:
+    "Compose on Proxmox VE guests": compose-pve
+    "Helm chart on Kubernetes (opt-in)": helm
+  default: compose-pve
+
 _message_after_copy: |
-  Generated {{ project_name }}. Next steps (see README.md):
+  Generated {{ project_name }} (deploy_target={{ deploy_target }}). Next steps (see README.md):
     1. git init && git add -A
     2. cd backend && poetry lock && ../scripts/export-requirements.sh
+  {%- if deploy_target == 'helm' %}
     3. ./scripts/vendor-chart.sh   # vendors papita-app-lib v{{ framework_version }}
+  {%- else %}
+    3. papita compose check && papita compose render --env prod --out /tmp/bundle
+  {%- endif %}
     4. papita agents init --root . && papita agents verify --root .
     5. cp .env.example .env, fill in local development values, then: make up
   The backend, frontend, Compose and README files are starter code: you own them now, and
   `copier update` leaves them alone (docs/guides/updating.md in the framework repository).
+  Existing Helm repos must pass `-d deploy_target=helm` on `copier update`.

@@ -1,0 +1,30 @@
+# Hardened defaults for the Compose-on-Proxmox guest. Local `compose.yaml` stays for development.
+# Datastores stay outside this file: connection strings arrive in the secret file.
+services:
+  api:
+    command: [api]
+    user: "10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    restart: unless-stopped
+    tmpfs: [/tmp]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/live')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    env_file:
+      - /run/papita-secrets/app.env
+  migrate:
+    profiles: [migrate]
+    command: [--version]
+    user: "10001"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 256m
+    tmpfs: [/tmp]
+    env_file:
+      - /run/papita-secrets/app.env

@@ -1,0 +1,30 @@
+# Compose-on-Proxmox delivery contract. See schemas/compose-contract.schema.json.
+client_id: minimal-app
+target: compose-pve
+project: minimal-app
+registry_prefix: ghcr.io/example-org/
+files:
+  - deploy/compose/compose.deploy.yaml
+wait_timeout: 120s
+migrate:
+  service: migrate
+images:
+  api:
+    repository: ghcr.io/example-org/minimal-app-api
+ingress:
+  - service: api
+    port: 8000
+    host: minimal-app.example.com
+    exposure: tailnet
+secrets:
+  - name: app
+    file: /run/papita-secrets/app.env
+envs:
+  preprod:
+    overlay: deploy/compose/compose.preprod.yaml
+    pins: deploy/compose/images.preprod.yaml
+    power: daytime
+  prod:
+    overlay: deploy/compose/compose.prod.yaml
+    pins: deploy/compose/images.prod.yaml
+    power: core

@@ -2,9 +2,7 @@
 SHELL := /usr/bin/env bash
 .SHELLFLAGS := -euo pipefail -c
 
-CHART := deploy/chart
-
-.PHONY: help up down logs test lint requirements vendor-chart helm-check deploy-plan
+.PHONY: help up down logs test lint requirements compose-check
 
 help: ## List the targets
 	@grep -E '^[a-z-]+:.*## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*## "} {printf "  %-14s %s\n", $$1, $$2}'
@@ -28,18 +26,5 @@ lint: ## Backend lint and types
 
 requirements: ## Re-export backend/requirements/ after poetry lock
 	scripts/export-requirements.sh
-
-vendor-chart: ## Vendor papita-app-lib v0.1.1 into the chart
-	scripts/vendor-chart.sh
-
-helm-check: ## Lint and render every values overlay
-	helm lint $(CHART)
-	@for overlay in "" dev preprod prod; do \
-	  args=(-f $(CHART)/values.yaml); \
-	  if [[ -n "$$overlay" ]]; then args+=(-f $(CHART)/values.$$overlay.yaml); fi; \
-	  if [[ -f $(CHART)/values.$$overlay.image.yaml ]]; then args+=(-f $(CHART)/values.$$overlay.image.yaml); fi; \
-	  helm template minimal-app $(CHART) "$${args[@]}" > /dev/null && echo "render $${overlay:-base}: ok"; \
-	done
-
-deploy-plan: ## Plan a guarded lab deploy (read-only)
-	deploy/scripts/papita-deploy.sh plan
+compose-check: ## Check the Compose-on-Proxmox contract
+	papita compose check

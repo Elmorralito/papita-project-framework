@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# Test shim for docker compose. Behaviour is selected with PAPITA_FAKE_DOCKER.
+set -euo pipefail
+log="${PAPITA_FAKE_DOCKER_LOG:-/dev/null}"
+printf '%s\n' "$*" >>"$log"
+
+mode="${PAPITA_FAKE_DOCKER:-ok}"
+args=("$@")
+
+if [[ "${args[0]:-}" == "image" ]]; then
+  exit 0
+fi
+
+if [[ "${args[0]:-}" != "compose" ]]; then
+  echo "fake-docker: unsupported $*" >&2
+  exit 1
+fi
+
+# Find the compose subcommand after -f flags.
+sub=""
+for arg in "${args[@]}"; do
+  case "$arg" in
+    config|pull|run|up) sub="$arg" ;;
+  esac
+done
+
+case "$sub" in
+  config)
+    if printf '%s\n' "${args[@]}" | grep -qx -- '--services'; then
+      echo migrate
+      echo api
+    fi
+    exit 0
+    ;;
+  pull)
+    exit 0
+    ;;
+  run)
+    if [[ "$mode" == "migrate-fail" ]]; then
+      stamp="${PAPITA_FAKE_DOCKER_STAMP:-}"
+      if [[ -n "$stamp" && -f "$stamp" ]]; then
+        exit 0
+      fi
+      [[ -n "$stamp" ]] && : >"$stamp"
+      echo "migrate failed" >&2
+      exit 1
+    fi
+    exit 0
+    ;;
+  up)
+    if [[ "$mode" == "wait-timeout" ]]; then
+      stamp="${PAPITA_FAKE_DOCKER_STAMP:-}"
+      if [[ -n "$stamp" && -f "$stamp" ]]; then
+        exit 0
+      fi
+      [[ -n "$stamp" ]] && : >"$stamp"
+      echo "wait timeout" >&2
+      exit 1
+    fi
+    exit 0
+    ;;
+esac
+exit 0

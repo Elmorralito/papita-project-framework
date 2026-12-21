@@ -27,7 +27,10 @@ is described in [releasing.md](../releasing.md). Decision record: [ADR-0010](../
 | `reusable-release` | Available | Gated `papita release` tag and GitHub release |
 | `reusable-container-publish` | Available | Push by digest, scan and smoke test that digest, then tag; SBOM, provenance, attestation |
 | `reusable-gitops-promote` | Available | Pin digests and move a `release/<env>` branch inside a GitHub Environment |
-| `reusable-argocd-sync` | Available | Sync one Argo CD Application and assert health and revision |
+| `reusable-argocd-sync` | Available | Sync one Argo CD Application and assert health and revision (Helm path; retire with K8s) |
+| `reusable-compose-check` | Available | `papita compose check` for Compose-on-Proxmox contracts |
+| `reusable-compose-sync` | Available | Render a bundle and push it to a guest over SSH ForceCommand |
+| `reusable-compose-drift` | Available | Read-only guest status vs `release/<env>` head |
 | `reusable-http-smoke` | Available | HTTPS smoke checks with retries |
 | `reusable-codeql` | Planned | CodeQL matrix |
 | `reusable-supply-chain` | Planned | pip-audit, dependency-review on pull requests |

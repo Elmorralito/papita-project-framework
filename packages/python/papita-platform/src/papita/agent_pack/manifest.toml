@@ -4,7 +4,7 @@ schema = 1
 
 [core]
 rules = ["guardrails", "secrets-hygiene", "adapters", "architecture", "conventions"]
-skills = ["papita-framework", "pr-description", "create-issue", "plan-issue", "guarded-deploy"]
+skills = ["papita-framework", "pr-description", "create-issue", "plan-issue", "guarded-deploy", "compose-pve"]
 subagents = ["papita-reviewer", "papita-guardrail-check"]
 # Skills that earlier releases shipped: sync may still delete their unmodified files from a
 # consumer repo (and the matching `.claude/skills/<skill>` link). Never reuse a retired name.
@@ -41,6 +41,9 @@ always = true
 
 [stack.helm]
 detect = ["Chart.yaml", "*/Chart.yaml"]
+
+[stack.compose]
+detect = [".papita/compose.yaml", "deploy/compose/compose.deploy.yaml"]
 
 [stack.web-next]
 node_dependency = "next"

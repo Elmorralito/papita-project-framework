@@ -15,6 +15,8 @@ touches infrastructure.
 | `papita versions list \| check [--expect vX.Y.Z] \| set X.Y.Z [--stage]` | Lists, checks or stamps the shared version of every manifest | `check` in CI; `set` only through `papita release` |
 | `papita release plan \| prepare [--prerelease --channel rc]` | Next SemVer from Conventional Commits; `prepare` commits and tags locally | Through the release workflow |
 | `papita agents init \| sync [--dry-run] \| verify [--quiet] \| list` | Installs and checks the agent rules, guides, skills and hooks | `init` once; `sync` after framework upgrades; `verify` in CI |
+| `papita compose check [--env ENV] [--root DIR]` | Checks `.papita/compose.yaml` and the merged guest Compose files | Before a contract change; in app CI |
+| `papita compose render --env ENV --out DIR [--root DIR]` | Writes a checksummed delivery bundle; does not contact a guest | Before an approved guest deploy |
 
 ## Invariants
 

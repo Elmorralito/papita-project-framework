@@ -18,20 +18,20 @@ concurrency:
 jobs:
   secret-scan:
     name: Secrets
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-secret-scan.yml@0000000000000000000000000000000000000000 # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-secret-scan.yml@0000000000000000000000000000000000000000 # v0.2.0
     permissions:
       contents: read
 
   actions-lint:
     name: Actions
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-actions-lint.yml@0000000000000000000000000000000000000000 # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-actions-lint.yml@0000000000000000000000000000000000000000 # v0.2.0
     permissions:
       contents: read
 
   branch-sync:
     name: Branch
     if: github.event_name == 'pull_request'
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-branch-sync.yml@0000000000000000000000000000000000000000 # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-branch-sync.yml@0000000000000000000000000000000000000000 # v0.2.0
     permissions:
       contents: read
     with:
@@ -39,7 +39,7 @@ jobs:
 
   trivy:
     name: Trivy
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-trivy.yml@0000000000000000000000000000000000000000 # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-trivy.yml@0000000000000000000000000000000000000000 # v0.2.0
     permissions:
       contents: read
       actions: read # nested SARIF upload job; unused while upload-sarif is false
@@ -49,7 +49,7 @@ jobs:
 
   backend-quality:
     name: Backend
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-quality.yml@0000000000000000000000000000000000000000 # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-quality.yml@0000000000000000000000000000000000000000 # v0.2.0
     permissions:
       contents: read
     with:
@@ -59,7 +59,7 @@ jobs:
 
   backend-tests:
     name: Backend
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-tests.yml@0000000000000000000000000000000000000000 # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-python-tests.yml@0000000000000000000000000000000000000000 # v0.2.0
     permissions:
       contents: read
     with:
@@ -77,7 +77,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: Elmorralito/papita-project-framework/.github/actions/setup-python-poetry@0000000000000000000000000000000000000000 # v0.1.1
+      - uses: Elmorralito/papita-project-framework/.github/actions/setup-python-poetry@0000000000000000000000000000000000000000 # v0.2.0
         with:
           working-directory: backend
           install-args: --no-interaction --only main --no-root
@@ -105,19 +105,11 @@ jobs:
               hadolint - < "$dockerfile"
             echo "::endgroup::"
           done
-
-  helm-check:
-    name: Helm
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-helm-check.yml@0000000000000000000000000000000000000000 # v0.1.1
+  compose-check:
+    name: Compose
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-compose-check.yml@0000000000000000000000000000000000000000 # v0.2.0
     permissions:
       contents: read
-    with:
-      charts: deploy/chart
-      values: |
-        values.yaml
-        values.yaml,values.dev.yaml
-        values.yaml,values.preprod.yaml,values.preprod.image.yaml
-        values.yaml,values.prod.yaml,values.prod.image.yaml
 
   ci-gate:
     name: CI gate
@@ -131,7 +123,7 @@ jobs:
       - backend-tests
       - requirements
       - dockerfiles
-      - helm-check
+      - compose-check
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions: {}

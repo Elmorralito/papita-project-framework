@@ -1,5 +1,4 @@
-# Manual deploy: pin an environment to an existing release tag, resync it, or roll it back to an
-# older tag. Images are never rebuilt; the digests behind the tag's immutable version tags are pinned.
+# Compose-on-Proxmox deploy: resolve digests, pin on release/<env>, sync the guest, then smoke.
 name: deploy
 
 on:
@@ -16,8 +15,6 @@ on:
 
 permissions: {}
 
-# Not the release group: a rollback must not queue behind a release waiting for approval. The
-# promote job's own concurrency still serialises every move of release/<env>.
 concurrency:
   group: deploy-${{ inputs.environment }}
   cancel-in-progress: false
@@ -28,7 +25,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      packages: read # read the image manifests behind the version tags
+      packages: read
     outputs:
       pins: ${{ steps.resolve.outputs.pins }}
     steps:
@@ -49,9 +46,9 @@ jobs:
             exit 1
           fi
           version="${TAG#v}"
-          # <values path of the image mapping>=<image name in the registry>
           images=(
-            "components.api.image=minimal-app-api"
+            "services.api.image=minimal-app-api"
+            "services.migrate.image=minimal-app-api"
           )
           pins=""
           for entry in "${images[@]}"; do
@@ -70,7 +67,7 @@ jobs:
   promote:
     name: promote
     needs: resolve
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@0000000000000000000000000000000000000000 # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@0000000000000000000000000000000000000000 # v0.2.0
     permissions:
       contents: write
       pull-requests: write
@@ -78,7 +75,7 @@ jobs:
       environment: ${{ inputs.environment }}
       env-branch: release/${{ inputs.environment }}
       source-ref: ${{ inputs.tag }}
-      pins-file: deploy/chart/values.${{ inputs.environment }}.image.yaml
+      pins-file: deploy/compose/images.${{ inputs.environment }}.yaml
       pins: ${{ needs.resolve.outputs.pins }}
       record-on-main: ${{ inputs.environment == 'prod' && 'pull-request' || 'none' }}
       app-client-id: ${{ vars.GITOPS_APP_CLIENT_ID }}
@@ -88,18 +85,25 @@ jobs:
   sync:
     name: sync
     needs: promote
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@0000000000000000000000000000000000000000 # v0.1.1
-    permissions: {}
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-compose-sync.yml@0000000000000000000000000000000000000000 # v0.2.0
+    permissions:
+      contents: read
     with:
       environment: ${{ inputs.environment }}
-      app: minimal-app-${{ inputs.environment }}
+      app: minimal-app
+      env-name: ${{ inputs.environment }}
       expected-revision: ${{ needs.promote.outputs.revision }}
+      ref: release/${{ inputs.environment }}
       runs-on: '["self-hosted", "<runner-label>"]'
+    secrets:
+      COMPOSE_SSH_KEY: ${{ secrets.COMPOSE_SSH_KEY }}
+      COMPOSE_KNOWN_HOSTS: ${{ secrets.COMPOSE_KNOWN_HOSTS }}
+      COMPOSE_GUEST_HOST: ${{ secrets.COMPOSE_GUEST_HOST }}
 
   smoke:
     name: smoke
     needs: sync
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@0000000000000000000000000000000000000000 # v0.1.1
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@0000000000000000000000000000000000000000 # v0.2.0
     permissions: {}
     with:
       urls: ${{ inputs.environment == 'prod' && vars.PROD_SMOKE_URLS || vars.PREPROD_SMOKE_URLS }}
