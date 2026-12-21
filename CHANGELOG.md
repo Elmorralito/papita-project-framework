@@ -5,6 +5,17 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.3.0 (2026-12-21)
+
+### Features
+
+- **compose-pve:** finish P0 contract, reconcile, and reusable workflows (`5e6bb25`)
+- **cli:** check and render a Compose-on-Proxmox bundle (`33424dd`)
+
+### Bug fixes
+
+- **cli:** load compose only when the compose command runs (`ee8e874`)
+
 ## v0.2.0 (2026-12-20)
 
 ### Breaking changes

@@ -1,6 +1,6 @@
 {
   "name": "@papita/web-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Framework-agnostic API client, typed errors, idempotency, query keys, i18n and safe CSV helpers.",
   "type": "module",
   "sideEffects": [
