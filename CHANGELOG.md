@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.3.1 (2026-12-21)
+
+### Bug fixes
+
+- **release:** regenerate the example after the version stamp (`7b3c2d9`)
+
 ## v0.3.0 (2026-12-21)
 
 ### Features

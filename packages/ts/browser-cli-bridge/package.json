@@ -1,6 +1,6 @@
 {
   "name": "@papita/browser-cli-bridge",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Hardened Native Messaging host that runs allowlisted AI CLIs for opt-in browser pages (ADR-0014).",
   "type": "module",
   "license": "MIT",

@@ -31,7 +31,7 @@ concurrency:
 jobs:
   release:
     name: release
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-release.yml@0000000000000000000000000000000000000000 # v0.3.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-release.yml@0000000000000000000000000000000000000000 # v0.3.1
     permissions:
       contents: write
       actions: read
@@ -52,7 +52,7 @@ jobs:
     name: publish
     needs: release
     if: needs.release.outputs.released == 'true'
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-container-publish.yml@0000000000000000000000000000000000000000 # v0.3.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-container-publish.yml@0000000000000000000000000000000000000000 # v0.3.1
     permissions:
       contents: read
       packages: write
@@ -70,7 +70,7 @@ jobs:
   promote-preprod:
     name: promote preprod
     needs: [release, publish]
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@0000000000000000000000000000000000000000 # v0.3.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@0000000000000000000000000000000000000000 # v0.3.1
     permissions:
       contents: write
       pull-requests: write
@@ -89,7 +89,7 @@ jobs:
   sync-preprod:
     name: sync preprod
     needs: promote-preprod
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@0000000000000000000000000000000000000000 # v0.3.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@0000000000000000000000000000000000000000 # v0.3.1
     permissions: {}
     with:
       environment: preprod
@@ -100,7 +100,7 @@ jobs:
   smoke-preprod:
     name: smoke preprod
     needs: sync-preprod
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@0000000000000000000000000000000000000000 # v0.3.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@0000000000000000000000000000000000000000 # v0.3.1
     permissions: {}
     with:
       urls: ${{ vars.PREPROD_SMOKE_URLS }}
@@ -109,7 +109,7 @@ jobs:
   promote-prod:
     name: promote prod
     needs: [release, publish, smoke-preprod]
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@0000000000000000000000000000000000000000 # v0.3.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-gitops-promote.yml@0000000000000000000000000000000000000000 # v0.3.1
     permissions:
       contents: write
       pull-requests: write
@@ -128,7 +128,7 @@ jobs:
   sync-prod:
     name: sync prod
     needs: promote-prod
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@0000000000000000000000000000000000000000 # v0.3.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-argocd-sync.yml@0000000000000000000000000000000000000000 # v0.3.1
     permissions: {}
     with:
       environment: prod
@@ -139,7 +139,7 @@ jobs:
   smoke-prod:
     name: smoke prod
     needs: sync-prod
-    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@0000000000000000000000000000000000000000 # v0.3.0
+    uses: Elmorralito/papita-project-framework/.github/workflows/reusable-http-smoke.yml@0000000000000000000000000000000000000000 # v0.3.1
     permissions: {}
     with:
       urls: ${{ vars.PROD_SMOKE_URLS }}

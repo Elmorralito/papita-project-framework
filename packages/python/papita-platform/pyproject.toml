@@ -1,6 +1,6 @@
 [project]
 name = "papita-platform"
-version = "0.3.0"
+version = "0.3.1"
 description = "Papita platform framework: secure building blocks for FastAPI services on Kubernetes and Proxmox VE."
 readme = "README.md"
 license = "MIT"
