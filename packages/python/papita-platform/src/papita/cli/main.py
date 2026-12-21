@@ -302,7 +302,7 @@ def _add_release(sub: Any) -> None:
         ("plan", "print the next version as key=value lines (changes nothing)"),
         (
             "prepare",
-            "stamp manifests, refresh the example, update the changelog, commit and tag locally (never pushes)",
+            "stamp, refresh example, changelog, commit and tag locally (never pushes)",
         ),
     ):
         cmd = release_sub.add_parser(name, help=text)
