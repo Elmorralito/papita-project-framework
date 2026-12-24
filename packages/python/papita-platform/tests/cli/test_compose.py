@@ -130,6 +130,10 @@ def _mutate(kind: str, services: str) -> tuple[str, str | None]:
         "health": ("    healthcheck: {test: [CMD, true]}\n", ""),
         "restart": ("restart: unless-stopped", "restart: 'no'"),
         "grace": ("    stop_grace_period: 30s\n", ""),
+        "hatchet": (
+            "    stop_grace_period: 30s\n",
+            "    stop_grace_period: 30s\n    environment:\n      HATCHET_CLIENT_TLS_STRATEGY: none\n      HATCHET_CLIENT_HOST_PORT: hatchet.example.internal:443\n",
+        ),
         "publish": ("  redis:\n", "  redis:\n    ports: ['127.0.0.1:6379:6379']\n"),
         "wildcard": ("127.0.0.1:8080:8080", "8080:8080"),
     }
@@ -157,6 +161,7 @@ def _mutate(kind: str, services: str) -> tuple[str, str | None]:
         ("health", "healthcheck"),
         ("restart", "unless-stopped"),
         ("grace", "stop_grace_period"),
+        ("hatchet", "TLS_STRATEGY=none"),
         ("publish", "only ingress"),
         ("wildcard", "published ports"),
         ("digest", "pinned"),

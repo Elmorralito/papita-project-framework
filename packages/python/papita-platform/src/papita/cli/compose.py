@@ -284,6 +284,7 @@ def _check_service(
             findings.append(Finding(path, "long-running service needs a healthcheck"))
     if _is_worker(name, svc) and not svc.get("stop_grace_period"):
         findings.append(Finding(path, "worker needs stop_grace_period"))
+    findings.extend(_hatchet_tls(path, svc))
     return findings
 
 
@@ -360,6 +361,32 @@ def _is_worker(name: str, svc: Mapping[str, Any]) -> bool:
     if isinstance(labels, list):
         return "papita.io/role=worker" in labels
     return False
+
+
+def _service_env(svc: Mapping[str, Any]) -> dict[str, str]:
+    raw = svc.get("environment")
+    if isinstance(raw, Mapping):
+        return {str(key): "" if value is None else str(value) for key, value in raw.items()}
+    if not isinstance(raw, list):
+        return {}
+    parsed: dict[str, str] = {}
+    for item in raw:
+        if isinstance(item, str) and "=" in item:
+            key, value = item.split("=", 1)
+            parsed[key] = value
+    return parsed
+
+
+def _hatchet_tls(path: str, svc: Mapping[str, Any]) -> list[Finding]:
+    env = _service_env(svc)
+    strategy = env.get("HATCHET_CLIENT_TLS_STRATEGY")
+    if strategy is None or strategy != "none":
+        return []
+    host_port = env.get("HATCHET_CLIENT_HOST_PORT", "")
+    host = host_port.rsplit(":", 1)[0].strip("[]")
+    if host in {"127.0.0.1", "localhost", "::1"}:
+        return []
+    return [Finding(path, "HATCHET_CLIENT_TLS_STRATEGY=none is allowed only on loopback")]
 
 
 def _has_healthcheck(svc: Mapping[str, Any]) -> bool:

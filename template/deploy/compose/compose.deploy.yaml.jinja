@@ -18,6 +18,9 @@ services:
       retries: 5
     env_file:
       - /run/papita-secrets/app.env
+    environment:
+      HATCHET_CLIENT_TLS_STRATEGY: tls
+      HATCHET_CLIENT_WORKER_HEALTHCHECK_ENABLED: "true"
   migrate:
     profiles: [migrate]
 {%- if use_postgres %}
