@@ -1,7 +1,9 @@
 # Compose-on-Proxmox delivery plan
 
-> **Status: proposed** (working plan, 2026-12-16). Guest IDs, node names and Hatchet tenant
+> **Status: in progress (P-1 and P0)** (working plan, 2026-12-16; live read 2026-12-24 00:46 UTC). Guest IDs, node names and Hatchet tenant
 > names are placeholders; the real lab inventory stays in the lab repositories.
+> P0 contract, CLI, reconcile, workflows, template and docs shipped in v0.3.0/v0.3.1.
+> Remaining P0: Hatchet TLS defaults and a later patch release (approval required).
 
 Add a Compose-on-Proxmox delivery target to papita-project-framework: a contract, CLI, reusable workflows and a guest-side reconcile script, with Helm kept as opt-in. Then adopt it in Piggies-VetPharma-Track and save-ma-money. The hub repo only consumes the contract. First stabilize the cluster, harden the TrueNAS storage layer (3-2-1 backups, smaller blast radius) and set up an attended operations routine.
 
@@ -16,8 +18,8 @@ Placeholder key:
 
 ## Research state (2026-12-16)
 
-Nothing in this plan is implemented yet; every work item below is `pending`. The research behind it
-is in three states.
+P0 shipped in v0.3.0/v0.3.1; remaining P0 is the Hatchet TLS follow-up and a later patch release.
+P-1 is in progress. P1–P5 are still pending. The 2026-12-16 research below is the original inventory.
 
 ### Verified (read-only)
 
@@ -45,8 +47,8 @@ is in three states.
   Caddy TLS (section 17.4).
 - NAS tier 1 is approved, plus a small LAN replication box; the UPS work is NUT configuration only
   (section 14.3).
-- The `papita.jobs.hatchet` plaintext rule for Compose service names is deferred to the P0 work
-  (section 17.6).
+- Compose check refuses `HATCHET_CLIENT_TLS_STRATEGY=none` except loopback (section 17.6).
+  The adapter plaintext rule stays loopback or cluster-local.
 - C2: one `PIGGIES_PROD` guest at P4; the contract gets the optional `guests[]` field in P0 so a
   2x active/active move later is not a breaking change.
 - C5: `PIGGIES_PROD` is a QEMU VM (public-facing, kernel isolation); `CT-SMM` stays an
@@ -86,30 +88,30 @@ is in three states.
 | `mcp-fixes` | papita-proxmox-lab: fix truenas_list_disks (names arg); fix pve_list_tasks (drop the unsupported limit param on /cluster/tasks); grant the MCP token VM.Config.Options/VM.Audit on the CT-PG path; add snapshot/replication/cloud-backup/boot-state read tools and truenas_resilience_report; update ARCHITECTURE section 6 | pending |
 | `lab-health` | papita-lab-health exporter on CT-MON plus Alertmanager rules (node offline, HA error/freeze, NAS, backup ages, NFS clients), optional daily digest | pending |
 | `ops-runbooks` | TIPSNTRICKS: node maintenance mode procedure, disable auto-reboot in the upgrade cron, incident runbooks (node offline, HA error, NAS degraded/down, quorum, edge), monthly restore drill | pending |
-| `contract` | Add .papita/compose.yaml JSON schema plus a Pydantic model in papita/cli/compose.py | pending |
-| `cli` | Implement papita compose check/render; make doctor project target-aware; add hub-snippets --target compose-pve; add tests | pending |
-| `reconcile` | Write tools/compose-reconcile/papita-compose-reconcile.sh with flock, allowlist, checksum verify, guest image-policy re-check, migrate via run --rm, up --wait, rollback, deployed.json; add bats tests | pending |
-| `workflows` | Add reusable-compose-check.yml, reusable-compose-sync.yml and reusable-compose-drift.yml (needs approval for .github/workflows edits) | pending |
-| `baseline` | Capture the pre-cutover baseline (node CPU/RAM over 7 days, CloudFront p50/p95/p99, deploy durations) using read-only tools | pending |
+| `contract` | Add .papita/compose.yaml JSON schema plus a Pydantic model in papita/cli/compose.py | done |
+| `cli` | Implement papita compose check/render; make doctor project target-aware; add hub-snippets --target compose-pve; add tests | done |
+| `reconcile` | Write tools/compose-reconcile/papita-compose-reconcile.sh with flock, allowlist, checksum verify, guest image-policy re-check, migrate via run --rm, up --wait, rollback, deployed.json; add bats tests | done |
+| `workflows` | Add reusable-compose-check.yml, reusable-compose-sync.yml and reusable-compose-drift.yml (needs approval for .github/workflows edits) | done |
+| `baseline` | Capture the pre-cutover baseline (node CPU/RAM over 7 days, CloudFront p50/p95/p99, deploy durations) using read-only tools | in progress |
 | `decide-c2-c5` | Decided 2026-12-16: single prod guest with optional `guests[]` (C2), QEMU VM for Piggies prod and LXC elsewhere (C5), relay dual-upstream (C6) | done |
-| `template` | Add deploy_target to copier.yml, compose-pve template files, gate the helm files, branch the deploy/release callers; regenerate the example; template-drift for both targets | pending |
-| `docs-agents` | Write ADR 0015, the deploy-compose-pve guide, the UPGRADING note, and the compose component rule plus skill reference | pending |
-| `release` | Cut a minor framework release via papita release (approval required) | pending |
+| `template` | Add deploy_target to copier.yml, compose-pve template files, gate the helm files, branch the deploy/release callers; regenerate the example; template-drift for both targets | done |
+| `docs-agents` | Write ADR 0015, the deploy-compose-pve guide, the UPGRADING note, and the compose component rule plus skill reference | done |
+| `release` | Cut a minor framework release via papita release (approval required). v0.3.0/v0.3.1 shipped; a Hatchet TLS patch still needs approval | in progress |
 | `piggies` | Adopt in Piggies (replaces deferred Step 8 G2-G5): .papita/compose.yaml + deploy/compose/* for prod only (BFF :3000, api :8000 with B4 ALLOWED_HOSTS=api, Redis, Hatchet heavy/realtime, per-service /run/papita-secrets split, 180r/m edge limit), deploy.yml + compose-check in CI, D10/D2 hygiene. Preprod overlays and deploy-preprod.sh rewrite are out of scope | pending |
 | `sma` | Adopt in save-ma-money: PPT issue + .strata pairing, .papita/compose.yaml + deploy/compose/* targeting save-ma-money-backend (UID 10001) & save-ma-money-web (nginx UID 101 :8080, external ALLOWED_HOSTS, outbound 443 for Gmail), DB on CT-PG, SHA-pinned deploy.yml + compose-check | pending |
-| `hub-handoff` | Draft a separate hub plan: compose clients registry, guest provisioning, reconcile/ssm-sync install, Caddy routes | pending |
-| `contract-dryrun` | P0 step 11: dry-run papita compose check/render on scratch contracts for both apps before the framework release | pending |
+| `hub-handoff` | Hub plan drafted in `papita-terraform-proxmox-lab` (`compose-pve-hub-migration-strategy.md`); H0 facts applied; H2–H6 not started | in progress |
+| `contract-dryrun` | P0 step 11: dry-run papita compose check/render on scratch contracts for both apps. 2026-12-24 scratch check/render passed for Piggies and save-ma-money | done |
 | `edge-strangler` | P1b: edge-gw pair in front of the existing K8s ingress, then flip the relay upstream (rollback: relay back to the K8s gateway) | pending |
 | `hatchet-move` | P1c: Hatchet Lite to CT-HATCHET on the same CT-PG hatchet DB and the same signing keys (via SSM); repoint the K8s workers; acceptance-check | pending |
 | `hatchet-preflight` | P1c preflight (section 17.2, read-only): engine version >= v0.80 for SDK v2, CT-PG timezone is UTC, current msgqueue kind, keysets exportable as files, SERVER_ENFORCE_LIMITS stays false | pending |
 | `hatchet-tls` | P1c (section 17.3): Caddy TLS in front of Hatchet gRPC and dashboard on CT-HATCHET (DNS-01 cert), stable LAN DNS names, re-issue every tenant token with the new broadcast address and server URL | pending |
 | `hatchet-placement` | Preprod guest-local Hatchet is out of scope. Limit the save-ma-money cron to awake hours (UTC) in P2. Prod uses the shared CT-HATCHET TLS path | pending |
-| `hatchet-framework` | P0 (section 17.6): compose-pve template emits Hatchet TLS env by default; decide the papita.jobs.hatchet plaintext rule for Compose service names | pending |
+| `hatchet-framework` | P0 (section 17.6): compose-pve template emits Hatchet TLS env by default; compose check fails `TLS_STRATEGY=none` except loopback. Adapter plaintext rule stays loopback / cluster-local | in progress |
 | `guests-provision` | P1: provision empty CT-SMM and Piggies prod guests on local-lvm with Docker, reconcile, ssm-sync, firewall negative tests. Do not provision CT-PREPROD | pending |
 | `cutover-p2-p4` | P2 save-ma-money, then P4 Piggies prod (live digests, Hatchet worker handover, edge upstream flip, 24h warm rollback). P3 preprod is skipped | pending |
 | `k8s-retire` | P5: soak 7-14 days with the K8s VMs off, then approved PRs and destroys for Helm/Argo/ESO/k8s-ha/CT-SYNC/k8s-csi and cleanup | pending |
 | `power-import` | P-1 daily power: nightly sleep suspended by the operator since 2026-12-16 (4-node cluster); capture the uncommitted live sleep/wake cron (Pi or node) read-only, re-run QDevice setup after the node-2 join, verify the 4-node gate G0 (core pair + QDevice quorate), fix node-3 WoL, pause K8s-maintenance HA recovery inside 23:00-07:00 | pending |
-| `power-contract` | P0: optional `envs.<env>.power` (`core`, `daytime`, or `on-demand`) in `.papita/compose.yaml`; compose check requires restart policy and `stop_grace_period` on workers | pending |
+| `power-contract` | P0: optional `envs.<env>.power` (`core`, `daytime`, or `on-demand`) in `.papita/compose.yaml`; compose check requires restart policy and `stop_grace_period` on workers | done |
 | `power-controller` | P1: versioned papita-lab-power.sh plus sleep 23:00 / wake 06:30 systemd timers on the QDevice Pi (replaces the live cron), core-node placement, onboot/startup order, job calendar moves, one supervised night | pending |
 
 ## Migration strategy, step by step (master runbook)
@@ -998,12 +1000,12 @@ Decision: **partial** nightly shutdown. An always-on core keeps Piggies prod ser
 - **`compose-pve` template, Hatchet block:**
   - TLS by default (`HATCHET_CLIENT_TLS_STRATEGY=tls`, host from the contract), the token through `secrets[]`, and the worker healthcheck on.
   - Workers use an exec-form command and set `stop_grace_period` per worker.
-  - `papita compose check` warns when `TLS_STRATEGY=none` points at anything other than loopback or a service on the same guest network.
+  - `papita compose check` fails when `TLS_STRATEGY=none` points at anything other than loopback. Guest-local plaintext engines stay out of scope.
 - **`papita.jobs.hatchet`** (branch `feat/save-ma-money-extensions`):
   - Plaintext is allowed only for loopback, or for `*.svc[.cluster.local]` with `allow_cluster_plaintext`. A guest-local engine (option A) is reached by its Compose service name (`hatchet-lite:7077`), which the adapter refuses.
   - Choice 1: an explicit `plaintext_hosts` allowlist of single-label service names that refuses dotted names and IPs. Single-label names can fall through to the host's DNS search domain if the service is missing, so the docs must say so.
   - Choice 2: keep the rule and require TLS even guest-locally.
-  - Decided 2026-12-16: deferred to the P0 compose-pve work, and the branch stays as is. Option A means PIGGIES_PREPROD needs this only if it adopts the adapter, so choose then.
+  - Decided 2026-12-24: Choice 2 for Compose. The adapter rule stays as shipped; Compose check refuses plaintext except loopback. Preprod guest-local Hatchet remains out of scope.
 - **Scope:** neither app uses the adapter today (both construct `Hatchet()` from `HATCHET_CLIENT_*`), so this does not block P2 to P4.
 
 ### 17.7 Monitoring and capacity

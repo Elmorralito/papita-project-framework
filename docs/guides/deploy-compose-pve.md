@@ -32,8 +32,10 @@ papita compose render --env prod --out /tmp/bundle
 ```
 
 `check` fails closed on a missing contract, an unpinned image, a published port
-outside the ingress list, a wildcard bind, a privileged service, or a long-running
-service without a healthcheck.
+outside the ingress list, a wildcard bind, a privileged service, a long-running
+service without a healthcheck, or `HATCHET_CLIENT_TLS_STRATEGY=none` aimed at
+anything other than loopback. Compose service names still use TLS; guest-local
+plaintext engines are out of scope for this release.
 
 `render` writes `compose.merged.yaml`, `images.override.yaml`, copies of the
 contract files, and `manifest.json` with sha256 hashes. Replace the template's
@@ -50,11 +52,11 @@ Deploy reads a tar bundle on stdin, requires an allowlist entry under
 runs the migrate profile with `compose run --rm`, then `compose up -d --wait`.
 A failed migrate or wait rolls back to the previous release when one exists.
 
-## What is not in this release yet
+## CI
 
-Reusable workflows `reusable-compose-check`, `reusable-compose-sync`, and
-`reusable-compose-drift` need a separate workflow approval. Until that release,
-app CI can run `papita compose check` directly, as the Copier template does.
+The Copier template calls `reusable-compose-check`. Deploy uses `reusable-compose-sync`
+after the environment gate. `papita compose check` reads `HATCHET_CLIENT_*` from the
+Compose `environment` map, not from secret files.
 
 Existing Helm apps keep `deploy_target=helm` on `copier update`. See
 [UPGRADING.md](../UPGRADING.md).
