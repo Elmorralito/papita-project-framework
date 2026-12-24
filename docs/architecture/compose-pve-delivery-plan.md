@@ -1,9 +1,9 @@
 # Compose-on-Proxmox delivery plan
 
-> **Status: in progress (P-1 and P0)** (working plan, 2026-12-16; live read 2026-12-24 00:46 UTC). Guest IDs, node names and Hatchet tenant
+> **Status: in progress (P-1)** (working plan, 2026-12-16; live read 2026-12-24 01:07 UTC). Guest IDs, node names and Hatchet tenant
 > names are placeholders; the real lab inventory stays in the lab repositories.
-> P0 contract, CLI, reconcile, workflows, template and docs shipped in v0.3.0/v0.3.1.
-> Remaining P0: Hatchet TLS defaults and a later patch release (approval required).
+> P0 contract, CLI, reconcile, workflows, template, docs and Hatchet TLS defaults shipped in
+> v0.3.0/v0.3.1 and v0.4.0. Remaining work starts at P1 after the P-1 / G0 gate.
 
 Add a Compose-on-Proxmox delivery target to papita-project-framework: a contract, CLI, reusable workflows and a guest-side reconcile script, with Helm kept as opt-in. Then adopt it in Piggies-VetPharma-Track and save-ma-money. The hub repo only consumes the contract. First stabilize the cluster, harden the TrueNAS storage layer (3-2-1 backups, smaller blast radius) and set up an attended operations routine.
 
@@ -18,7 +18,7 @@ Placeholder key:
 
 ## Research state (2026-12-16)
 
-P0 shipped in v0.3.0/v0.3.1; remaining P0 is the Hatchet TLS follow-up and a later patch release.
+P0 shipped in v0.3.0/v0.3.1; Hatchet TLS defaults shipped in v0.4.0.
 P-1 is in progress. P1–P5 are still pending. The 2026-12-16 research below is the original inventory.
 
 ### Verified (read-only)
@@ -96,7 +96,7 @@ P-1 is in progress. P1–P5 are still pending. The 2026-12-16 research below is 
 | `decide-c2-c5` | Decided 2026-12-16: single prod guest with optional `guests[]` (C2), QEMU VM for Piggies prod and LXC elsewhere (C5), relay dual-upstream (C6) | done |
 | `template` | Add deploy_target to copier.yml, compose-pve template files, gate the helm files, branch the deploy/release callers; regenerate the example; template-drift for both targets | done |
 | `docs-agents` | Write ADR 0015, the deploy-compose-pve guide, the UPGRADING note, and the compose component rule plus skill reference | done |
-| `release` | Cut a minor framework release via papita release (approval required). v0.3.0/v0.3.1 shipped; a Hatchet TLS patch still needs approval | in progress |
+| `release` | Cut a minor framework release via papita release (approval required). v0.3.0/v0.3.1 shipped; Hatchet TLS defaults shipped in v0.4.0 | done |
 | `piggies` | Adopt in Piggies (replaces deferred Step 8 G2-G5): .papita/compose.yaml + deploy/compose/* for prod only (BFF :3000, api :8000 with B4 ALLOWED_HOSTS=api, Redis, Hatchet heavy/realtime, per-service /run/papita-secrets split, 180r/m edge limit), deploy.yml + compose-check in CI, D10/D2 hygiene. Preprod overlays and deploy-preprod.sh rewrite are out of scope | pending |
 | `sma` | Adopt in save-ma-money: PPT issue + .strata pairing, .papita/compose.yaml + deploy/compose/* targeting save-ma-money-backend (UID 10001) & save-ma-money-web (nginx UID 101 :8080, external ALLOWED_HOSTS, outbound 443 for Gmail), DB on CT-PG, SHA-pinned deploy.yml + compose-check | pending |
 | `hub-handoff` | Hub plan drafted in `papita-terraform-proxmox-lab` (`compose-pve-hub-migration-strategy.md`); H0 facts applied; H2–H6 not started | in progress |
@@ -106,7 +106,7 @@ P-1 is in progress. P1–P5 are still pending. The 2026-12-16 research below is 
 | `hatchet-preflight` | P1c preflight (section 17.2, read-only): engine version >= v0.80 for SDK v2, CT-PG timezone is UTC, current msgqueue kind, keysets exportable as files, SERVER_ENFORCE_LIMITS stays false | pending |
 | `hatchet-tls` | P1c (section 17.3): Caddy TLS in front of Hatchet gRPC and dashboard on CT-HATCHET (DNS-01 cert), stable LAN DNS names, re-issue every tenant token with the new broadcast address and server URL | pending |
 | `hatchet-placement` | Preprod guest-local Hatchet is out of scope. Limit the save-ma-money cron to awake hours (UTC) in P2. Prod uses the shared CT-HATCHET TLS path | pending |
-| `hatchet-framework` | P0 (section 17.6): compose-pve template emits Hatchet TLS env by default; compose check fails `TLS_STRATEGY=none` except loopback. Adapter plaintext rule stays loopback / cluster-local | in progress |
+| `hatchet-framework` | P0 (section 17.6): compose-pve template emits Hatchet TLS env by default; compose check fails `TLS_STRATEGY=none` except loopback. Adapter plaintext rule stays loopback / cluster-local. Shipped in v0.4.0 | done |
 | `guests-provision` | P1: provision empty CT-SMM and Piggies prod guests on local-lvm with Docker, reconcile, ssm-sync, firewall negative tests. Do not provision CT-PREPROD | pending |
 | `cutover-p2-p4` | P2 save-ma-money, then P4 Piggies prod (live digests, Hatchet worker handover, edge upstream flip, 24h warm rollback). P3 preprod is skipped | pending |
 | `k8s-retire` | P5: soak 7-14 days with the K8s VMs off, then approved PRs and destroys for Helm/Argo/ESO/k8s-ha/CT-SYNC/k8s-csi and cleanup | pending |
