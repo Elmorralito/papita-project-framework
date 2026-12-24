@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.4.0 (2026-12-24)
+
+### Features
+
+- **compose:** require Hatchet TLS except on loopback (`8eb24d2`)
+
 ## v0.3.1 (2026-12-21)
 
 ### Bug fixes
