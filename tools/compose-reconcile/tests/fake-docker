@@ -20,7 +20,7 @@ fi
 sub=""
 for arg in "${args[@]}"; do
   case "$arg" in
-    config|pull|run|up) sub="$arg" ;;
+    config|pull|run|up|down|ps) sub="$arg" ;;
   esac
 done
 
@@ -32,7 +32,18 @@ case "$sub" in
     fi
     exit 0
     ;;
-  pull)
+  pull|down)
+    exit 0
+    ;;
+  ps)
+    if [[ "$mode" == "drift-stateless" ]]; then
+      printf '%s\n' '{"Service":"api","State":"exited","Health":""}'
+    elif [[ "$mode" == "drift-redis" ]]; then
+      printf '%s\n' '{"Service":"api","State":"running","Health":"healthy"}'
+      printf '%s\n' '{"Service":"redis","State":"exited","Health":""}'
+    else
+      printf '%s\n' '{"Service":"api","State":"running","Health":"healthy"}'
+    fi
     exit 0
     ;;
   run)

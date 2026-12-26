@@ -24,12 +24,13 @@ workflows are in the repository. A tagged release that apps can pin is still gat
 - **CLI:** `papita compose check` enforces hardening, digest pins, ingress bind addresses,
   migrate one-shots, and worker stop grace. `papita compose render` writes a checksummed
   bundle. Neither command contacts a guest.
-- **Reconcile:** `tools/compose-reconcile/papita-compose-reconcile.sh` accepts only
-  `deploy`, `status`, and `rollback`. Deploy takes a lock, verifies the allowlist and
-  bundle checksums, applies the guest image policy, runs migrate with `compose run --rm`,
-  waits for health, records `deployed.json`, and rolls back on failure.
-- **App CD:** push reconcile (C0) is the locked default from the delivery plan. A later
-  spike may reopen C0 versus doco-cd. Ansible owns the guest OS baseline only.
+- **Reconcile:** `tools/compose-reconcile/papita-compose-reconcile.sh` accepts
+  `deploy`, `status`, `rollback`, and `check`. Deploy takes a lock, verifies the allowlist
+  and bundle checksums, applies the guest image policy, runs migrate with `compose run --rm`,
+  waits for health, records `deployed.json`, and rolls back on failure. One Compose
+  project name is used per app/env.
+- **App CD:** push reconcile (C0) is the locked default after the 2026-12-26 spike.
+  doco-cd failed the adopt rules. Ansible owns the guest OS baseline only.
 - **Local Compose:** `compose.yaml` stays the developer stack. Guest files live under
   `deploy/compose/` and do not replace local development.
 

@@ -71,11 +71,16 @@ deploy_bundle() {
   tar -C "$1" -cf - . | "$script" deploy "$2" "$3" "$4"
 }
 
+assert_project() {
+  grep -q -- '-p demo-prod' "$work/docker.log" || fail "compose project is not demo-prod"
+}
+
 setup_env
 make_bundle "$work/bundle" "$image"
 deploy_bundle "$work/bundle" demo prod rev1
 [[ -f "$work/root/demo/prod/deployed.json" ]] || fail "deployed.json missing"
 "$script" status demo prod | grep -q '"revision": "rev1"' || fail "status revision"
+assert_project
 pass "deploy succeeds"
 
 setup_env
@@ -111,6 +116,7 @@ export PAPITA_FAKE_DOCKER=migrate-fail
 export PAPITA_FAKE_DOCKER_STAMP="$work/migrate.stamp"
 if deploy_bundle "$work/bundle" demo prod rev2; then fail "migrate failure accepted"; fi
 "$script" status demo prod | grep -q '"revision": "rev1"' || fail "migrate rollback lost previous"
+[[ ! -d "$work/root/demo/prod/releases/rev2" ]] || fail "failed migrate left rev2"
 pass "migrate failure rolls back"
 
 setup_env
@@ -120,6 +126,9 @@ make_bundle "$work/bundle" "$image" false rev2
 export PAPITA_FAKE_DOCKER=wait-timeout
 export PAPITA_FAKE_DOCKER_STAMP="$work/wait.stamp"
 if deploy_bundle "$work/bundle" demo prod rev2; then fail "wait timeout accepted"; fi
+"$script" status demo prod | grep -q '"revision": "rev1"' || fail "wait timeout lost previous"
+[[ ! -d "$work/root/demo/prod/releases/rev2" ]] || fail "failed wait left rev2 running on disk"
+grep -q -- 'compose -p demo-prod .* down' "$work/docker.log" || fail "failed wait did not down the project"
 pass "wait timeout rolls back path"
 
 setup_env
@@ -128,6 +137,63 @@ export PAPITA_FAKE_DOCKER=wait-timeout
 if deploy_bundle "$work/bundle" demo prod rev1; then fail "first deploy timeout accepted"; fi
 [[ ! -f "$work/root/demo/prod/deployed.json" ]] || fail "first deploy wrote deployed.json"
 pass "first deploy with no previous release"
+
+setup_env
+make_bundle "$work/bundle" "$image"
+deploy_bundle "$work/bundle" demo prod rev1
+make_bundle "$work/bundle" "$image" false rev2
+deploy_bundle "$work/bundle" demo prod rev2
+# Make rev1 look newer so mtime rollback would pick the wrong dir.
+touch "$work/root/demo/prod/releases/rev1"
+"$script" rollback demo prod
+"$script" status demo prod | grep -q '"revision": "rev1"' || fail "rollback used mtime instead of previous_revision"
+pass "rollback uses previous_revision"
+
+setup_env
+make_bundle "$work/bundle" "$image"
+deploy_bundle "$work/bundle" demo prod rev1
+export PAPITA_FAKE_DOCKER=drift-stateless
+"$script" check demo prod || fail "stateless drift was not restored"
+grep -q -- 'compose -p demo-prod .* up' "$work/docker.log" || fail "stateless drift did not re-up"
+pass "stateless drift auto-corrects"
+
+setup_env
+make_bundle "$work/bundle" "$image"
+img="$image"
+cat >"$work/bundle/compose.merged.yaml" <<EOF
+services:
+  api:
+    image: ${img}
+    privileged: false
+  redis:
+    image: ${img}
+  migrate:
+    image: ${img}
+    profiles: [migrate]
+EOF
+cat >"$work/bundle/images.override.yaml" <<EOF
+services:
+  api:
+    image: ${img}
+  redis:
+    image: ${img}
+  migrate:
+    image: ${img}
+EOF
+python3 - "$work/bundle" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+files = {name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+         for name in ("compose.merged.yaml", "images.override.yaml")}
+manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+manifest["files"] = files
+(root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+PY
+deploy_bundle "$work/bundle" demo prod rev1
+export PAPITA_FAKE_DOCKER=drift-redis
+if "$script" check demo prod; then fail "redis drift was restored"; fi
+pass "stateful drift is reported and not auto-corrected"
 
 setup_env
 if "$script" sync demo prod; then fail "unknown command accepted"; fi

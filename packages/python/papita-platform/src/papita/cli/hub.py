@@ -248,4 +248,5 @@ envs:
 ---
 # authorized_keys on the app guest, for the CT-RUNNER deploy key only:
 # command="/usr/local/sbin/papita-compose-reconcile.sh",restrict <deploy-public-key>
+# ForceCommand argv: deploy | status | rollback | check
 """

@@ -313,7 +313,7 @@ flowchart LR
 
 ## 3. Guest-side reconcile: `tools/compose-reconcile/papita-compose-reconcile.sh`
 - A Bash script (`set -euo pipefail`, shellcheck-clean), released as a versioned artifact. The hub installs a pinned version on each app guest.
-- Accepted commands: `deploy <app> <env> <revision>` (bundle tar on stdin), `status`, and `rollback`. Anything else is rejected, and the app/env pair must be in an allowlist read from `/etc/papita/compose-apps.d/`.
+- Accepted commands: `deploy <app> <env> <revision>` (bundle tar on stdin), `status`, `rollback`, and `check`. Anything else is rejected, and the app/env pair must be in an allowlist read from `/etc/papita/compose-apps.d/`. Compose uses one project name per app/env.
 - Flow:
   1. Take a per-app/env `flock`, so a second deploy fails fast instead of interleaving.
   2. Verify each file against the manifest sha256s and unpack to `/srv/papita/<app>/<env>/releases/<rev>`.
@@ -322,8 +322,9 @@ flowchart LR
   5. Run `docker compose run --rm <migrate.service>`. Migrate is kept out of `up --wait` (through a `migrate` profile), because `--wait` treats an exited one-shot service as a failure.
   6. Run `up -d --wait --wait-timeout <wait_timeout> --remove-orphans`.
   7. Swap the `current` symlink and write `deployed.json` (revision, digests, timestamp) for `status` and the drift check.
-  8. On a failure in steps 4 to 6, re-up the previous release from local images. Migrations are never reverted (see the caveats).
-  9. Keep the last N releases (default 5) and prune unused images beyond them.
+  8. On a failure in steps 4 to 6, down the app/env project, re-up the previous release from local images, and remove the failed revision. Migrations are never reverted (see the caveats). Rollback uses `previous_revision`, not directory mtime.
+  9. Keep the last N releases (default 5), down leftover per-revision Compose projects, and prune unused images beyond them.
+  10. `check` reports runtime drift, re-ups stopped stateless services, and does not auto-correct stateful services.
 - Tests: bats tests with a fake `docker` shim covering success, migrate failure, wait timeout leading to rollback, bad checksum, a policy violation, a held lock, and a first deploy with no previous release.
 
 ## 4. Reusable workflows (human approval required: `.github/workflows/`)
@@ -561,7 +562,7 @@ Each caveat lists its mitigation and where that mitigation lives in this plan.
   - Mitigation: separate Compose networks (`edge`, `internal`), with only the ingress services on `edge`, and published ports bound to the guest LAN IP with firewall source restricted to the edge-gw IPs.
 - **C10. The SSH ForceCommand trust boundary.**
   - Problem: a compromised CT-RUNNER can push any bundle the guest accepts.
-  - Mitigation: the guest-side image policy re-check (reconcile step 3), per-env keys, `restrict` and `from=` options on `authorized_keys`, and a ForceCommand that only accepts `deploy`, `status` and `rollback`.
+  - Mitigation: the guest-side image policy re-check (reconcile step 3), per-env keys, `restrict` and `from=` options on `authorized_keys`, and a ForceCommand that only accepts `deploy`, `status`, `rollback` and `check`.
   - Optional later: cosign signature verification on the guest, if `reusable-container-publish.yml` signs images.
 - **C11. New secret surfaces.**
   - Each guest needs a GHCR read-only pull token, and edge-gw needs Route53 credentials for DNS-01.
