@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.4.1 (2026-12-26)
+
+### Bug fixes
+
+- **compose:** keep one project per app and recover failed deploys (`24c5cd5`)
+
 ## v0.4.0 (2026-12-24)
 
 ### Features
