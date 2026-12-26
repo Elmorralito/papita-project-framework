@@ -45,12 +45,17 @@ all-zero digests with the release digests before any guest deploy.
 
 The hub installs a pinned copy of
 `tools/compose-reconcile/papita-compose-reconcile.sh`. The ForceCommand accepts
-only `deploy`, `status`, and `rollback`.
+`deploy`, `status`, `rollback`, and `check`.
 
 Deploy reads a tar bundle on stdin, requires an allowlist entry under
 `/etc/papita/compose-apps.d/`, verifies checksums, pulls digest-pinned images,
 runs the migrate profile with `compose run --rm`, then `compose up -d --wait`.
-A failed migrate or wait rolls back to the previous release when one exists.
+Compose uses one project name per app/env. A failed migrate or wait downs that
+project, restores the previous release, and removes the failed revision.
+Rollback uses `previous_revision` from `deployed.json`, not directory mtime.
+`check` re-runs the guest image policy, reports drift, re-ups stopped stateless
+services, and leaves stateful services (`redis`, `postgres`, `db`, or
+`papita.stateful=true`) down for an alert.
 
 ## CI
 
