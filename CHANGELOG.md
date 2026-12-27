@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.5.1 (2026-12-27)
+
+### Bug fixes
+
+- **deps:** bump TypeScript 7.1.2 while pinning openapi-typegen to TS 5 (`1329b2f`)
+
 ## v0.5.0 (2026-12-27)
 
 ### Features
