@@ -11,9 +11,7 @@ import pytest
 _REPO_ROOT = Path(__file__).resolve().parents[4]
 _TYPEGEN_MANIFEST = _REPO_ROOT / "packages/ts/openapi-typegen/package.json"
 _LOCKFILE = _REPO_ROOT / "pnpm-lock.yaml"
-_OPENAPI_TS_RESOLUTION = re.compile(
-    r"openapi-typescript@7\.\d+\.\d+\(typescript@(?P<version>[^)]+)\)"
-)
+_OPENAPI_TS_RESOLUTION = re.compile(r"openapi-typescript@7\.\d+\.\d+\(typescript@(?P<version>[^)]+)\)")
 
 
 @pytest.mark.skipif(not (_REPO_ROOT / "package.json").is_file(), reason="not the framework monorepo checkout")
