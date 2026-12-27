@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.5.0 (2026-12-27)
+
+### Features
+
+- **compose:** add scheduled guest heal workflow (`96d843d`)
+
 ## v0.4.1 (2026-12-26)
 
 ### Bug fixes
