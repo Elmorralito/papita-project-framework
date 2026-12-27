@@ -12,6 +12,11 @@
     "typecheck": "pnpm -r typecheck",
     "test": "pnpm -r test"
   },
+  "pnpm": {
+    "overrides": {
+      "openapi-typescript>typescript": "5.9.3"
+    }
+  },
   "devDependencies": {
     "@testing-library/react": "16.3.3",
     "@testing-library/user-event": "14.6.15",
@@ -21,7 +26,7 @@
     "jsdom": "31.3.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "typescript": "7.0.2",
+    "typescript": "7.1.2",
     "vitest": "5.1.2"
   }
 }
