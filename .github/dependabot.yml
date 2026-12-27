@@ -40,3 +40,17 @@ updates:
     groups:
       npm:
         update-types: [minor, patch]
+
+  # openapi-typescript needs the TypeScript 5 compiler API; keep its package on TS 5 even when
+  # the root workspace bumps TypeScript 7 (see packages/ts/openapi-typegen/README.md).
+  - package-ecosystem: npm
+    directory: /packages/ts/openapi-typegen
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: chore(deps)
+    ignore:
+      - dependency-name: typescript

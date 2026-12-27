@@ -35,7 +35,9 @@ so add `typegen:check` there to run it on every change.
 
 `openapi-typescript` builds its output with the TypeScript 5 compiler API. The TypeScript 7 native port does
 not provide that API, so this package depends on `typescript` 5.9.3. The pin is local to this package: the rest
-of the workspace compiles with TypeScript 7.
+of the workspace compiles with TypeScript 7. The workspace root adds a `pnpm.overrides` entry so
+`openapi-typescript` always resolves that compiler even when Dependabot bumps other packages to TypeScript 7;
+Python tests in `papita-platform` fail if either pin drifts.
 
 ## Development
 
