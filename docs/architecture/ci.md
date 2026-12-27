@@ -33,6 +33,7 @@ is described in [releasing.md](../releasing.md). Decision record: [ADR-0010](../
 | `reusable-compose-check` | Available | `papita compose check` for Compose-on-Proxmox contracts |
 | `reusable-compose-sync` | Available | Render a bundle and push it to a guest over SSH ForceCommand |
 | `reusable-compose-drift` | Available | Read-only guest status vs `release/<env>` head |
+| `reusable-compose-heal` | Available | Guest `check`: restore stopped stateless services; alert on stateful drift |
 | `reusable-http-smoke` | Available | HTTPS smoke checks with retries |
 | `reusable-codeql` | Planned | CodeQL matrix |
 | `reusable-supply-chain` | Planned | pip-audit, dependency-review on pull requests |

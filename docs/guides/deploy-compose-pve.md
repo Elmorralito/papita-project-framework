@@ -60,8 +60,9 @@ services, and leaves stateful services (`redis`, `postgres`, `db`, or
 ## CI
 
 The Copier template calls `reusable-compose-check`. Deploy uses `reusable-compose-sync`
-after the environment gate. `papita compose check` reads `HATCHET_CLIENT_*` from the
-Compose `environment` map, not from secret files.
+after the environment gate. Schedule `reusable-compose-drift` for read-only revision
+checks and `reusable-compose-heal` to run guest `check`. `papita compose check` reads
+`HATCHET_CLIENT_*` from the Compose `environment` map, not from secret files.
 
 Existing Helm apps keep `deploy_target=helm` on `copier update`. See
 [UPGRADING.md](../UPGRADING.md).
