@@ -1,5 +1,5 @@
 # Push a Compose-on-Proxmox bundle to one guest and wait for status. The guest ForceCommand
-# accepts only deploy, status and rollback. Guest host comes from COMPOSE_GUEST_HOST (environment
+# accepts deploy, status, rollback and check. Guest host comes from COMPOSE_GUEST_HOST (environment
 # variable or secret), never from a free-form input that would bake lab names into the workflow.
 name: reusable-compose-sync
 
