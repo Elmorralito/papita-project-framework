@@ -334,7 +334,6 @@ flowchart LR
   - Secrets: a per-environment SSH deploy key and a pinned `known_hosts` entry.
   - Steps: check out `release/<env>` at the expected revision, then `papita compose render`, then `ssh ... deploy` with the bundle piped in, then `status`.
 - **`reusable-compose-drift.yml`** (scheduled, read-only): calls `status` on each guest and fails if `deployed.json` does not match the `release/<env>` head, or if a running container's digest differs from the manifest. This partly replaces Argo's continuous drift detection (see the caveats).
-- **`reusable-compose-heal.yml`** (scheduled): calls guest `check`, which re-ups stopped stateless services and leaves stateful services down for an alert.
 - Callers keep `concurrency: deploy-<env>` with `cancel-in-progress: false`; the guest `flock` is the second line of defense.
 - Leave `reusable-argocd-sync.yml` and `reusable-helm-check.yml` unchanged for the helm target.
 
