@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.6.0 (2026-12-28)
+
+### Breaking changes
+
+- **cli:** remove the papita agents command and agent pack (`1dfe648`)
+
 ## v0.5.1 (2026-12-27)
 
 ### Bug fixes
