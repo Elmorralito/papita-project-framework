@@ -10,7 +10,6 @@ from pathlib import Path
 from typing import Any
 
 from papita import __version__
-from papita.cli import agents as agents_cmd
 from papita.cli.gitops import GitopsError, check_commit, parse_image_spec, pin_images
 from papita.cli.hub import (
     DEFAULT_CLIENT_LABEL,
@@ -189,49 +188,6 @@ def _release(args: argparse.Namespace) -> int:
     return 0
 
 
-def _verify_agents(root: Path, *, quiet: bool) -> int:
-    problems = agents_cmd.verify(root)
-    for problem in problems:
-        print(f"papita agents: {problem}", file=sys.stderr)
-    warning = agents_cmd.version_warning(root)
-    if warning is not None:
-        print(f"papita agents: {warning}", file=sys.stderr)
-    if not problems and not quiet:
-        print("agent pack OK")
-    return 1 if problems else 0
-
-
-def _agents(args: argparse.Namespace) -> int:
-    root = Path(args.root).resolve()
-    try:
-        if args.agents_command == "list":
-            from papita.cli.vendor import describe_vendor  # noqa: PLC0415
-
-            print("\n".join([*agents_cmd.describe(root), *describe_vendor(root)]))
-            return 0
-        if args.agents_command == "verify":
-            return _verify_agents(root, quiet=args.quiet)
-        if args.agents_command == "init":
-            result = agents_cmd.init(root, adopt=args.adopt)
-        else:
-            result = agents_cmd.sync(root, dry_run=args.dry_run, adopt=args.adopt)
-    except agents_cmd.AgentsError as exc:
-        print(f"papita agents: {exc}", file=sys.stderr)
-        return 1
-    except _TOOL_ERRORS as exc:
-        return _tool_error("agents", exc)
-    verb = "would write" if getattr(args, "dry_run", False) else "wrote"
-    for rel in result.written:
-        print(f"{verb} {rel}")
-    for rel in result.removed:
-        print(f"removed {rel}")
-    for note in result.notes:
-        print(f"note: {note}", file=sys.stderr)
-    if not (result.written or result.removed):
-        print("agent pack up to date")
-    return 0
-
-
 def _add_compose(sub: Any) -> None:
     compose = sub.add_parser("compose", help="check and render a Compose-on-Proxmox bundle (no guest access)")
     shared = argparse.ArgumentParser(add_help=False)
@@ -318,76 +274,6 @@ def _add_release(sub: Any) -> None:
     release.set_defaults(func=_release)
 
 
-def _add_agents(sub: Any) -> None:
-    agents = sub.add_parser("agents", help="install and verify the framework's agent rules, guides and hooks")
-    agents_sub = agents.add_subparsers(dest="agents_command", required=True)
-    for name, text in (
-        ("init", "create .papita/project.toml and .cursor/AGENTS.md if missing, then sync"),
-        ("sync", "render rules, guides, skills and hooks; update agents.lock.json"),
-        ("verify", "fail if managed files drifted or hooks are missing"),
-        ("list", "show detected stack packs and components"),
-    ):
-        cmd = agents_sub.add_parser(name, help=text)
-        cmd.add_argument("--root", default=".")
-        if name == "sync":
-            cmd.add_argument("--dry-run", action="store_true", help="print what would change")
-        if name in {"init", "sync"}:
-            cmd.add_argument(
-                "--adopt",
-                action="store_true",
-                help="take over pre-existing files at managed paths (they are overwritten)",
-            )
-        if name == "verify":
-            cmd.add_argument("--quiet", action="store_true", help="print problems only")
-    agents.set_defaults(func=_agents)
-
-    install = agents_sub.add_parser(
-        "install", help="install a pinned third-party agent pack (e.g. impeccable)"
-    )
-    install.add_argument("pack")
-    install.add_argument("--root", default=".")
-    install.add_argument("--version", help="a non-standard upstream version (requires --sha256)")
-    install.add_argument("--sha256", help="SHA-256 of that version's archive")
-    install.add_argument("--license-sha256", help="SHA-256 of that version's LICENSE if it changed")
-    install.add_argument("--archive", help="use a local copy of the release archive (still hash-verified)")
-    install.add_argument("--license-file", help="use a local copy of the LICENSE (still hash-verified)")
-    install.add_argument("--replace", action="store_true", help="overwrite an untracked or edited copy")
-    install.set_defaults(func=_agents_vendor)
-    remove = agents_sub.add_parser("remove", help="uninstall a vendor pack installed by papita")
-    remove.add_argument("pack")
-    remove.add_argument("--root", default=".")
-    remove.add_argument("--force", action="store_true", help="also delete locally edited files")
-    remove.set_defaults(func=_agents_vendor)
-
-
-def _agents_vendor(args: argparse.Namespace) -> int:
-    from papita.cli import vendor  # noqa: PLC0415 - keeps `papita --help` fast
-
-    root = Path(args.root).resolve()
-    try:
-        if args.agents_command == "remove":
-            result = vendor.remove(root, args.pack, force=args.force)
-        else:
-            pin = vendor.resolve_pin(
-                args.pack, version=args.version, sha256=args.sha256, license_sha256=args.license_sha256
-            )
-            print(f"installing {pin.title} {pin.version} ({pin.license}) from {pin.tag}")
-            result = vendor.install(
-                root,
-                pin,
-                archive=Path(args.archive) if args.archive else None,
-                license_file=Path(args.license_file) if args.license_file else None,
-                replace_existing=args.replace,
-            )
-    except (agents_cmd.AgentsError, OSError) as exc:
-        print(f"papita agents: {exc}", file=sys.stderr)
-        return 1
-    print(f"{len(result.written)} file(s) written, {len(result.removed)} removed")
-    for note in result.notes:
-        print(f"note: {note}", file=sys.stderr)
-    return 0
-
-
 def build_parser() -> argparse.ArgumentParser:
     """Argument parser (exposed for tests and docs)."""
     parser = argparse.ArgumentParser(prog="papita", description="Papita platform tooling")
@@ -440,7 +326,6 @@ def build_parser() -> argparse.ArgumentParser:
     _add_gitops(sub)
     _add_versions(sub)
     _add_release(sub)
-    _add_agents(sub)
     return parser
 
 

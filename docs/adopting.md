@@ -22,7 +22,7 @@ The template asks for the project name, owner, the framework release and its com
 Python version, strictness (`strict` or `lite` quality gates), frontend profile
 (`next-bff`, `vite-spa` or none), PostgreSQL, tenancy and Redis. The generated repo already calls
 the reusable workflows and ships the Helm values skeleton. Its README lists the first steps, which
-include `papita agents init` for the agent layer and `papita doctor project` for the checks.
+include `papita doctor project` for the checks.
 Run `copier update --vcs-ref <new-tag>` to upgrade; it updates the plumbing and leaves the starter
 code (`backend/src`, `frontend/src`, `compose.yaml`, READMEs) to you, see
 [updating](guides/updating.md#the-copier-template). A working example of the output is in
@@ -37,12 +37,11 @@ can stop there.
 |---|---|---|
 | 1. Hygiene | `.gitignore` covers env files; `.env.example` holds names only; remove tracked env files and rotate anything they ever contained | `papita doctor secrets` and gitleaks are clean |
 | 2. CI | Copy `ci.yml` from the [example caller set](../examples/github-workflows/README.md), pin the framework SHA, and require its `CI gate` check; then replace the release and deploy workflows with `release.yml` and `deploy.yml` (env branches `release/<env>`, GitHub Environments with prod reviewers, App token, Argo CD tokens as environment secrets). Run the new CI next to the old one until it is green | `CI gate` is the only required check; `papita doctor project` reports no workflow findings |
-| 3. Agent layer | Run `papita agents init`, review `.papita/project.toml` and `.cursor/AGENTS.md`, commit the generated files and `agents.lock.json` | `papita agents verify` passes in CI |
-| 4. Backend core | Use `papita.core` settings guards, the error envelope and structured logging; keep the app's own domain code | error responses match the envelope; architecture tests pass |
-| 5. Web layer | Build the app with `create_app`; delete local middleware the framework now provides | health, metrics and security-header tests pass |
-| 6. Data layer | Adopt the mixins, unit of work, idempotency and outbox; enable RLS with the migration helpers | `assert_rls_coverage` passes on every tenant-owned table |
-| 7. Frontend | Move to `@papita/web-core` and the chosen profile package | the typed-error and CSRF tests pass |
-| 8. Deploy | Depend on `papita-app-lib` (a `file://` dependency on a checkout at the tag until OCI publishing ships, see the [chart README](../charts/papita-app-lib/README.md#usage)), move cluster specifics into values overlays, generate GitOps repository changes with `papita hub-snippets` | chart lint, policy checks and a preprod sync succeed |
+| 3. Backend core | Use `papita.core` settings guards, the error envelope and structured logging; keep the app's own domain code | error responses match the envelope; architecture tests pass |
+| 4. Web layer | Build the app with `create_app`; delete local middleware the framework now provides | health, metrics and security-header tests pass |
+| 5. Data layer | Adopt the mixins, unit of work, idempotency and outbox; enable RLS with the migration helpers | `assert_rls_coverage` passes on every tenant-owned table |
+| 6. Frontend | Move to `@papita/web-core` and the chosen profile package | the typed-error and CSRF tests pass |
+| 7. Deploy | Depend on `papita-app-lib` (a `file://` dependency on a checkout at the tag until OCI publishing ships, see the [chart README](../charts/papita-app-lib/README.md#usage)), move cluster specifics into values overlays, generate GitOps repository changes with `papita hub-snippets` | chart lint, policy checks and a preprod sync succeed |
 
 ### Tips
 

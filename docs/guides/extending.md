@@ -337,16 +337,6 @@ a new kind also needs an AppProject change in the GitOps repository.
 - Keep the baseline: actions pinned by SHA, least-privilege `permissions`, no
   `pull_request_target`, no `secrets: inherit`. `papita doctor project` reports violations.
 
-## Agent layer
-
-- Put app-specific rules in `.cursor/rules/project/` and guidance in `.cursor/AGENTS.md`. Both
-  are project-owned and never overwritten.
-- Choose what the framework installs in `.papita/project.toml`: `harnesses`, `components`
-  (`"auto"` or a list), `extra_components`, `exclude_components`, and read-only MCP tools in
-  `[agents.mcp] allow_tools`.
-- Install reviewed third-party packs with `papita agents install <pack>`; they stay pinned and
-  hash-verified.
-
 ## Contributing an extension point upstream
 
 When an app needs something the framework cannot express, propose it as a framework change:

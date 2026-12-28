@@ -19,7 +19,7 @@ The detailed checklist, with commands for each artifact, is in
 3. Bump the Python and TypeScript git dependencies and the chart dependency (today a
    `file://` checkout at the tag; OCI publishing is planned), and the SHAs of the reusable
    workflows your callers pin (Dependabot's github-actions updates open those PRs).
-4. Run `papita agents sync`, then `papita doctor project --root .` and the full test suite.
+4. Run `papita doctor project --root .` and the full test suite.
 5. Deploy to preprod before prod.
 
 ## Helm library chart: hook objects

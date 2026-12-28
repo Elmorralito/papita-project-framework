@@ -42,7 +42,6 @@ scripts/vendor-chart.sh             # vendors papita-app-lib into deploy/chart/v
 {%- else %}
 papita compose check                # Compose-on-Proxmox contract and guest invariants
 {%- endif %}
-papita agents init --root . && papita agents verify --root .
 cp .env.example .env                # fill every value with: openssl rand -hex 32
 make up
 ```

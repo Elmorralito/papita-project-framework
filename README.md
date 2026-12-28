@@ -14,11 +14,10 @@ Papita Project Framework is a set of secure building blocks for FastAPI services
 | Example app chart | [`charts/papita-app-example/`](charts/papita-app-example/) | A complete consumer of the library with dev, preprod and prod overlays |
 | Copier app template | [`template/`](template/) | `copier copy` generates a backend, an optional Next.js or Vite frontend, the Helm chart, Compose, deploy scripts and CI callers |
 | Generated example | [`examples/minimal-app/`](examples/minimal-app/) | A rendered copy of the template, regenerated and checked in CI ([details](examples/README.md)) |
-| Agent layer | [`packages/python/papita-platform/src/papita/agent_pack/`](packages/python/papita-platform/src/papita/agent_pack/) | Rules, skills and hooks installed into an app with `papita agents sync` |
 
 ## Status
 
-The packages, charts, agent layer, CLI, the Copier app template, the reusable CI and delivery workflows (with an [example caller set](examples/github-workflows/README.md)) and the gated release workflow exist today. Planned, not yet available: publishing the chart to `oci://ghcr.io/elmorralito/charts` (use a `file://` dependency on a checkout at the tag, or `helm package` it locally), a pre-commit configuration for this repository (generated apps already get one), some reusable workflows (CodeQL, supply chain, web E2E, IaC), and the MV3 browser extension for the browser-to-CLI bridge (its native host, policy and installer exist in `packages/ts/browser-cli-bridge/`). The full list is in the [roadmap](docs/architecture/overview.md#roadmap-and-status).
+The packages, charts, CLI, the Copier app template, the reusable CI and delivery workflows (with an [example caller set](examples/github-workflows/README.md)) and the gated release workflow exist today. Planned, not yet available: publishing the chart to `oci://ghcr.io/elmorralito/charts` (use a `file://` dependency on a checkout at the tag, or `helm package` it locally), a pre-commit configuration for this repository (generated apps already get one), some reusable workflows (CodeQL, supply chain, web E2E, IaC), and the MV3 browser extension for the browser-to-CLI bridge (its native host, policy and installer exist in `packages/ts/browser-cli-bridge/`). The full list is in the [roadmap](docs/architecture/overview.md#roadmap-and-status).
 
 ## Documentation
 

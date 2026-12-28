@@ -1,6 +1,8 @@
 # ADR-0011: Agent layer
 
-**Status:** Accepted
+**Status:** Withdrawn (2026-12). The `papita agents` command, the agent pack and its hooks were
+removed from the framework: the hooks timed out under load and, failing closed, blocked or
+prompted for routine agent work. Repos keep any agent files they already have as their own.
 
 ## Context
 

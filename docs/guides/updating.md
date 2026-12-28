@@ -1,7 +1,7 @@
 # Update to a new framework release
 
 A framework release is one tag `vX.Y.Z` for every artifact: the Python package, the TypeScript
-packages, the Helm library chart, the reusable workflows and the agent pack
+packages, the Helm library chart and the reusable workflows
 ([ADR-0012](../adr/0012-versioning.md)). Upgrade all of them together, in one pull request, so
 the app never runs a mix of releases.
 
@@ -78,21 +78,7 @@ You should find:
    on their own.
 5. **CLI:** reinstall the `papita` CLI at the new tag, so the local commands match CI.
 
-### 4. Refresh the agent layer
-
-```bash
-papita agents sync --root . --dry-run   # see what changes
-papita agents sync --root .
-papita agents verify --root .
-```
-
-`sync` overwrites only the managed files (`.cursor/rules/papita/**`, the framework skills, the
-hook script, `.cursor/CLAUDE.md`) and merges the framework's hook entries. Project-owned files
-(`.cursor/AGENTS.md`, `.cursor/rules/project/**`, `.papita/project.toml`) are never touched. If
-`verify` reports an edited managed file, move that edit into a project rule: the next sync would
-overwrite it again.
-
-### 5. Verify
+### 4. Verify
 
 ```bash
 papita doctor project --root .
@@ -114,7 +100,7 @@ Read every change in the diff. A new hardened default (a tighter NetworkPolicy, 
 context field) can need a values change or a named opt-out. The NOTES output lists every opt-out
 in effect.
 
-### 6. Roll out
+### 5. Roll out
 
 1. Open the pull request with all the bumps together. `CI gate` must pass.
 2. Merge it. The app's release workflow deploys to preprod. Check the app there, including the
@@ -130,7 +116,7 @@ To roll back, revert the upgrade pull request, or redeploy the previous app tag 
   explicitly in settings or chart values, if the framework still allows it, and note why.
 - **An extension point changed signature**: update your adapter or registration. Major
   releases list these in [UPGRADING.md](../UPGRADING.md).
-- **You had patched a framework file** (a vendored chart template, a managed agent rule): drop
+- **You had patched a framework file** (a vendored chart template): drop
   the patch, re-apply the behaviour through an extension point, and open a framework issue if
   none fits. See [Extend and customise](extending.md).
 
