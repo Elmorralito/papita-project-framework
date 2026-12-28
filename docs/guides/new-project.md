@@ -33,8 +33,7 @@ pipx install "git+https://github.com/Elmorralito/papita-project-framework.git@vX
 <app>/
 ├── .github/workflows/          # ci.yml, release.yml, deploy.yml from the example caller set
 ├── .papita/
-│   ├── helm.yaml               # deploy contract (step 5)
-│   └── project.toml            # agent layer settings (written by `papita agents init`)
+│   └── helm.yaml               # deploy contract (step 5)
 ├── backend/
 │   ├── pyproject.toml
 │   ├── src/<package>/
@@ -225,24 +224,12 @@ Then:
    papita hub-snippets <app> --owner <owner>
    ```
 
-## 7. Agent layer
-
-```bash
-papita agents init --root .
-papita agents verify --root .
-```
-
-Edit `.papita/project.toml` (harnesses, components, issue prefix) and put the app-specific
-guidance in `.cursor/AGENTS.md`. Commit everything `init` wrote, including `agents.lock.json`,
-and run `papita agents verify` in CI.
-
-## 8. Ready for the first release
+## 7. Ready for the first release
 
 - [ ] `papita doctor project --root .` and `papita doctor secrets --root .` are clean.
 - [ ] Backend tests, the architecture test and, for tenant data, `assert_rls_coverage` pass.
 - [ ] `helm lint` and the render of every overlay pass.
 - [ ] `CI gate` is green and is the only required check on `main`.
-- [ ] `papita agents verify` passes.
 - [ ] The GitOps pull request with the Argo CD Applications is merged.
 
 Merge to `main`. The release workflow tags `vX.Y.Z` of your app, publishes the images by

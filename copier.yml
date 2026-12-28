@@ -183,8 +183,7 @@ _message_after_copy: |
   {%- else %}
     3. papita compose check && papita compose render --env prod --out /tmp/bundle
   {%- endif %}
-    4. papita agents init --root . && papita agents verify --root .
-    5. cp .env.example .env, fill in local development values, then: make up
+    4. cp .env.example .env, fill in local development values, then: make up
   The backend, frontend, Compose and README files are starter code: you own them now, and
   `copier update` leaves them alone (docs/guides/updating.md in the framework repository).
   Existing Helm repos must pass `-d deploy_target=helm` on `copier update`.

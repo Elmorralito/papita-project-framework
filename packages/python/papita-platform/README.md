@@ -17,8 +17,7 @@ installs what it uses.
 | `papita.jobs` | `hatchet` (optional) | polling worker with jittered backoff, outbox relay loop, Hatchet adapter with per-tenant concurrency |
 | `papita.mcp` | `mcp` | MCP tool classes and registry, argument redaction, immutable plans, human approval grants, hash-chained audit log |
 | `papita.testing` | — | architecture (layer import) assertions, RLS coverage assertion, unsafe-route policy assertion, pytest fixtures (`postgres_url`, `platform_settings`) |
-| `papita.cli` | — | `papita doctor secrets`, `papita doctor project`, `papita hub-snippets`, `papita versions`, `papita release`, `papita agents` |
-| `papita.agent_pack` | — | package data for `papita agents`: guardrails and rules, per-component guides and rules, workflow skills, pre/post tool hooks ([agent layer](../../../docs/architecture/agents.md)) |
+| `papita.cli` | — | `papita doctor secrets`, `papita doctor project`, `papita hub-snippets`, `papita versions`, `papita release` |
 
 ```python
 from papita.core.settings import PlatformSettings

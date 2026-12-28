@@ -9,7 +9,6 @@ from typing import Any
 
 import pytest
 
-from papita.cli import agents as agents_cmd
 from papita.cli.main import main
 from papita.cli.project import run_project_checks
 from papita.cli.secrets_scan import ALLOW_MARKER, mask, scan_paths, scan_text
@@ -188,22 +187,18 @@ def test_cli_errors_are_one_line(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert "Traceback" not in "\n".join(err)
 
 
-def test_doctor_project_and_agents_errors_are_one_line(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_doctor_project_errors_are_one_line(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     wf = tmp_path / ".github" / "workflows"
     wf.mkdir(parents=True)
     (wf / "ci.yml").write_bytes(b"permissions: {}\n\xff\xfe\n")
     assert main(["doctor", "project", "--root", str(tmp_path)]) == 1
-
-    def broken(root: Path) -> list[str]:
-        raise OSError("disk unavailable")
-
-    monkeypatch.setattr(agents_cmd, "describe", broken)
-    assert main(["agents", "list", "--root", str(tmp_path)]) == 1
     err = capsys.readouterr().err.splitlines()
-    assert [line.split(":", 1)[0] for line in err] == ["papita doctor", "papita agents"]
-    assert err[1] == "papita agents: disk unavailable"
+    assert [line.split(":", 1)[0] for line in err] == ["papita doctor"]
+
+
+def test_agents_command_is_gone() -> None:
+    with pytest.raises(SystemExit):
+        main(["agents", "list"])
 
 
 @pytest.mark.parametrize(

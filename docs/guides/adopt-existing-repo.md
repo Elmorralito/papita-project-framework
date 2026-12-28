@@ -24,12 +24,11 @@ app only works once all steps are done.
 |---|---|---|
 | `.env` handling, committed example configs | `.gitignore` rules, `.env.example` with names only, `papita doctor secrets` | 1 |
 | CI, release or deploy workflows | reusable workflows and the [example caller set](../../examples/github-workflows/README.md) | 2 |
-| AI assistant rules (`AGENTS.md`, `.cursor/rules`, `CLAUDE.md`) | agent layer (`papita agents`) | 3 |
-| settings base class, error handlers, JSON logging | `papita.core`: `PlatformSettings`, `PlatformError`, `ErrorRegistry`, `configure_logging` | 4 |
-| FastAPI app factory, middleware, health endpoints | `papita.web.create_app`, `HealthRegistry` | 5 |
-| SQLAlchemy base, tenancy, idempotency, outbox | `papita.data` | 6 |
-| API client, error parsing, BFF or cookie code | `@papita/web-core`, `@papita/next-bff`, `@papita/ui` | 7 |
-| Helm templates, NetworkPolicies, ExternalSecrets | `papita-app-lib` library chart | 8 |
+| settings base class, error handlers, JSON logging | `papita.core`: `PlatformSettings`, `PlatformError`, `ErrorRegistry`, `configure_logging` | 3 |
+| FastAPI app factory, middleware, health endpoints | `papita.web.create_app`, `HealthRegistry` | 4 |
+| SQLAlchemy base, tenancy, idempotency, outbox | `papita.data` | 5 |
+| API client, error parsing, BFF or cookie code | `@papita/web-core`, `@papita/next-bff`, `@papita/ui` | 6 |
+| Helm templates, NetworkPolicies, ExternalSecrets | `papita-app-lib` library chart | 7 |
 
 Keep the app's **domain code** (business rules, its own models and use cases) where it is. The
 framework replaces plumbing, not product logic.
@@ -70,36 +69,12 @@ Goal: one required check, `CI gate`, built from the framework's reusable workflo
 5. Replace the release and deploy workflows with `release.yml` and `deploy.yml` from the same
    caller set, and do its one-time setup: GitHub Environments with prod reviewers, the GitHub
    App, rulesets for `release/*` and `v*`, and the Argo CD tokens as environment secrets. You
-   can postpone this part until step 8, when the chart exists.
+   can postpone this part until step 7, when the chart exists.
 
 **Done when** `CI gate` is the only required check and `papita doctor project` reports no
 workflow findings.
 
-## Step 3: Agent layer
-
-Goal: AI coding assistants in the repository follow the framework's rules and hooks.
-
-1. Move any existing assistant files out of the managed paths first (`.cursor/rules/papita/`,
-   `.cursor/hooks/papita_hooks.py`, `.cursor/CLAUDE.md`), for example into
-   `.cursor/rules/project/`. Project-owned files are never overwritten.
-2. Run:
-
-   ```bash
-   papita agents init --root .
-   papita agents list --root .
-   ```
-
-   `init` creates `.papita/project.toml` and `.cursor/AGENTS.md` if missing, then syncs.
-   If you want the framework copies to replace files that sit at managed paths, re-run with
-   `--adopt` (those files are overwritten).
-3. Review `.papita/project.toml` (harnesses, components, issue prefix) and write the
-   app-specific guidance in `.cursor/AGENTS.md`.
-4. Commit the generated files and `agents.lock.json`. Add `papita agents verify` to CI, and make
-   CODEOWNERS cover `.cursor/hooks*`, `.claude/settings.json` and `agents.lock.json`.
-
-**Done when** `papita agents verify` passes in CI.
-
-## Step 4: Backend core
+## Step 3: Backend core
 
 Goal: settings, errors and logs follow the platform contract.
 
@@ -121,7 +96,7 @@ Goal: settings, errors and logs follow the platform contract.
 **Done when** every error response has the shape
 `{"error": {"error_code", "message", "details", "correlation_id"}}` and the existing tests pass.
 
-## Step 5: Web layer
+## Step 4: Web layer
 
 Goal: the FastAPI app is built by `create_app`, so the middleware stack is the hardened one.
 
@@ -136,7 +111,7 @@ Goal: the FastAPI app is built by `create_app`, so the middleware stack is the h
 **Done when** the health, metrics and security-header tests pass, and a preprod deploy behaves
 the same as before.
 
-## Step 6: Data layer
+## Step 5: Data layer
 
 Goal: Postgres access uses the framework's engine, unit of work and, for tenant data, RLS.
 
@@ -155,7 +130,7 @@ Goal: Postgres access uses the framework's engine, unit of work and, for tenant 
 **Done when** `assert_rls_coverage` passes on every tenant-owned table, and preprod has run on
 the app role.
 
-## Step 7: Frontend
+## Step 6: Frontend
 
 Goal: the frontend talks to the API through the shared client and the chosen profile.
 
@@ -177,7 +152,7 @@ Goal: the frontend talks to the API through the shared client and the chosen pro
 
 **Done when** the typed-error and CSRF tests pass.
 
-## Step 8: Deploy
+## Step 7: Deploy
 
 Goal: the chart is a thin consumer of `papita-app-lib`, and delivery runs through the
 framework's workflows and Argo CD.

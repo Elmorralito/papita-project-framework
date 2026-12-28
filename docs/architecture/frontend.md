@@ -23,7 +23,7 @@ Apps install the packages from a framework git tag (`pnpm add "@papita/<pkg>@git
 - **`createI18n(catalogs, { fallback, detect })`** provides typed catalogs (`DeepStringRecord`) and a locale registry.
 - **`safeCsvCell(value)`** neutralizes cells that start with `= + - @ \t \r`.
 - **Decimal amounts:** `parseDecimal(raw, { decimalSeparator, groupSeparator })` and `parsePercent` read typed numbers under an explicit format (`numberFormatForLocale(locale)` derives it), never guessing separators; `computeLineAmounts`, `sumDecimals`, `roundDecimal` and `formatDecimal` do exact `BigInt` math on decimal strings with the same rounding as `papita.core.money`.
-- **`tokens.css`** holds the design token *roles* only (`--papita-ground`, `--papita-surface`, `--papita-ink`, `--papita-accent`, `--papita-ok/warn/block`, `--papita-line`, radii, shadows, motion). Brand values come from each app's `DESIGN.md` via Impeccable (installed at the framework's pinned standard version with `papita agents install impeccable`; see the `design` component guide and the `ui-heuristics` skill in [agents.md](agents.md#impeccable-alignment)).
+- **`tokens.css`** holds the design token *roles* only (`--papita-ground`, `--papita-surface`, `--papita-ink`, `--papita-accent`, `--papita-ok/warn/block`, `--papita-line`, radii, shadows, motion). Brand values come from each app's `DESIGN.md` via Impeccable.
 
 ## `@papita/next-bff` (peer dependency: `next >=16`)
 

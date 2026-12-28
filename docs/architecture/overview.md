@@ -6,7 +6,7 @@ A platform framework for AI-driven, human-oriented applications that run on Kube
 2. **Reusable GitHub workflows and composite actions** that apps call.
 3. **A Copier project template** that generates and later upgrades an app repo wired to both.
 
-The packages, the Helm library chart, the agent layer, the reusable workflows and the Copier template exist today; see [Roadmap and status](#roadmap-and-status) for what is still planned.
+The packages, the Helm library chart, the reusable workflows and the Copier template exist today; see [Roadmap and status](#roadmap-and-status) for what is still planned.
 
 ## Repository layout
 
@@ -91,8 +91,7 @@ There is one SemVer line for the whole monorepo (tags `vX.Y.Z`, ADR-0012), cut b
 | Python package `papita-platform` (core, web, data, auth, redis, plugins, ai, crypto, jobs, mcp, testing, cli) | Available | `packages/python/papita-platform/` |
 | TypeScript packages `@papita/web-core`, `@papita/next-bff`, `@papita/ui` | Available | `packages/ts/` |
 | Helm library chart and example app chart, offline render checks | Available | `charts/` |
-| Agent layer (rules, skills, hooks, `papita agents`) | Available | `packages/python/papita-platform/src/papita/agent_pack/` |
-| CLI: `papita doctor`, `hub-snippets`, `gitops`, `versions`, `release`, `agents` | Available | `packages/python/papita-platform/src/papita/cli/` |
+| CLI: `papita doctor`, `hub-snippets`, `gitops`, `versions`, `release` | Available | `packages/python/papita-platform/src/papita/cli/` |
 | Release workflow (one tag for every manifest), gated on the `CI gate` check | Available | `.github/workflows/release.yml`, [releasing.md](../releasing.md) |
 | Helm chart published to `oci://ghcr.io/elmorralito/charts` | Planned | ADR-0009, ADR-0012 |
 | Gateway API private edge as an alternative to ingress-nginx for LAN access | Planned | ADR-0009, [platform.md](platform.md) |
@@ -108,4 +107,4 @@ There is one SemVer line for the whole monorepo (tags `vX.Y.Z`, ADR-0012), cut b
 | Zod schemas, TanStack Query defaults, idempotent mutations (`@papita/web-data`) | Available | `packages/ts/web-data/` |
 | OpenAPI → TypeScript types with a drift gate (`@papita/openapi-typegen`) | Available | `packages/ts/openapi-typegen/`, [frontend.md](frontend.md) |
 
-Detailed designs: [backend.md](backend.md), [frontend.md](frontend.md), [platform.md](platform.md), [ci.md](ci.md), [agents.md](agents.md), [security-baseline.md](security-baseline.md).
+Detailed designs: [backend.md](backend.md), [frontend.md](frontend.md), [platform.md](platform.md), [ci.md](ci.md), [security-baseline.md](security-baseline.md).

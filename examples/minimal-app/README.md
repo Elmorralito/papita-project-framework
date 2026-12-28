@@ -26,7 +26,6 @@ SHA-256 commit ids.
 cd backend && poetry lock && cd ..
 scripts/export-requirements.sh      # hash-pinned requirements for the image
 papita compose check                # Compose-on-Proxmox contract and guest invariants
-papita agents init --root . && papita agents verify --root .
 cp .env.example .env                # fill every value with: openssl rand -hex 32
 make up
 ```
