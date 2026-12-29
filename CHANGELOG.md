@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.6.3 (2026-12-29)
+
+### Bug fixes
+
+- **reconcile:** strip sha256: prefix when verifying manifest checksums (`a4b8111`)
+
 ## v0.6.2 (2026-12-29)
 
 ### Bug fixes
