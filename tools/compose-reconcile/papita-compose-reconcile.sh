@@ -8,6 +8,7 @@ readonly ALLOW_DIR="${PAPITA_ALLOWLIST_DIR:-/etc/papita/compose-apps.d}"
 readonly KEEP="${PAPITA_KEEP_RELEASES:-5}"
 readonly DOCKER_BIN="${DOCKER:-docker}"
 readonly LOCK_DIR="${PAPITA_LOCK_DIR:-/run/papita}"
+readonly ENV_FILE="${PAPITA_COMPOSE_ENV_FILE:-/etc/papita/compose.env}"
 
 die() {
   echo "papita-compose-reconcile: $*" >&2
@@ -54,9 +55,14 @@ allow_prefix() {
 compose() {
   local project="$1" dir="$2"
   shift 2
+  local -a env_args=()
+  if [[ -f "$ENV_FILE" ]]; then
+    env_args=(--env-file "$ENV_FILE")
+  fi
   "$DOCKER_BIN" compose \
     -p "$project" \
     --project-directory "$dir" \
+    "${env_args[@]}" \
     -f "$dir/compose.merged.yaml" \
     -f "$dir/images.override.yaml" \
     "$@"
