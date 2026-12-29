@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.8.1 (2026-12-29)
+
+### Bug fixes
+
+- **compose-reconcile:** harden bundle extraction, path validation, and container policy (`a52626f`)
+
 ## v0.8.0 (2026-12-29)
 
 ### Features
