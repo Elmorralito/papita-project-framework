@@ -5,6 +5,13 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.6.1 (2026-12-29)
+
+### Bug fixes
+
+- **ci:** enforce python3 >= 3.12 and clear stale venv on self-hosted runners (`ed8e2cf`)
+- **ci:** use system python3 venv in reusable Compose workflows for Debian 13 runners (`7446fa7`)
+
 ## v0.6.0 (2026-12-28)
 
 ### Breaking changes
