@@ -1,13 +1,13 @@
 # Compose-on-Proxmox delivery plan
 
-> **Status: in progress (P-1)** (working plan, 2026-12-16; live read 2026-12-24 01:07 UTC). Guest IDs, node names and Hatchet tenant
+> **Status: P2 in progress (Piggies prod live; save-ma-money prod deferred)** (updated 2026-12-28). Guest IDs, node names and Hatchet tenant
 > names are placeholders; the real lab inventory stays in the lab repositories.
-> P0 contract, CLI, reconcile, workflows, template, docs and Hatchet TLS defaults shipped in
-> v0.3.0/v0.3.1 and v0.4.0. Remaining work starts at P1 after the P-1 / G0 gate.
+> P0 shipped (v0.3.0–v0.6.x + PR #31/#32/#33). P1 guests (`edge-a`, `edge-b`, `hatchet`, `CT-SMM`, `PIGGIES_PROD`) are live.
+> `Piggies` prod (`v2.4.2`) is live and healthy on `PIGGIES_PROD`. `save-ma-money` prod deployment is **omitted/deferred from P2** (not ready for prod; `CT-SMM` remains provisioned and idle).
 
 Add a Compose-on-Proxmox delivery target to papita-project-framework: a contract, CLI, reusable workflows and a guest-side reconcile script, with Helm kept as opt-in. Then adopt it in Piggies-VetPharma-Track and save-ma-money. The hub repo only consumes the contract. First stabilize the cluster, harden the TrueNAS storage layer (3-2-1 backups, smaller blast radius) and set up an attended operations routine.
 
-**Out of scope (2026-12-21):** Piggies preprod. Ignore the existing K8s preprod environment. Do not create `CT-PREPROD`, do not migrate preprod, and do not use preprod as a rehearsal. Existing K8s preprod stays untouched until P5 retires the cluster. App cutover order is save-ma-money, then Piggies prod.
+**Out of scope (2026-12-21):** Piggies preprod. Ignore the existing K8s preprod environment. Do not create `CT-PREPROD`, do not migrate preprod, and do not use preprod as a rehearsal. Existing K8s preprod stays untouched until P5 retires the cluster. **P2 scope update (2026-12-28):** Omit deploying a prod version of `save-ma-money` in P2 (`CT-SMM` stays idle, LAN/Tailscale-only). `Piggies` prod (`v2.4.2`) is live on `PIGGIES_PROD`; remaining soak leads into P5 K8s retirement.
 
 Placeholder key:
 
