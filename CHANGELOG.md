@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.6.2 (2026-12-29)
+
+### Bug fixes
+
+- **ci:** pass expected revision to reconcile deploy command (`6144f63`)
+
 ## v0.6.1 (2026-12-29)
 
 ### Bug fixes
