@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.7.0 (2026-12-29)
+
+### Features
+
+- **compose:** reject placeholder hosts in merged prod environment (`158fa3f`)
+
 ## v0.6.3 (2026-12-29)
 
 ### Bug fixes
