@@ -182,3 +182,111 @@ PY
   [ "$status" -eq 0 ]
   ! grep -Fq -- "--env-file" "$PAPITA_FAKE_DOCKER_LOG"
 }
+
+rehash_compose() {
+  python3 - "$1" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+m = json.loads((root / "manifest.json").read_text())
+m["files"]["compose.merged.yaml"] = hashlib.sha256((root / "compose.merged.yaml").read_bytes()).hexdigest()
+(root / "manifest.json").write_text(json.dumps(m))
+PY
+}
+
+@test "path traversal revision is rejected" {
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod '..'"
+  [ "$status" -ne 0 ]
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod '.'"
+  [ "$status" -ne 0 ]
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod 'rev..1'"
+  [ "$status" -ne 0 ]
+}
+
+@test "empty registry_prefix fails closed" {
+  printf 'registry_prefix=\n' >"$ALLOW/demo.prod"
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod rev1"
+  [ "$status" -ne 0 ]
+}
+
+@test "non-slash registry_prefix is rejected" {
+  printf 'registry_prefix=ghcr.io/example\n' >"$ALLOW/demo.prod"
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod rev1"
+  [ "$status" -ne 0 ]
+}
+
+@test "symlink in tar bundle is rejected" {
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  ln -s /etc/passwd "$bundle/evil-link"
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod rev1"
+  [ "$status" -ne 0 ]
+}
+
+@test "arbitrary host bind mount is rejected" {
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  cat >>"$bundle/compose.merged.yaml" <<'EOF'
+    volumes:
+      - /:/host
+EOF
+  rehash_compose "$bundle"
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod rev1"
+  [ "$status" -ne 0 ]
+}
+
+@test "interpolated volume source is rejected" {
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  cat >>"$bundle/compose.merged.yaml" <<'EOF'
+    volumes:
+      - $HOST_ROOT:/host
+EOF
+  rehash_compose "$bundle"
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod rev1"
+  [ "$status" -ne 0 ]
+}
+
+@test "cap_add is rejected" {
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  cat >>"$bundle/compose.merged.yaml" <<'EOF'
+    cap_add: [SYS_ADMIN]
+EOF
+  rehash_compose "$bundle"
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod rev1"
+  [ "$status" -ne 0 ]
+}
+
+@test "host env_file is rejected" {
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  cat >>"$bundle/compose.merged.yaml" <<'EOF'
+    env_file:
+      - /etc/shadow
+EOF
+  rehash_compose "$bundle"
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod rev1"
+  [ "$status" -ne 0 ]
+}
+
+@test "flag-like migrate_service is rejected" {
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  python3 - "$bundle" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+m = json.loads((root / "manifest.json").read_text())
+m["migrate_service"] = "--entrypoint=sh"
+(root / "manifest.json").write_text(json.dumps(m))
+PY
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod rev1"
+  [ "$status" -ne 0 ]
+}

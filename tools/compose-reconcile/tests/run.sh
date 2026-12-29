@@ -200,3 +200,109 @@ if "$script" sync demo prod; then fail "unknown command accepted"; fi
 pass "unknown command rejected"
 
 echo "compose-reconcile tests passed"
+
+# Security regression tests (path traversal, symlink tar, fail-closed prefix, container escape)
+setup_env
+make_bundle "$work/bundle" "$image"
+if deploy_bundle "$work/bundle" demo prod ".."; then fail "dotdot revision accepted"; fi
+if deploy_bundle "$work/bundle" demo prod "."; then fail "dot revision accepted"; fi
+if deploy_bundle "$work/bundle" demo prod "rev..1"; then fail "embedded dotdot revision accepted"; fi
+pass "path traversal revision rejected"
+
+setup_env
+printf 'registry_prefix=\n' >"$work/allow/demo.prod"
+make_bundle "$work/bundle" "$image"
+if deploy_bundle "$work/bundle" demo prod rev1; then fail "empty registry_prefix accepted"; fi
+pass "empty registry_prefix fails closed"
+
+setup_env
+make_bundle "$work/bundle" "$image"
+ln -s /etc/passwd "$work/bundle/evil-link"
+if deploy_bundle "$work/bundle" demo prod rev1; then fail "symlink in tar accepted"; fi
+pass "symlink in tar bundle rejected"
+
+setup_env
+make_bundle "$work/bundle" "$image"
+cat >>"$work/bundle/compose.merged.yaml" <<'EOF'
+    volumes:
+      - /:/host
+EOF
+python3 - "$work/bundle" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+m = json.loads((root / "manifest.json").read_text())
+m["files"]["compose.merged.yaml"] = hashlib.sha256((root / "compose.merged.yaml").read_bytes()).hexdigest()
+(root / "manifest.json").write_text(json.dumps(m))
+PY
+if deploy_bundle "$work/bundle" demo prod rev1; then fail "host bind mount accepted"; fi
+pass "arbitrary host bind mount rejected"
+
+setup_env
+make_bundle "$work/bundle" "$image"
+cat >>"$work/bundle/compose.merged.yaml" <<'EOF'
+    cap_add: [SYS_ADMIN]
+EOF
+python3 - "$work/bundle" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+m = json.loads((root / "manifest.json").read_text())
+m["files"]["compose.merged.yaml"] = hashlib.sha256((root / "compose.merged.yaml").read_bytes()).hexdigest()
+(root / "manifest.json").write_text(json.dumps(m))
+PY
+if deploy_bundle "$work/bundle" demo prod rev1; then fail "cap_add accepted"; fi
+pass "cap_add rejected"
+
+setup_env
+make_bundle "$work/bundle" "$image"
+python3 - "$work/bundle" <<'PY'
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+m = json.loads((root / "manifest.json").read_text())
+m["migrate_service"] = "--entrypoint=sh"
+(root / "manifest.json").write_text(json.dumps(m))
+PY
+if deploy_bundle "$work/bundle" demo prod rev1; then fail "flag-like migrate_service accepted"; fi
+pass "invalid migrate_service rejected"
+
+setup_env
+printf 'registry_prefix=ghcr.io/example\n' >"$work/allow/demo.prod"
+make_bundle "$work/bundle" "$image"
+if deploy_bundle "$work/bundle" demo prod rev1; then fail "non-slash registry_prefix accepted"; fi
+pass "non-slash registry_prefix rejected"
+
+setup_env
+make_bundle "$work/bundle" "$image"
+cat >>"$work/bundle/compose.merged.yaml" <<'EOF'
+    env_file:
+      - /etc/shadow
+EOF
+python3 - "$work/bundle" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+m = json.loads((root / "manifest.json").read_text())
+m["files"]["compose.merged.yaml"] = hashlib.sha256((root / "compose.merged.yaml").read_bytes()).hexdigest()
+(root / "manifest.json").write_text(json.dumps(m))
+PY
+if deploy_bundle "$work/bundle" demo prod rev1; then fail "host env_file accepted"; fi
+pass "host env_file rejected"
+
+setup_env
+make_bundle "$work/bundle" "$image"
+cat >>"$work/bundle/compose.merged.yaml" <<'EOF'
+    volumes:
+      - $HOST_ROOT:/host
+EOF
+python3 - "$work/bundle" <<'PY'
+import hashlib, json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+m = json.loads((root / "manifest.json").read_text())
+m["files"]["compose.merged.yaml"] = hashlib.sha256((root / "compose.merged.yaml").read_bytes()).hexdigest()
+(root / "manifest.json").write_text(json.dumps(m))
+PY
+if deploy_bundle "$work/bundle" demo prod rev1; then fail "interpolated volume source accepted"; fi
+pass "interpolated volume source rejected"
