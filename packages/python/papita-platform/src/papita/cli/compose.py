@@ -285,6 +285,25 @@ def _check_service(
     if _is_worker(name, svc) and not svc.get("stop_grace_period"):
         findings.append(Finding(path, "worker needs stop_grace_period"))
     findings.extend(_hatchet_tls(path, svc))
+    if path.startswith("prod/"):
+        findings.extend(_prod_placeholders(path, svc))
+    return findings
+
+
+def _prod_placeholders(path: str, svc: Mapping[str, Any]) -> list[Finding]:
+    findings: list[Finding] = []
+    env_map = svc.get("environment") or {}
+    if isinstance(env_map, dict):
+        for key, value in env_map.items():
+            text = str(value) if value is not None else ""
+            if "example.internal" in text or "example.com" in text:
+                findings.append(Finding(path, f"environment {key} still contains placeholder host"))
+    elif isinstance(env_map, list):
+        for item in env_map:
+            text = str(item)
+            if "example.internal" in text or "example.com" in text:
+                key = text.partition("=")[0]
+                findings.append(Finding(path, f"environment {key} still contains placeholder host"))
     return findings
 
 
