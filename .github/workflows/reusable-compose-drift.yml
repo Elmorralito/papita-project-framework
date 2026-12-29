@@ -84,8 +84,9 @@ jobs:
       - name: Set up papita CLI venv
         run: |
           set -euo pipefail
+          python3 -c 'import sys; assert sys.version_info >= (3, 12), f"python3 >= 3.12 required, got {sys.version}"'
           venv=.papita-framework/packages/python/papita-platform/.venv
-          python3 -m venv "$venv"
+          python3 -m venv --clear "$venv"
           "$venv/bin/pip" install --quiet --disable-pip-version-check .papita-framework/packages/python/papita-platform
 
       - name: Compare guest status to env branch
