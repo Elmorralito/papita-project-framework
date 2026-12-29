@@ -5,6 +5,12 @@ Conventional Commits at release time; do not edit released sections by hand.
 
 <!-- version list -->
 
+## v0.8.0 (2026-12-29)
+
+### Features
+
+- **compose-reconcile:** pass optional /etc/papita/compose.env via --env-file (`c4902e3`)
+
 ## v0.7.0 (2026-12-29)
 
 ### Features
