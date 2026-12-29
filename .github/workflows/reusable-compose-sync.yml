@@ -96,11 +96,15 @@ jobs:
           path: .papita-framework
           persist-credentials: false
 
-      # compose render imports pydantic and PyYAML; a bare PYTHONPATH on the runner is not enough.
-      - uses: ./.papita-framework/.github/actions/setup-python-poetry
-        with:
-          working-directory: .papita-framework/packages/python/papita-platform
-          install-args: --no-interaction
+      # Use the runner's system Python (>=3.12) in a local venv; actions/setup-python
+      # has no prebuilt 3.14 binaries for Debian 13 self-hosted runners.
+      - name: Set up papita CLI venv
+        run: |
+          set -euo pipefail
+          python3 -c 'import sys; assert sys.version_info >= (3, 12), f"python3 >= 3.12 required, got {sys.version}"'
+          venv=.papita-framework/packages/python/papita-platform/.venv
+          python3 -m venv --clear "$venv"
+          "$venv/bin/pip" install --quiet --disable-pip-version-check .papita-framework/packages/python/papita-platform
 
       - name: Render and deploy
         env:
