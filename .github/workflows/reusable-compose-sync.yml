@@ -140,7 +140,7 @@ jobs:
             -o StrictHostKeyChecking=yes \
             -o BatchMode=yes \
             "$HOST" \
-            deploy "$APP" "$ENV_NAME" \
+            deploy "$APP" "$ENV_NAME" "$EXPECTED" \
             < <(tar -C "$bundle" -cf - .)
 
           status_out="$(ssh -i "$key" \
