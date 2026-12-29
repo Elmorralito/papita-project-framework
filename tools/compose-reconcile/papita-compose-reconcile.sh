@@ -24,7 +24,68 @@ valid_label() {
 }
 
 valid_rev() {
-  [[ "$1" =~ ^[A-Za-z0-9._-]{1,64}$ ]]
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$ && "$1" != *".."* ]]
+}
+
+valid_service_name() {
+  [[ "$1" =~ ^[a-z0-9][a-z0-9_-]{0,63}$ ]]
+}
+
+valid_wait_timeout() {
+  [[ "$1" =~ ^[0-9]{1,4}s?$ ]]
+}
+
+extract_bundle() {
+  local dest="$1"
+  python3 -c '
+import os, sys, tarfile
+from pathlib import Path
+
+dest = Path(sys.argv[1]).resolve()
+max_files = 500
+max_bytes = 50 * 1024 * 1024
+file_count = 0
+total_bytes = 0
+try:
+    with tarfile.open(fileobj=sys.stdin.buffer, mode="r|*") as tf:
+        for member in tf:
+            name = member.name
+            if not name or name in (".", "./"):
+                continue
+            p = Path(name)
+            if p.is_absolute() or ".." in p.parts:
+                raise SystemExit(f"unsafe tar entry path: {name}")
+            if not (member.isreg() or member.isdir()):
+                raise SystemExit(f"disallowed tar entry type (symlinks/devices forbidden): {name}")
+            target = (dest / p).resolve()
+            if not target.is_relative_to(dest):
+                raise SystemExit(f"tar entry escapes bundle root: {name}")
+            if target == dest:
+                continue
+            file_count += 1
+            if file_count > max_files:
+                raise SystemExit("tar bundle exceeds maximum file count")
+            if member.isdir():
+                target.mkdir(parents=True, exist_ok=True)
+                os.chmod(target, 0o755)
+            else:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                src = tf.extractfile(member)
+                if src is None:
+                    raise SystemExit(f"unreadable tar file entry: {name}")
+                with src, open(target, "wb") as out:
+                    while True:
+                        chunk = src.read(65536)
+                        if not chunk:
+                            break
+                        total_bytes += len(chunk)
+                        if total_bytes > max_bytes:
+                            raise SystemExit("tar bundle exceeds maximum size")
+                        out.write(chunk)
+                os.chmod(target, 0o644)
+except tarfile.TarError as exc:
+    raise SystemExit(f"invalid tar stream: {exc}") from exc
+' "$dest"
 }
 
 app_dir() {
@@ -71,30 +132,45 @@ compose() {
 verify_manifest() {
   local bundle="$1"
   python3 - "$bundle" <<'PY'
-import hashlib, json, sys
+import hashlib, json, re, sys
 from pathlib import Path
 
-root = Path(sys.argv[1])
-manifest = json.loads((root / "manifest.json").read_text(encoding="utf-8"))
+root = Path(sys.argv[1]).resolve()
+manifest_path = root / "manifest.json"
+if manifest_path.is_symlink() or not manifest_path.is_file():
+    raise SystemExit("manifest.json missing or symlink")
+manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 files = manifest.get("files") or {}
 if not isinstance(files, dict) or not files:
     raise SystemExit("manifest.json has no files map")
 for rel, expected in files.items():
-    path = root / rel
-    if not path.is_file():
-        raise SystemExit(f"missing bundle file: {rel}")
-    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    rel_p = Path(str(rel))
+    if rel_p.is_absolute() or ".." in rel_p.parts:
+        raise SystemExit(f"unsafe manifest path: {rel}")
+    path = root / rel_p
+    if path.is_symlink():
+        raise SystemExit(f"symlink not allowed in bundle: {rel}")
+    resolved = path.resolve()
+    if not resolved.is_relative_to(root) or not resolved.is_file():
+        raise SystemExit(f"missing or out-of-root bundle file: {rel}")
+    digest = hashlib.sha256(resolved.read_bytes()).hexdigest()
     if digest != str(expected).removeprefix("sha256:"):
         raise SystemExit(f"checksum mismatch: {rel}")
-print(manifest.get("wait_timeout") or "120s")
-print(manifest.get("migrate_service") or "migrate")
+wait_timeout = str(manifest.get("wait_timeout") or "120s")
+migrate_service = str(manifest.get("migrate_service") or "migrate")
+if not re.fullmatch(r"[0-9]{1,4}s?", wait_timeout):
+    raise SystemExit(f"invalid wait_timeout: {wait_timeout!r}")
+if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", migrate_service):
+    raise SystemExit(f"invalid migrate_service: {migrate_service!r}")
+print(wait_timeout)
+print(migrate_service)
 print(manifest.get("revision") or "")
 PY
 }
 
 policy_check() {
   local bundle="$1" prefix="$2"
-  PREFIX="$prefix" python3 - "$bundle" <<'PY'
+  PREFIX="$prefix" ALLOWED_BIND_PREFIXES="${PAPITA_ALLOWED_BIND_PREFIXES:-}" python3 - "$bundle" <<'PY'
 import os, re, sys
 from pathlib import Path
 
@@ -104,11 +180,31 @@ except ImportError as exc:
     raise SystemExit("python3 yaml is required for image policy") from exc
 
 root = Path(sys.argv[1])
-prefix = os.environ.get("PREFIX") or ""
+prefix = (os.environ.get("PREFIX") or "").strip()
+if not prefix or not prefix.endswith("/"):
+    raise SystemExit("registry_prefix must be configured (non-empty, ending with '/') in allowlist")
+allowed_binds = [p for p in (os.environ.get("ALLOWED_BIND_PREFIXES") or "").split(":") if p]
+
 pinned = re.compile(r"^.+:[^@\s]+@sha256:[a-f0-9]{64}$")
+named_vol_re = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$")
 docs = []
 for name in ("compose.merged.yaml", "images.override.yaml"):
     docs.append(yaml.safe_load((root / name).read_text(encoding="utf-8")) or {})
+
+def check_bundle_relative_file(context, raw):
+    val = str(raw or "")
+    if not val:
+        return
+    if "$" in val or val.startswith(("/", "~")) or ".." in Path(val).parts:
+        raise SystemExit(f"{context}: host or interpolated file path not allowed: {val!r}")
+
+for doc in docs:
+    for section in ("secrets", "configs"):
+        sec_map = doc.get(section) or {}
+        if isinstance(sec_map, dict):
+            for item_name, cfg in sec_map.items():
+                if isinstance(cfg, dict) and cfg.get("file") is not None:
+                    check_bundle_relative_file(f"{section}.{item_name}.file", cfg.get("file"))
 
 def services(doc):
     raw = doc.get("services") or {}
@@ -124,20 +220,70 @@ for doc in docs:
 if not merged:
     raise SystemExit("bundle has no services")
 
+host_ns_fields = ("network_mode", "pid", "ipc", "uts", "cgroup", "userns_mode")
+unsafe_sec_opt_tokens = ("unconfined", "label=disable", "label:disable")
+
+def check_volume_source(svc_name, src):
+    if not src:
+        return
+    if "$" in src:
+        raise SystemExit(f"{svc_name}: interpolated volume source not allowed: {src!r}")
+    if "docker.sock" in src:
+        raise SystemExit(f"{svc_name}: docker.sock must not be mounted")
+    # Named Docker volume
+    if named_vol_re.fullmatch(src):
+        return
+    # Bundle-relative path without traversal
+    if src.startswith("./") and ".." not in Path(src).parts:
+        return
+    # Absolute / home host bind mount: deny unless explicitly allowlisted
+    if any(src == p or src.startswith(p.rstrip("/") + "/") for p in allowed_binds):
+        return
+    raise SystemExit(f"{svc_name}: host bind mount not allowed: {src!r}")
+
 for name, svc in merged.items():
     image = svc.get("image")
     if not isinstance(image, str) or not pinned.fullmatch(image):
         raise SystemExit(f"{name}: image must be digest-pinned")
-    if prefix and not image.startswith(prefix):
+    if not image.startswith(prefix):
         raise SystemExit(f"{name}: image must start with {prefix}")
     if svc.get("privileged") is True:
         raise SystemExit(f"{name}: privileged is not allowed")
-    if svc.get("network_mode") == "host" or svc.get("pid") == "host" or svc.get("ipc") == "host":
-        raise SystemExit(f"{name}: host namespaces are not allowed")
+    if svc.get("build") is not None:
+        raise SystemExit(f"{name}: build is not allowed in deploy bundle")
+    if svc.get("extends") is not None:
+        raise SystemExit(f"{name}: extends is not allowed in deploy bundle")
+    if svc.get("volumes_from"):
+        raise SystemExit(f"{name}: volumes_from is not allowed")
+    if svc.get("device_cgroup_rules"):
+        raise SystemExit(f"{name}: device_cgroup_rules is not allowed")
+    for field in host_ns_fields:
+        val = str(svc.get(field) or "")
+        if val == "host" or val.startswith("container:"):
+            raise SystemExit(f"{name}: {field}={val!r} is not allowed")
+    if svc.get("cap_add"):
+        raise SystemExit(f"{name}: cap_add is not allowed")
+    if svc.get("devices"):
+        raise SystemExit(f"{name}: devices passthrough is not allowed")
+    env_files = svc.get("env_file")
+    if isinstance(env_files, str):
+        check_bundle_relative_file(f"{name}.env_file", env_files)
+    elif isinstance(env_files, list):
+        for ef in env_files:
+            ef_path = ef.get("path") if isinstance(ef, dict) else ef
+            check_bundle_relative_file(f"{name}.env_file", ef_path)
+    for opt in svc.get("security_opt") or []:
+        opt_l = str(opt).lower()
+        if any(tok in opt_l for tok in unsafe_sec_opt_tokens):
+            raise SystemExit(f"{name}: unsafe security_opt {opt!r} is not allowed")
     for vol in svc.get("volumes") or []:
-        text = vol if isinstance(vol, str) else str((vol or {}).get("source") or "")
-        if "docker.sock" in text:
-            raise SystemExit(f"{name}: docker.sock must not be mounted")
+        if isinstance(vol, str):
+            src = vol.split(":", 1)[0] if ":" in vol else ""
+        elif isinstance(vol, dict):
+            src = str(vol.get("source") or "")
+        else:
+            raise SystemExit(f"{name}: unsupported volume entry")
+        check_volume_source(name, src)
 PY
 }
 
@@ -213,10 +359,12 @@ prune_releases() {
 
 up_release() {
   local project="$1" dir="$2" wait="$3" migrate="$4"
+  valid_wait_timeout "$wait" || die "invalid wait_timeout: ${wait}"
+  valid_service_name "$migrate" || die "invalid migrate_service: ${migrate}"
   compose "$project" "$dir" config >/dev/null || return 1
   compose "$project" "$dir" pull || return 1
-  if compose "$project" "$dir" --profile migrate config --services 2>/dev/null | grep -qx "$migrate"; then
-    compose "$project" "$dir" --profile migrate run --rm "$migrate" || return 1
+  if compose "$project" "$dir" --profile migrate config --services 2>/dev/null | grep -qx -- "$migrate"; then
+    compose "$project" "$dir" --profile migrate run --rm -- "$migrate" || return 1
   fi
   local seconds="${wait%s}"
   compose "$project" "$dir" up -d --wait --wait-timeout "$seconds" --remove-orphans || return 1
@@ -372,7 +520,6 @@ cmd_deploy() {
   local app="$1" env="$2" rev="$3"
   local base wait migrate manifest_rev prefix previous="" project
   local tmp=""
-  need tar
   need python3
   need flock
   base="$(app_dir "$app" "$env")"
@@ -410,7 +557,7 @@ cmd_deploy() {
     fi
   }
   trap on_exit EXIT
-  tar -xf - -C "$tmp"
+  extract_bundle "$tmp" || die "bundle extraction rejected"
   [[ -f "$tmp/manifest.json" ]] || die "bundle is missing manifest.json"
   if ! verify_manifest "$tmp" >"$tmp/.meta"; then
     die "bundle checksum verification failed"
@@ -430,7 +577,7 @@ cmd_deploy() {
 
   rm -rf -- "$base/releases/$rev"
   mkdir -p "$base/releases/$rev"
-  cp -a "$tmp"/. "$base/releases/$rev/"
+  cp -R "$tmp"/. "$base/releases/$rev/"
   RECONCILE_TRAP_STARTED=1
 
   if ! up_release "$project" "$base/releases/$rev" "$wait" "$migrate"; then
