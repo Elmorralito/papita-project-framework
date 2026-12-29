@@ -78,7 +78,7 @@ for rel, expected in files.items():
     if not path.is_file():
         raise SystemExit(f"missing bundle file: {rel}")
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    if digest != expected:
+    if digest != str(expected).removeprefix("sha256:"):
         raise SystemExit(f"checksum mismatch: {rel}")
 print(manifest.get("wait_timeout") or "120s")
 print(manifest.get("migrate_service") or "migrate")
