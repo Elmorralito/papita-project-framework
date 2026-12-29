@@ -14,6 +14,7 @@ setup() {
   export PAPITA_COMPOSE_ROOT="$ROOT"
   export PAPITA_ALLOWLIST_DIR="$ALLOW"
   export PAPITA_LOCK_DIR="$LOCK"
+  export PAPITA_COMPOSE_ENV_FILE="$BATS_TEST_TMPDIR/compose.env"
   export PAPITA_FAKE_DOCKER_LOG="$BATS_TEST_TMPDIR/docker.log"
   unset PAPITA_FAKE_DOCKER_STAMP || true
   SCRIPT="$BATS_TEST_DIRNAME/../papita-compose-reconcile.sh"
@@ -162,4 +163,22 @@ PY
 @test "unknown command is rejected" {
   run "$SCRIPT" sync demo prod
   [ "$status" -ne 0 ]
+}
+
+@test "passes --env-file when PAPITA_COMPOSE_ENV_FILE exists" {
+  printf 'FRONTEND_BIND_HOST=192.0.2.64\n' >"$PAPITA_COMPOSE_ENV_FILE"
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod rev1"
+  [ "$status" -eq 0 ]
+  grep -Fq -- "--env-file $PAPITA_COMPOSE_ENV_FILE" "$PAPITA_FAKE_DOCKER_LOG"
+}
+
+@test "omits --env-file when PAPITA_COMPOSE_ENV_FILE is absent" {
+  rm -f "$PAPITA_COMPOSE_ENV_FILE"
+  bundle="$BATS_TEST_TMPDIR/bundle"
+  make_bundle "$bundle" "ghcr.io/example/demo-api:1.0.0@$(digest)"
+  run bash -c "tar -C '$bundle' -cf - . | '$SCRIPT' deploy demo prod rev1"
+  [ "$status" -eq 0 ]
+  ! grep -Fq -- "--env-file" "$PAPITA_FAKE_DOCKER_LOG"
 }
