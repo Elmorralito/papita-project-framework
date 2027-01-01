@@ -28,12 +28,12 @@ Changelog = "https://github.com/Elmorralito/papita-project-framework/blob/main/C
 fastapi = ["fastapi>=0.168.4", "starlette>=1.11.2", "anyio>=4.1"]
 metrics = ["prometheus-client>=0.27.0"]
 sqlalchemy = ["sqlalchemy>=2.0.36,<3", "alembic>=1.14"]
-postgres = ["psycopg[binary]>=3.2"]
+postgres = ["psycopg[binary]>=3.3.11"]
 auth = ["pyjwt[crypto]>=2.10", "argon2-cffi>=23.1"]
 redis = ["redis>=8.2.1"]
 ai = ["httpx>=0.28"]
 crypto = ["cryptography>=44"]
-hatchet = ["hatchet-sdk>=2,<3"]
+hatchet = ["hatchet-sdk>=2.3.2,<3"]
 mcp = ["mcp>=2.4.1"]
 # `all` deliberately excludes `hatchet` (a heavy gRPC SDK); install that extra explicitly.
 all = [
@@ -43,7 +43,7 @@ all = [
     "prometheus-client>=0.27.0",
     "sqlalchemy>=2.0.36,<3",
     "alembic>=1.14",
-    "psycopg[binary]>=3.2",
+    "psycopg[binary]>=3.3.11",
     "pyjwt[crypto]>=2.10",
     "argon2-cffi>=23.1",
     "redis>=8.2.1",
@@ -69,8 +69,8 @@ packages = [{ include = "papita", from = "src" }]
 pytest = ">=8.3"
 pytest-cov = ">=6.0"
 pytest-asyncio = ">=0.25"
-fakeredis = { version = ">=2.26", extras = ["lua"] }
-testcontainers = { version = ">=4.9", extras = ["postgres"] }
+fakeredis = { version = ">=2.42.0", extras = ["lua"] }
+testcontainers = { version = ">=4.16.0", extras = ["postgres"] }
 ruff = ">=0.17.8"
 mypy = ">=2.5.0"
 interrogate = ">=1.7"
